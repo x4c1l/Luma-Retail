@@ -65,7 +65,7 @@ D04 Beranda and the Penjualan tab both open D14 Jual Cepat. The screen searches
 active products by name or barcode, adds one base increment per tap, merges a
 repeated product into its existing line, edits the quantity, removes a line and
 shows subtotal and total. `Lanjut bayar` is disabled while the cart is empty and
-opens a placeholder; saving a sale belongs to 2.3.
+opens D16 Pembayaran.
 
 Each line snapshots its unit price when it is added, so a later product price
 change never changes an open cart. The product name, unit label, increment and
@@ -78,6 +78,24 @@ line gross, half-up rupiah rounding and subtotal as pure functions with tests.
 Schema version 3 adds one `cart_draft` row per shop plus `cart_line`, both
 created on the first write, so an empty cart stores nothing.
 
+## Paid sales
+
+D16 shows the payable total and one tender: Tunai or QRIS. Cash saves when the
+owner presses the button. QRIS needs an explicit "Pembayaran QRIS sudah
+diterima" confirmation before the same button is enabled; Luma creates no QR and
+does not check automatically. A zero total saves with no method and no tender.
+
+One `BEGIN IMMEDIATE` writes the sale, its line snapshots, the settlement, one
+`sale` stock movement per line and the new balance, then empties the cart. A
+throw rolls all of it back. The sale reference is `LR-YYYYMMDD-NNNN`, sequential
+per shop and store-local business day from `sale_counter`. Stock may go
+negative: selling above the recorded balance still saves.
+
+`checkout_uuid` is unique per shop. Reusing the key returns the recorded sale
+with the same reference and never adds a row, movement or stock change, including
+after relaunch. `SaleStore` is the seam; `LumaStore` stays the only writer.
+Discount, tax, the full receipt and printing belong to 3.1, 2.4 and 4.5.
+
 ## Working branches
 
 - `foundation/lr-1-2`: portable `Packages/LumaDomain` package.
@@ -88,6 +106,8 @@ created on the first write, so an empty cart stores nothing.
   D08 product screens.
 - `foundation/lr-2-2`: local cart schema, `CartStore`, `CartMath`, and the D04
   and D14 Jual Cepat flow.
+- `foundation/lr-2-3`: sale, line, payment and counter schema, `SaleStore`, and
+  the D16 payment flow.
 
 ## Portable checks
 

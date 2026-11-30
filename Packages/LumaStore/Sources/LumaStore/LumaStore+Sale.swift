@@ -1,0 +1,416 @@
+import Foundation
+import LumaDomain
+
+// Checkout implementation of `SaleStore` on the single `LumaStore` writer.
+//
+// One `BEGIN IMMEDIATE` covers the sale, its line snapshots, the settlement,
+// every stock movement and balance update, and the cart clear. A throw rolls
+// all of it back, so a sale row can never exist without its stock effect or the
+// other way around.
+extension LumaStore {
+    public func sale(id: UUID) async throws -> Sale? {
+        try Self.readSale(id: id, connection: connection)
+    }
+
+    public func checkout(_ request: CheckoutRequest) async throws -> Sale {
+        try connection.withWriteTransaction {
+            let shopID = try currentShopIdentifier()
+
+            // Idempotency first: a repeated key returns the recorded sale even
+            // after the cart was emptied or the app restarted.
+            if let existing = try Self.readSale(
+                checkoutID: request.checkoutID,
+                shopID: shopID,
+                connection: connection
+            ) {
+                return existing
+            }
+
+            let cart = try Self.readCart(connection)
+            guard !cart.isEmpty else {
+                throw StoreError.cartEmpty
+            }
+
+            let zeroDue = cart.total.isZero
+            if zeroDue {
+                guard request.method == nil else {
+                    throw StoreError.invalidValue("Total nol tidak memakai metode pembayaran.")
+                }
+            } else {
+                guard let method = request.method else {
+                    throw StoreError.paymentMethodRequired
+                }
+                if method == .qris {
+                    guard request.confirmedAt != nil else {
+                        throw StoreError.manualConfirmationRequired
+                    }
+                }
+            }
+
+            let now = Date()
+            let businessDate = Self.businessDate(
+                for: now,
+                timeZoneIdentifier: try shopTimeZoneIdentifier(shopID: shopID)
+            )
+            let reference = try nextSaleReference(
+                shopID: shopID,
+                businessDate: businessDate
+            )
+            let saleID = UUID()
+            let confirmedAt = request.method == .qris ? request.confirmedAt : nil
+
+            try insertSale(
+                id: saleID,
+                shopID: shopID,
+                reference: reference,
+                request: request,
+                cart: cart,
+                businessDate: businessDate,
+                now: now
+            )
+            try insertSaleLines(saleID: saleID, cart: cart, now: now)
+            _ = try insertPayment(
+                saleID: saleID,
+                method: request.method,
+                amount: cart.total,
+                occurredAt: now,
+                confirmedAt: confirmedAt
+            )
+            try applySaleStock(
+                cart: cart,
+                saleReference: reference,
+                occurredAt: now
+            )
+            try consumeCart(cart, now: now)
+
+            guard let committed = try Self.readSale(id: saleID, connection: connection) else {
+                throw StoreError.invalidValue("Penjualan tersimpan tetapi gagal dibaca.")
+            }
+            return committed
+        }
+    }
+
+    // MARK: - Writes
+
+    private func insertSale(
+        id: UUID,
+        shopID: UUID,
+        reference: String,
+        request: CheckoutRequest,
+        cart: CartDraft,
+        businessDate: String,
+        now: Date
+    ) throws {
+        let statement = try connection.prepare("""
+            INSERT INTO sale (
+                id, shop_id, reference, checkout_uuid, occurred_at_ms,
+                business_date, subtotal_rupiah, total_rupiah, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid')
+            """)
+        try statement.bindText(id.uuidString, at: 1)
+        try statement.bindText(shopID.uuidString, at: 2)
+        try statement.bindText(reference, at: 3)
+        try statement.bindText(request.checkoutID.uuidString, at: 4)
+        try statement.bindInt64(now.epochMilliseconds, at: 5)
+        try statement.bindText(businessDate, at: 6)
+        try statement.bindInt64(cart.subtotal.rupiah, at: 7)
+        try statement.bindInt64(cart.total.rupiah, at: 8)
+        try statement.run()
+    }
+
+    private func insertSaleLines(saleID: UUID, cart: CartDraft, now: Date) throws {
+        for (position, line) in cart.lines.enumerated() {
+            let statement = try connection.prepare("""
+                INSERT INTO sale_line (
+                    id, sale_id, product_id, product_unit_id, product_name,
+                    unit_label, quantity_thousandths, unit_price_rupiah,
+                    line_gross_rupiah, unit_cost_rupiah, position, created_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """)
+            try statement.bindText(UUID().uuidString, at: 1)
+            try statement.bindText(saleID.uuidString, at: 2)
+            try statement.bindOptionalText(line.productID.uuidString, at: 3)
+            try statement.bindOptionalText(line.productUnitID.uuidString, at: 4)
+            try statement.bindText(line.productName, at: 5)
+            try statement.bindText(line.unitLabel, at: 6)
+            try statement.bindInt64(line.quantity.thousandths, at: 7)
+            try statement.bindInt64(line.unitPrice.rupiah, at: 8)
+            try statement.bindInt64(line.lineGross.rupiah, at: 9)
+            try statement.bindOptionalInt64(
+                try lastCostRupiah(productID: line.productID).map(Int64.init),
+                at: 10
+            )
+            try statement.bindInt64(Int64(position), at: 11)
+            try statement.bindInt64(now.epochMilliseconds, at: 12)
+            try statement.run()
+        }
+    }
+
+    private func insertPayment(
+        saleID: UUID,
+        method: PaymentMethod?,
+        amount: Money,
+        occurredAt: Date,
+        confirmedAt: Date?
+    ) throws -> UUID {
+        let paymentID = UUID()
+        let statement = try connection.prepare("""
+            INSERT INTO payment (
+                id, sale_id, method, amount_rupiah, occurred_at_ms, confirmed_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """)
+        try statement.bindText(paymentID.uuidString, at: 1)
+        try statement.bindText(saleID.uuidString, at: 2)
+        try statement.bindOptionalText(method?.rawValue, at: 3)
+        try statement.bindInt64(amount.rupiah, at: 4)
+        try statement.bindInt64(occurredAt.epochMilliseconds, at: 5)
+        try statement.bindOptionalInt64(confirmedAt?.epochMilliseconds, at: 6)
+        try statement.run()
+        return paymentID
+    }
+
+    /// One movement per line. The balance may go negative: selling above the
+    /// recorded balance is allowed (STK-01).
+    private func applySaleStock(
+        cart: CartDraft,
+        saleReference: String,
+        occurredAt: Date
+    ) throws {
+        for line in cart.lines {
+            let read = try connection.prepare(
+                "SELECT quantity_thousandths FROM stock_balance WHERE product_id = ?"
+            )
+            try read.bindText(line.productID.uuidString, at: 1)
+            let before = try read.step() ? read.columnInt64(0) : 0
+
+            let (after, overflow) = before.subtractingReportingOverflow(
+                line.quantity.thousandths
+            )
+            guard !overflow else {
+                throw StoreError.invalidValue("Stok melewati batas angka.")
+            }
+
+            let update = try connection.prepare("""
+                INSERT INTO stock_balance (product_id, quantity_thousandths, updated_at_ms)
+                VALUES (?, ?, ?)
+                ON CONFLICT(product_id) DO UPDATE SET
+                    quantity_thousandths = excluded.quantity_thousandths,
+                    updated_at_ms = excluded.updated_at_ms
+                """)
+            try update.bindText(line.productID.uuidString, at: 1)
+            try update.bindInt64(after, at: 2)
+            try update.bindInt64(occurredAt.epochMilliseconds, at: 3)
+            try update.run()
+
+            let movement = try connection.prepare("""
+                INSERT INTO stock_movement (
+                    id, product_id, kind, quantity_delta_thousandths,
+                    balance_before_thousandths, balance_after_thousandths,
+                    event_at_ms, unit_cost_rupiah, supplier, reason, source_reference
+                ) VALUES (?, ?, 'sale', ?, ?, ?, ?, ?, NULL, NULL, ?)
+                """)
+            try movement.bindText(UUID().uuidString, at: 1)
+            try movement.bindText(line.productID.uuidString, at: 2)
+            try movement.bindInt64(-line.quantity.thousandths, at: 3)
+            try movement.bindInt64(before, at: 4)
+            try movement.bindInt64(after, at: 5)
+            try movement.bindInt64(occurredAt.epochMilliseconds, at: 6)
+            try movement.bindOptionalInt64(
+                try lastCostRupiah(productID: line.productID).map(Int64.init),
+                at: 7
+            )
+            try movement.bindText(saleReference, at: 8)
+            try movement.run()
+        }
+    }
+
+    private func consumeCart(_ cart: CartDraft, now: Date) throws {
+        let delete = try connection.prepare("DELETE FROM cart_line WHERE cart_id = ?")
+        try delete.bindText(cart.id.uuidString, at: 1)
+        try delete.run()
+
+        let touch = try connection.prepare(
+            "UPDATE cart_draft SET updated_at_ms = ? WHERE id = ?"
+        )
+        try touch.bindInt64(now.epochMilliseconds, at: 1)
+        try touch.bindText(cart.id.uuidString, at: 2)
+        try touch.run()
+    }
+
+    // MARK: - Reference counter
+
+    private func nextSaleReference(shopID: UUID, businessDate: String) throws -> String {
+        let dateKey = businessDate.replacingOccurrences(of: "-", with: "")
+        let read = try connection.prepare(
+            "SELECT last_sequence FROM sale_counter WHERE shop_id = ? AND date_key = ?"
+        )
+        try read.bindText(shopID.uuidString, at: 1)
+        try read.bindText(dateKey, at: 2)
+        let previous = try read.step() ? read.columnInt64(0) : 0
+
+        let (next, overflow) = previous.addingReportingOverflow(1)
+        guard !overflow, next > 0 else {
+            throw StoreError.invalidValue("Nomor penjualan sudah mencapai batas.")
+        }
+
+        let write = try connection.prepare("""
+            INSERT INTO sale_counter (shop_id, date_key, last_sequence)
+            VALUES (?, ?, ?)
+            ON CONFLICT(shop_id, date_key) DO UPDATE SET
+                last_sequence = excluded.last_sequence
+            """)
+        try write.bindText(shopID.uuidString, at: 1)
+        try write.bindText(dateKey, at: 2)
+        try write.bindInt64(next, at: 3)
+        try write.run()
+
+        return "LR-\(dateKey)-\(String(format: "%04lld", next))"
+    }
+
+    // MARK: - Reads
+
+    private static func readSale(id: UUID, connection: SQLiteConnection) throws -> Sale? {
+        let head = try connection.prepare("""
+            SELECT s.id, s.reference, s.checkout_uuid, s.occurred_at_ms,
+                   s.business_date, s.subtotal_rupiah, s.total_rupiah, s.status,
+                   p.id, p.method, p.amount_rupiah, p.occurred_at_ms, p.confirmed_at_ms
+            FROM sale s
+            JOIN payment p ON p.sale_id = s.id
+            WHERE s.id = ?
+            """)
+        try head.bindText(id.uuidString, at: 1)
+        return try makeSale(from: head, connection: connection)
+    }
+
+    private static func readSale(
+        checkoutID: UUID,
+        shopID: UUID,
+        connection: SQLiteConnection
+    ) throws -> Sale? {
+        let head = try connection.prepare(
+            "SELECT id FROM sale WHERE shop_id = ? AND checkout_uuid = ?"
+        )
+        try head.bindText(shopID.uuidString, at: 1)
+        try head.bindText(checkoutID.uuidString, at: 2)
+        guard try head.step(), let raw = head.columnText(0), let id = UUID(uuidString: raw) else {
+            return nil
+        }
+        return try readSale(id: id, connection: connection)
+    }
+
+    private static func makeSale(
+        from head: SQLiteStatement,
+        connection: SQLiteConnection
+    ) throws -> Sale? {
+        guard try head.step(),
+              let rawSaleID = head.columnText(0),
+              let saleID = UUID(uuidString: rawSaleID),
+              let rawCheckout = head.columnText(2),
+              let checkoutID = UUID(uuidString: rawCheckout),
+              let rawPaymentID = head.columnText(8),
+              let paymentID = UUID(uuidString: rawPaymentID)
+        else {
+            return nil
+        }
+
+        let method = head.columnText(9).flatMap(PaymentMethod.init(rawValue:))
+        let confirmedAt: Date? = head.isNull(12)
+            ? nil
+            : Date(epochMilliseconds: head.columnInt64(12))
+
+        let payment = Payment(
+            id: paymentID,
+            saleID: saleID,
+            method: method,
+            amount: Money(rupiah: head.columnInt64(10)),
+            occurredAt: Date(epochMilliseconds: head.columnInt64(11)),
+            confirmedAt: confirmedAt
+        )
+        return Sale(
+            id: saleID,
+            reference: head.columnText(1) ?? "",
+            checkoutID: checkoutID,
+            occurredAt: Date(epochMilliseconds: head.columnInt64(3)),
+            businessDate: head.columnText(4) ?? "",
+            subtotal: Money(rupiah: head.columnInt64(5)),
+            total: Money(rupiah: head.columnInt64(6)),
+            status: SaleStatus(rawValue: head.columnText(7) ?? "") ?? .paid,
+            lines: try readSaleLines(saleID: saleID, connection: connection),
+            payment: payment
+        )
+    }
+
+    private static func readSaleLines(
+        saleID: UUID,
+        connection: SQLiteConnection
+    ) throws -> [SaleLine] {
+        let statement = try connection.prepare("""
+            SELECT id, product_id, product_unit_id, product_name, unit_label,
+                   quantity_thousandths, unit_price_rupiah, line_gross_rupiah,
+                   unit_cost_rupiah, position
+            FROM sale_line
+            WHERE sale_id = ?
+            ORDER BY position, id
+            """)
+        try statement.bindText(saleID.uuidString, at: 1)
+
+        var lines: [SaleLine] = []
+        while try statement.step() {
+            guard let rawID = statement.columnText(0),
+                  let id = UUID(uuidString: rawID) else {
+                continue
+            }
+            let productID = statement.columnText(1).flatMap(UUID.init(uuidString:))
+            let unitID = statement.columnText(2).flatMap(UUID.init(uuidString:))
+            let cost = statement.isNull(8) ? nil : Money(rupiah: statement.columnInt64(8))
+            lines.append(SaleLine(
+                id: id,
+                productID: productID,
+                productUnitID: unitID,
+                productName: statement.columnText(3) ?? "",
+                unitLabel: statement.columnText(4) ?? "",
+                quantity: Quantity(thousandths: statement.columnInt64(5)),
+                unitPrice: Money(rupiah: statement.columnInt64(6)),
+                lineGross: Money(rupiah: statement.columnInt64(7)),
+                unitCost: cost,
+                position: Int(statement.columnInt64(9))
+            ))
+        }
+        return lines
+    }
+
+    // MARK: - Helpers
+
+    private func lastCostRupiah(productID: UUID) throws -> Int? {
+        let statement = try connection.prepare(
+            "SELECT last_cost_rupiah FROM product WHERE id = ?"
+        )
+        try statement.bindText(productID.uuidString, at: 1)
+        guard try statement.step(), !statement.isNull(0) else {
+            return nil
+        }
+        return Int(statement.columnInt64(0))
+    }
+
+    private func shopTimeZoneIdentifier(shopID: UUID) throws -> String {
+        let statement = try connection.prepare("SELECT time_zone FROM shop WHERE id = ?")
+        try statement.bindText(shopID.uuidString, at: 1)
+        guard try statement.step(), let zone = statement.columnText(0) else {
+            throw StoreError.shopNotConfigured
+        }
+        return zone
+    }
+
+    /// Store-local posting date, from the time zone persisted at setup.
+    private static func businessDate(
+        for date: Date,
+        timeZoneIdentifier: String
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: timeZoneIdentifier) ?? .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+}

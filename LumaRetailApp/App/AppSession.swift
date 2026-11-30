@@ -23,7 +23,7 @@ final class AppSession: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var isSaving = false
 
-    private let store: (any OnboardingStore & ProductStore & CartStore)?
+    private let store: (any OnboardingStore & ProductStore & CartStore & SaleStore)?
     private let startupError: String?
     private var didLoad = false
     /// Catalog state shared by the product screens once setup is complete.
@@ -31,7 +31,7 @@ final class AppSession: ObservableObject {
     /// Cart state shared by Beranda and Penjualan (LR-2.2).
     let cart: CartModel?
 
-    init(store: any OnboardingStore & ProductStore & CartStore) {
+    init(store: any OnboardingStore & ProductStore & CartStore & SaleStore) {
         self.store = store
         self.startupError = nil
         self.catalog = ProductCatalogModel(store: store)

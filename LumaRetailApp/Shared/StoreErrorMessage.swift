@@ -25,6 +25,12 @@ enum StoreErrorMessage {
             return "Baris keranjang sudah tidak ada. Muat ulang keranjang."
         case .productNotSellable:
             return "Produk diarsipkan atau tidak punya satuan aktif. Pulihkan dulu untuk menjualnya."
+        case .cartEmpty:
+            return "Keranjang masih kosong."
+        case .paymentMethodRequired:
+            return "Pilih metode pembayaran dulu."
+        case .manualConfirmationRequired:
+            return "Konfirmasi dulu bahwa pembayaran QRIS sudah diterima."
         case .shopAlreadyExists:
             return "Toko sudah tersimpan di perangkat ini."
         case .shopNotConfigured:

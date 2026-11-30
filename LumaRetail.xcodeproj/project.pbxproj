@@ -30,6 +30,8 @@
 		B20000000000000000000047 /* StoreErrorMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000046 /* StoreErrorMessage.swift */; };
 		B20000000000000000000049 /* CartModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000048 /* CartModel.swift */; };
 		B2000000000000000000004B /* CartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000004A /* CartView.swift */; };
+		B2000000000000000000004D /* PaymentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000004C /* PaymentView.swift */; };
+		B2000000000000000000004F /* PaymentModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000004E /* PaymentModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,6 +57,8 @@
 		B20000000000000000000046 /* StoreErrorMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/StoreErrorMessage.swift; sourceTree = "<group>"; };
 		B20000000000000000000048 /* CartModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Cart/CartModel.swift; sourceTree = "<group>"; };
 		B2000000000000000000004A /* CartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Cart/CartView.swift; sourceTree = "<group>"; };
+		B2000000000000000000004C /* PaymentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Cart/PaymentView.swift; sourceTree = "<group>"; };
+		B2000000000000000000004E /* PaymentModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Cart/PaymentModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -110,6 +114,8 @@
 				B20000000000000000000046 /* StoreErrorMessage.swift */,
 				B20000000000000000000048 /* CartModel.swift */,
 				B2000000000000000000004A /* CartView.swift */,
+				B2000000000000000000004C /* PaymentView.swift */,
+				B2000000000000000000004E /* PaymentModel.swift */,
 			);
 			path = LumaRetailApp;
 			sourceTree = "<group>";
@@ -212,6 +218,8 @@
 				B20000000000000000000047 /* StoreErrorMessage.swift in Sources */,
 				B20000000000000000000049 /* CartModel.swift in Sources */,
 				B2000000000000000000004B /* CartView.swift in Sources */,
+				B2000000000000000000004D /* PaymentView.swift in Sources */,
+				B2000000000000000000004F /* PaymentModel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

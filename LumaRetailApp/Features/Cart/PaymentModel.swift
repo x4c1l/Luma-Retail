@@ -1,0 +1,109 @@
+import Combine
+import Foundation
+import LumaDomain
+import LumaStore
+
+/// D16 state: the tender choice, the manual QRIS confirmation, the saving guard
+/// and the saved sale.
+///
+/// The view only reads this model and forwards taps. The checkout key belongs
+/// here, so a retry after a failed write reuses it and the store returns the
+/// same sale instead of writing a second one. The cart is refreshed by
+/// `CartModel` after a commit, so the screen behind this one is already empty.
+@MainActor
+final class PaymentModel: ObservableObject {
+    /// One checkout attempt moves from editing to saving to saved, or back to
+    /// editing with an Indonesian message and an untouched cart.
+    enum Phase: Equatable {
+        case editing
+        case saving
+        case saved(Sale)
+    }
+
+    @Published var method: PaymentMethod = .cash
+    @Published var qrisConfirmed = false
+    @Published private(set) var phase: Phase = .editing
+    @Published private(set) var errorMessage: String?
+
+    /// Idempotency key for this checkout. Constant across retries in this
+    /// screen; a fresh sale takes a fresh key.
+    let checkoutID: UUID
+
+    private let cart: CartModel
+    private var isSaving = false
+
+    init(cart: CartModel, checkoutID: UUID = UUID()) {
+        self.cart = cart
+        self.checkoutID = checkoutID
+    }
+
+    var total: Money { cart.total }
+    var lineCount: Int { cart.lines.count }
+    var isZeroDue: Bool { cart.total.isZero }
+
+    var savedSale: Sale? {
+        if case .saved(let sale) = phase {
+            return sale
+        }
+        return nil
+    }
+
+    /// Saving in progress: the screen disables the button and the dismissal.
+    var isBusy: Bool {
+        if case .saving = phase {
+            return true
+        }
+        return false
+    }
+
+    /// QRIS above zero only settles after the owner confirms receipt. A zero
+    /// total needs no method at all.
+    var canSave: Bool {
+        guard !isBusy, savedSale == nil else { return false }
+        if isZeroDue { return true }
+        return method == .cash || qrisConfirmed
+    }
+
+    var buttonTitle: String {
+        if isZeroDue { return "Simpan transaksi Rp0" }
+        switch method {
+        case .cash: return "Simpan penjualan tunai"
+        case .qris: return "Konfirmasi pembayaran QRIS"
+        }
+    }
+
+    /// A zero total cannot carry a method; switching to QRIS must still require
+    /// the explicit confirmation before the button unlocks.
+    func selectMethod(_ next: PaymentMethod) {
+        guard !isBusy, savedSale == nil, !isZeroDue else { return }
+        method = next
+        if next == .cash {
+            qrisConfirmed = false
+        }
+    }
+
+    /// Commits the cart once. Repeated taps while saving are ignored here and
+    /// again by `CartModel`, so two sales cannot be started from one screen.
+    func save() async {
+        guard canSave, !isSaving else { return }
+        isSaving = true
+        phase = .saving
+        errorMessage = nil
+
+        let request = CheckoutRequest(
+            checkoutID: checkoutID,
+            method: isZeroDue ? nil : method,
+            confirmedAt: !isZeroDue && method == .qris ? Date() : nil
+        )
+
+        let result = await cart.checkout(request)
+        isSaving = false
+        switch result {
+        case .saved(let sale):
+            phase = .saved(sale)
+        case .failed(let message):
+            phase = .editing
+            errorMessage = message
+        }
+    }
+}

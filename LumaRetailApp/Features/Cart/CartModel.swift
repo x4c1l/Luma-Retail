@@ -10,18 +10,25 @@ import LumaStore
 /// state, so the screen always shows what is persisted.
 @MainActor
 final class CartModel: ObservableObject {
+    /// Outcome of one checkout attempt, for D16.
+    enum CheckoutResult {
+        case saved(Sale)
+        case failed(String)
+    }
+
     @Published private(set) var draft: CartDraft
     @Published var searchText = ""
     @Published private(set) var results: [ProductSummary] = []
     @Published private(set) var isBusy = false
+    @Published private(set) var isCheckingOut = false
     @Published private(set) var isSearching = false
     @Published var errorMessage: String?
 
-    private let store: any ProductStore & CartStore
+    private let store: any ProductStore & CartStore & SaleStore
     private var loadGeneration = 0
     private var searchGeneration = 0
 
-    init(store: any ProductStore & CartStore) {
+    init(store: any ProductStore & CartStore & SaleStore) {
         self.store = store
         self.draft = CartDraft(
             id: UUID(),
@@ -159,6 +166,30 @@ final class CartModel: ObservableObject {
                 for: error,
                 fallback: "Baris gagal dihapus. Coba lagi."
             )
+        }
+    }
+
+    /// Commits the cart as one sale. A retry must reuse the same checkout key;
+    /// a saved sale empties the draft in local state too.
+    func checkout(_ request: CheckoutRequest) async -> CheckoutResult {
+        guard !isCheckingOut else {
+            return .failed("Penyimpanan masih berjalan. Tunggu sebentar.")
+        }
+        isCheckingOut = true
+        defer { isCheckingOut = false }
+
+        do {
+            let sale = try await store.checkout(request)
+            draft = try await store.currentCart()
+            errorMessage = nil
+            return .saved(sale)
+        } catch {
+            let message = StoreErrorMessage.text(
+                for: error,
+                fallback: "Penjualan belum tersimpan. Coba lagi."
+            )
+            errorMessage = message
+            return .failed(message)
         }
     }
 

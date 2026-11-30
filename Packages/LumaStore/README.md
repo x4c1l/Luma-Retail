@@ -8,8 +8,8 @@ it uses only the SQLite3 C API and Foundation.
 | Path | Contents |
 | --- | --- |
 | `Sources/CSQLite` | System library target: module map, umbrella header, vendored `sqlite3.h`. |
-| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the local cart, the `OnboardingStore`, `ProductStore` and `CartStore` protocols, and the `LumaStore` actor. |
-| `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence, the catalog, the cart and serialized concurrent writes. |
+| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the local cart, paid sales, the `OnboardingStore`, `ProductStore`, `CartStore` and `SaleStore` protocols, and the `LumaStore` actor. |
+| `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence, the catalog, the cart, checkout, and serialized concurrent writes. |
 
 ## Guarantees
 
@@ -35,6 +35,12 @@ it uses only the SQLite3 C API and Foundation.
   unit price at insert time; the cart writes no stock and reserves nothing.
   Rows are created on the first mutation, so an empty cart stores nothing and
   the draft id stays stable through clear.
+- Schema version 4 adds `sale`, `sale_line`, `payment` and `sale_counter`.
+  Lines keep name, unit, price and gross snapshots and drop their product
+  references if a product is removed. `sale.checkout_uuid` and the per-shop
+  reference are unique. Checkout writes the sale, settlement, stock movements
+  and balances, then clears the cart lines inside one transaction; a repeated
+  checkout key returns the recorded sale without touching stock.
 
 ## SQLite header provenance
 

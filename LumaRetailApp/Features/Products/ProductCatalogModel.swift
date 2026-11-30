@@ -42,6 +42,7 @@ final class ProductCatalogModel: ObservableObject {
     @Published private(set) var errorMessage: String?
 
     private let store: any ProductStore
+    private var generation = 0
 
     init(store: any ProductStore) {
         self.store = store
@@ -57,15 +58,28 @@ final class ProductCatalogModel: ObservableObject {
     }
 
     /// Reloads the list for the current search and filter.
+    ///
+    /// A slower refresh must not overwrite the result of a newer one, so each
+    /// call takes a token and only the newest token may publish.
     func refresh() async {
+        generation += 1
+        let token = generation
+        let query = queryKey
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            if token == generation {
+                isLoading = false
+            }
+        }
         do {
-            products = try await store.listProducts(
+            let found = try await store.listProducts(
                 ProductQuery(search: searchText, filter: filter.storeFilter)
             )
+            guard token == generation, query == queryKey else { return }
+            products = found
             errorMessage = nil
         } catch {
+            guard token == generation else { return }
             errorMessage = StoreErrorMessage.text(
                 for: error,
                 fallback: "Daftar produk gagal dimuat. Coba lagi."

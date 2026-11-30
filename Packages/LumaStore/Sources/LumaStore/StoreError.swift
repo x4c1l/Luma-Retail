@@ -20,4 +20,10 @@ public enum StoreError: Error, Equatable, Sendable {
     /// The product cannot be added to a new sale: it is archived or has no
     /// active base unit.
     case productNotSellable
+    /// Checkout needs at least one cart line.
+    case cartEmpty
+    /// A sale above zero needs a tender method.
+    case paymentMethodRequired
+    /// QRIS only settles after the owner confirms receipt.
+    case manualConfirmationRequired
 }

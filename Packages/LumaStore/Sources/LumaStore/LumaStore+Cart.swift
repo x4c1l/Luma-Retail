@@ -163,7 +163,7 @@ extension LumaStore {
     // MARK: - Query helpers
 
     /// The draft with render-ready lines, or an empty draft when no row exists.
-    private static func readCart(_ connection: SQLiteConnection) throws -> CartDraft {
+    static func readCart(_ connection: SQLiteConnection) throws -> CartDraft {
         let head = try connection.prepare("SELECT id, updated_at_ms FROM cart_draft")
         guard try head.step(),
               let raw = head.columnText(0),

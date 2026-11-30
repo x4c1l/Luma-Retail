@@ -1,31 +1,31 @@
-# Xcode and iPhone verification (LR-1.4 to LR-2.2)
+# Xcode and iPhone verification (LR-1.4 to LR-2.3)
 
 The candidate was built, parsed and tested on Linux only. Nothing in this
 document has been executed on Apple hardware yet. Patra runs these steps on the
 Mac and sends the evidence back. Sections 2 to 7 cover the onboarding flow from
-LR-1.4, section 8 covers the product catalog from LR-2.1, and section 9 covers
-the local cart from LR-2.2.
+LR-1.4, section 8 covers the product catalog from LR-2.1, section 9 covers the
+local cart from LR-2.2, and section 10 covers payment and checkout from LR-2.3.
 
 Record the result of every numbered step, including failures. A failed step is
 useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-2-2` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-2-3` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of an earlier branch: LR-2.2 commits on top of LR-2.1 at
-`d0aa94543cbc0a75f2bef10bcf5120b1329575ef`.
+of an earlier branch: LR-2.3 commits on top of LR-2.2 at
+`eaae32caa6a8cda934e120f9925e45b23c42947a`.
 
 Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-2-2.bundle HEAD foundation/lr-2-2
+git bundle create /tmp/luma-lr-2-3.bundle HEAD foundation/lr-2-3
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-2-2.bundle Luma-Retail
+git clone /path/to/luma-lr-2-3.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-2-2
+git switch foundation/lr-2-3
 ```
 
 Route B, after an approved push:
@@ -33,7 +33,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-2-2
+git switch foundation/lr-2-3
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -222,7 +222,39 @@ product. No camera scan, discount, stock deduction or payment save is in scope.
     screenshot. Text must stay readable, the quantity controls must stay at
     least 44 pt, and no control may be clipped.
 
-## 9. Evidence to return
+## 9. Payment and checkout on the iPhone (LR-2.3)
+
+Run this after the cart checks, on the same install, with at least one active
+product with a balance. No discount, tax, receipt or printing is in scope.
+
+1. Add two units of a product to the cart and tap `Lanjut bayar`. D16 shows the
+   total prominently and the Tunai/QRIS choice. Capture the screenshot.
+2. Keep Tunai selected and tap `Simpan penjualan tunai`. Expect a saving state
+   that refuses a second tap, then `Penjualan tersimpan` with a reference like
+   `LR-YYYYMMDD-0001` and the total. Capture it, tap `Selesai`, and confirm D14
+   is empty with `Lanjut bayar` disabled.
+3. Open the product in Produk. The balance dropped by the sold quantity and the
+   history shows one `Penjualan` movement with the sale reference, the correct
+   before and after values, and no second movement. Capture it.
+4. Add one unit and choose QRIS. The save button must stay disabled until
+   `Pembayaran QRIS sudah diterima` is on; with the toggle off, capture the
+   disabled state. Turn it on, save, and confirm the reference continues with
+   `-0002`.
+5. Sell more than the recorded balance. The sale must save and the balance must
+   become negative; the D06 indicator follows. Capture it.
+6. Set a product price to zero, add it, and pay. D16 must show no method choice
+   and `Simpan transaksi Rp0`; the saved reference and zero total appear.
+7. Failure/retry: enable Airplane Mode and repeat one cash sale. It must still
+   save locally. If a write fails (for example by forcing the app to quit while
+   saving), reopening must show either the completed sale reference on retry or
+   the untouched cart, never a second sale.
+8. Force quit right after a successful sale, relaunch, and confirm the cart is
+   still empty and the saved reference is not repeated by a later sale.
+9. Set Larger Text to a large size, reopen D16, and capture it. The total, the
+   method control, the QRIS toggle and the save button must stay readable with
+   44 pt targets.
+
+## 10. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -239,8 +271,11 @@ product. No camera scan, discount, stock deduction or payment save is in scope.
   archived, the restore conflict, and the two large-text shots from step 12.
 - Screenshots for LR-2.2: D14 empty from Beranda, D14 with one and two lines,
   the invalid-quantity message, the restored cart after force quit, the archived
-  product line, the `Lanjut bayar` placeholder, and the large-text cart from
-  step 13.
+  product line, and the large-text cart from step 13.
+- Screenshots for LR-2.3: D16 with the total and methods, the saved reference,
+  D14 empty after checkout, the `Penjualan` movement in D08, the disabled QRIS
+  save, the negative balance after selling above stock, a zero-total sale, and
+  the large-text payment screen.
 - Any manual fix applied, as a diff, plus the reason.
 
 Send the evidence to Miles for a fresh handoff. Do not push, merge or deploy.

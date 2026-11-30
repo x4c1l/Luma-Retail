@@ -8,7 +8,7 @@ struct CartView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showClearConfirm = false
-    @State private var showPayPlaceholder = false
+    @State private var showPayment = false
 
     var body: some View {
         NavigationStack {
@@ -70,10 +70,8 @@ struct CartView: View {
         } message: {
             Text("Semua baris dihapus dari keranjang. Tindakan ini tidak bisa dibatalkan.")
         }
-        .alert("Pembayaran belum tersedia", isPresented: $showPayPlaceholder) {
-            Button("Mengerti", role: .cancel) {}
-        } message: {
-            Text("Penyimpanan transaksi dan pembayaran masuk tahap berikutnya. Keranjang tetap tersimpan di perangkat ini.")
+        .sheet(isPresented: $showPayment) {
+            PaymentView(cart: model)
         }
     }
 
@@ -181,7 +179,7 @@ struct CartView: View {
             }
 
             Button {
-                showPayPlaceholder = true
+                showPayment = true
             } label: {
                 Text("Lanjut bayar")
                     .font(.headline)
@@ -189,7 +187,7 @@ struct CartView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(LumaTheme.forest)
-            .disabled(model.isEmpty || model.isBusy)
+            .disabled(model.isEmpty || model.isBusy || model.isCheckingOut)
         }
         .padding(16)
         .background(.ultraThinMaterial)
