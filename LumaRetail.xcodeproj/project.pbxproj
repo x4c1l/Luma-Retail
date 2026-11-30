@@ -1,0 +1,299 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B20000000000000000000012 /* LumaDomain in Frameworks */ = {isa = PBXBuildFile; productRef = B20000000000000000000011 /* LumaDomain */; };
+		B20000000000000000000030 /* LumaRetailApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000020 /* LumaRetailApp.swift */; };
+		B20000000000000000000031 /* LumaTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000021 /* LumaTheme.swift */; };
+		B20000000000000000000032 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000022 /* WelcomeView.swift */; };
+		B20000000000000000000033 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000023 /* RootTabView.swift */; };
+		B20000000000000000000034 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000024 /* HomeView.swift */; };
+		B20000000000000000000035 /* ProductsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000025 /* ProductsView.swift */; };
+		B20000000000000000000036 /* SalesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000026 /* SalesView.swift */; };
+		B20000000000000000000037 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000027 /* SettingsView.swift */; };
+		B20000000000000000000038 /* MoneyDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000028 /* MoneyDisplay.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B20000000000000000000009 /* LumaRetailApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaRetailApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000000000000000000020 /* LumaRetailApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/LumaRetailApp.swift; sourceTree = "<group>"; };
+		B20000000000000000000021 /* LumaTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem/LumaTheme.swift; sourceTree = "<group>"; };
+		B20000000000000000000022 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome/WelcomeView.swift; sourceTree = "<group>"; };
+		B20000000000000000000023 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shell/RootTabView.swift; sourceTree = "<group>"; };
+		B20000000000000000000024 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Home/HomeView.swift; sourceTree = "<group>"; };
+		B20000000000000000000025 /* ProductsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductsView.swift; sourceTree = "<group>"; };
+		B20000000000000000000026 /* SalesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SalesView.swift; sourceTree = "<group>"; };
+		B20000000000000000000027 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/SettingsView.swift; sourceTree = "<group>"; };
+		B20000000000000000000028 /* MoneyDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/MoneyDisplay.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		B20000000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B20000000000000000000012 /* LumaDomain in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B20000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				B20000000000000000000004 /* LumaRetailApp */,
+				B20000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B20000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B20000000000000000000009 /* LumaRetailApp.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B20000000000000000000004 /* LumaRetailApp */ = {
+			isa = PBXGroup;
+			children = (
+				B20000000000000000000020 /* LumaRetailApp.swift */,
+				B20000000000000000000021 /* LumaTheme.swift */,
+				B20000000000000000000022 /* WelcomeView.swift */,
+				B20000000000000000000023 /* RootTabView.swift */,
+				B20000000000000000000024 /* HomeView.swift */,
+				B20000000000000000000025 /* ProductsView.swift */,
+				B20000000000000000000026 /* SalesView.swift */,
+				B20000000000000000000027 /* SettingsView.swift */,
+				B20000000000000000000028 /* MoneyDisplay.swift */,
+			);
+			path = LumaRetailApp;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B20000000000000000000005 /* LumaRetailApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2000000000000000000000D /* Build configuration list for PBXNativeTarget "LumaRetailApp" */;
+			buildPhases = (
+				B20000000000000000000006 /* Sources */,
+				B20000000000000000000007 /* Frameworks */,
+				B20000000000000000000008 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LumaRetailApp;
+			packageProductDependencies = (
+				B20000000000000000000011 /* LumaDomain */,
+			);
+			productName = LumaRetailApp;
+			productReference = B20000000000000000000009 /* LumaRetailApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B20000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					B20000000000000000000005 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = B2000000000000000000000A /* Build configuration list for PBXProject "LumaRetail" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = id;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				id,
+				en,
+				Base,
+			);
+			mainGroup = B20000000000000000000002;
+			packageReferences = (
+				B20000000000000000000010 /* XCLocalSwiftPackageReference "Packages/LumaDomain" */,
+			);
+			productRefGroup = B20000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B20000000000000000000005 /* LumaRetailApp */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B20000000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B20000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B20000000000000000000030 /* LumaRetailApp.swift in Sources */,
+				B20000000000000000000031 /* LumaTheme.swift in Sources */,
+				B20000000000000000000032 /* WelcomeView.swift in Sources */,
+				B20000000000000000000033 /* RootTabView.swift in Sources */,
+				B20000000000000000000034 /* HomeView.swift in Sources */,
+				B20000000000000000000035 /* ProductsView.swift in Sources */,
+				B20000000000000000000036 /* SalesView.swift in Sources */,
+				B20000000000000000000037 /* SettingsView.swift in Sources */,
+				B20000000000000000000038 /* MoneyDisplay.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B2000000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		B2000000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		B2000000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lumaretail.local;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B2000000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lumaretail.local;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B2000000000000000000000A /* Build configuration list for PBXProject "LumaRetail" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2000000000000000000000B /* Debug */,
+				B2000000000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2000000000000000000000D /* Build configuration list for PBXNativeTarget "LumaRetailApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B2000000000000000000000E /* Debug */,
+				B2000000000000000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B20000000000000000000010 /* XCLocalSwiftPackageReference "Packages/LumaDomain" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/LumaDomain;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B20000000000000000000011 /* LumaDomain */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LumaDomain;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = B20000000000000000000001 /* Project object */;
+}
