@@ -15,4 +15,9 @@ public enum StoreError: Error, Equatable, Sendable {
     case productNotFound
     /// Another active product or unit already owns this barcode.
     case duplicateBarcode(String)
+    /// No cart line exists with that identifier.
+    case cartLineNotFound
+    /// The product cannot be added to a new sale: it is archived or has no
+    /// active base unit.
+    case productNotSellable
 }

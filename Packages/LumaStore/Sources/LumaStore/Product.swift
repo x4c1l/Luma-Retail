@@ -64,6 +64,8 @@ public struct ProductSummary: Equatable, Sendable, Identifiable {
     public var sellingPrice: Money
     public var balance: Quantity
     public var baseUnitLabel: String
+    /// Smallest sellable step of the base unit, needed to add one step to a cart.
+    public var baseIncrement: Quantity
     public var isActive: Bool
     public var barcode: String?
 
@@ -73,6 +75,7 @@ public struct ProductSummary: Equatable, Sendable, Identifiable {
         sellingPrice: Money,
         balance: Quantity,
         baseUnitLabel: String,
+        baseIncrement: Quantity,
         isActive: Bool,
         barcode: String?
     ) {
@@ -81,6 +84,7 @@ public struct ProductSummary: Equatable, Sendable, Identifiable {
         self.sellingPrice = sellingPrice
         self.balance = balance
         self.baseUnitLabel = baseUnitLabel
+        self.baseIncrement = baseIncrement
         self.isActive = isActive
         self.barcode = barcode
     }

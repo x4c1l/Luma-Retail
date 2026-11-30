@@ -3,7 +3,9 @@ import SwiftUI
 /// D20 Penjualan placeholder with the required Jual Cepat primary action.
 /// Report totals, period filter and history arrive in later stories.
 struct SalesView: View {
-    @State private var showComingSoon = false
+    let cart: CartModel
+
+    @State private var showCart = false
 
     var body: some View {
         NavigationStack {
@@ -17,7 +19,7 @@ struct SalesView: View {
                     .foregroundStyle(LumaTheme.ink.opacity(0.7))
                     .multilineTextAlignment(.center)
 
-                Button(action: { showComingSoon = true }) {
+                Button(action: { showCart = true }) {
                     Label("Jual Cepat", systemImage: "cart")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
@@ -29,10 +31,8 @@ struct SalesView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LumaTheme.paper.ignoresSafeArea())
             .navigationTitle("Penjualan")
-            .alert("Segera hadir", isPresented: $showComingSoon) {
-                Button("Tutup", role: .cancel) {}
-            } message: {
-                Text("Alur ini masuk story berikutnya.")
+            .sheet(isPresented: $showCart) {
+                CartView(model: cart)
             }
         }
     }

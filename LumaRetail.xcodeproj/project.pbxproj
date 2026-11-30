@@ -28,6 +28,8 @@
 		B20000000000000000000043 /* ProductFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000042 /* ProductFormView.swift */; };
 		B20000000000000000000045 /* ProductFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000044 /* ProductFormat.swift */; };
 		B20000000000000000000047 /* StoreErrorMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000046 /* StoreErrorMessage.swift */; };
+		B20000000000000000000049 /* CartModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000048 /* CartModel.swift */; };
+		B2000000000000000000004B /* CartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000004A /* CartView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -51,6 +53,8 @@
 		B20000000000000000000042 /* ProductFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductFormView.swift; sourceTree = "<group>"; };
 		B20000000000000000000044 /* ProductFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductFormat.swift; sourceTree = "<group>"; };
 		B20000000000000000000046 /* StoreErrorMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/StoreErrorMessage.swift; sourceTree = "<group>"; };
+		B20000000000000000000048 /* CartModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Cart/CartModel.swift; sourceTree = "<group>"; };
+		B2000000000000000000004A /* CartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Cart/CartView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -104,6 +108,8 @@
 				B20000000000000000000042 /* ProductFormView.swift */,
 				B20000000000000000000044 /* ProductFormat.swift */,
 				B20000000000000000000046 /* StoreErrorMessage.swift */,
+				B20000000000000000000048 /* CartModel.swift */,
+				B2000000000000000000004A /* CartView.swift */,
 			);
 			path = LumaRetailApp;
 			sourceTree = "<group>";
@@ -204,6 +210,8 @@
 				B20000000000000000000043 /* ProductFormView.swift in Sources */,
 				B20000000000000000000045 /* ProductFormat.swift in Sources */,
 				B20000000000000000000047 /* StoreErrorMessage.swift in Sources */,
+				B20000000000000000000049 /* CartModel.swift in Sources */,
+				B2000000000000000000004B /* CartView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

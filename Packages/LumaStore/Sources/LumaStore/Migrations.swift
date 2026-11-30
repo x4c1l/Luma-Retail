@@ -40,7 +40,8 @@ struct Migration {
             );
             """
         ),
-        Migration(version: 2, sql: SchemaV2.sql)
+        Migration(version: 2, sql: SchemaV2.sql),
+        Migration(version: 3, sql: SchemaV3.sql)
     ]
 
     static var latestVersion: Int32 {

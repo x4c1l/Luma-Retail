@@ -13,7 +13,8 @@ extension LumaStore {
         let search = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
         var sql = """
             SELECT p.id, p.name, u.selling_price_rupiah,
-                   COALESCE(b.quantity_thousandths, 0), u.label, p.is_active,
+                   COALESCE(b.quantity_thousandths, 0), u.label,
+                   p.base_increment_thousandths, p.is_active,
                    (SELECT bc.text FROM barcode bc
                     WHERE bc.product_id = p.id AND bc.is_active = 1 LIMIT 1)
             FROM product p
@@ -48,8 +49,9 @@ extension LumaStore {
                 sellingPrice: Money(rupiah: statement.columnInt64(2)),
                 balance: Quantity(thousandths: statement.columnInt64(3)),
                 baseUnitLabel: statement.columnText(4) ?? "",
-                isActive: statement.columnInt64(5) == 1,
-                barcode: statement.columnText(6)
+                baseIncrement: Quantity(thousandths: statement.columnInt64(5)),
+                isActive: statement.columnInt64(6) == 1,
+                barcode: statement.columnText(7)
             ))
         }
         return result
@@ -261,7 +263,7 @@ extension LumaStore {
 
     // MARK: - Statement helpers
 
-    private func currentShopIdentifier() throws -> UUID {
+    func currentShopIdentifier() throws -> UUID {
         let statement = try connection.prepare("SELECT id FROM shop LIMIT 1")
         guard try statement.step(), let raw = statement.columnText(0) else {
             throw StoreError.shopNotConfigured

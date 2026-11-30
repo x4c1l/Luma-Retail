@@ -1,30 +1,31 @@
-# Xcode and iPhone verification (LR-1.4 and LR-2.1)
+# Xcode and iPhone verification (LR-1.4 to LR-2.2)
 
 The candidate was built, parsed and tested on Linux only. Nothing in this
 document has been executed on Apple hardware yet. Patra runs these steps on the
 Mac and sends the evidence back. Sections 2 to 7 cover the onboarding flow from
-LR-1.4; section 8 covers the product catalog added by LR-2.1.
+LR-1.4, section 8 covers the product catalog from LR-2.1, and section 9 covers
+the local cart from LR-2.2.
 
 Record the result of every numbered step, including failures. A failed step is
 useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-2-1` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-2-2` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of `foundation/lr-1-3`: LR-2.1 commits on top of LR-1.4 at
-`04fa9720d01ead978747dc1fec643b3634ec2356`.
+of an earlier branch: LR-2.2 commits on top of LR-2.1 at
+`d0aa94543cbc0a75f2bef10bcf5120b1329575ef`.
 
 Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-2-1.bundle foundation/lr-2-1
+git bundle create /tmp/luma-lr-2-2.bundle HEAD foundation/lr-2-2
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-2-1.bundle Luma-Retail
+git clone /path/to/luma-lr-2-2.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-2-1
+git switch foundation/lr-2-2
 ```
 
 Route B, after an approved push:
@@ -32,7 +33,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-2-1
+git switch foundation/lr-2-2
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -179,7 +180,49 @@ cart are in scope; both belong to later stories.
 12. Set Larger Text to a large size, reopen Produk and one D08, and capture a
     screenshot of each. Text must stay readable and no control clipped.
 
-## 8. Evidence to return
+## 8. Local cart on the iPhone (LR-2.2)
+
+Run this after the product checks, on the same install, with at least one active
+product. No camera scan, discount, stock deduction or payment save is in scope.
+
+1. From Beranda, tap `Jual Cepat`. D14 opens as a sheet with the search field,
+   an empty-cart state and `Lanjut bayar` disabled. Capture the screenshot.
+2. Search `kopi`. The active product appears with its price per unit and current
+   balance. Tap `Tambah`. The line appears with quantity `1`, the unit label,
+   the row total, and subtotal and total equal that row.
+3. Tap `Tambah` again for the same product. The line quantity becomes `2`; no
+   second line appears for the same unit. Row total, subtotal and total double.
+4. Change the quantity in the text field to `3` and dismiss the keyboard. The
+   row total, subtotal and total update. Enter `0` and expect
+   `Kuantitas minimal 1 <unit>.` with the previous quantity kept. Enter a value
+   off the increment (for example `0,25` on a 1-unit product) and expect the
+   multiple error.
+5. Add a second active product. Two lines show in the order they were added.
+   Remove the second line with the trash button; the cart returns to one line
+   and the totals match.
+6. Search a full barcode, a barcode fragment and a name. All three find the
+   product. Search text that matches nothing and expect the no-results message.
+7. Change the price of a product that is already in the cart from Produk, then
+   reopen D14. The row keeps the snapshotted price and the same total; the name
+   follows the edit.
+8. Force quit the app and relaunch. Open Jual Cepat from Beranda. The draft and
+   totals are the same as before the quit. Close the sheet, open Penjualan, tap
+   `Jual Cepat`, and confirm the same draft. Capture the restored cart.
+9. Archive a product that is in the cart from Produk. Reopen D14: the line is
+   still readable and removable, marked `Produk diarsipkan`, and `Lanjut bayar`
+   stays available. Remove the line.
+10. With an empty cart, `Lanjut bayar` stays disabled. Add one line, tap
+    `Lanjut bayar`, and confirm the placeholder explains that payment arrives
+    later; nothing is saved.
+11. Tap the trash control in the toolbar, confirm `Kosongkan keranjang`, and
+    expect the empty state with zero totals.
+12. Enable Airplane Mode and repeat one search, one add, one quantity edit and
+    one remove. Everything must work locally with no network.
+13. Set Larger Text to a large size, reopen D14 with items, and capture a
+    screenshot. Text must stay readable, the quantity controls must stay at
+    least 44 pt, and no control may be clipped.
+
+## 9. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -194,6 +237,10 @@ cart are in scope; both belong to later stories.
 - Screenshots for LR-2.1: D06 empty, D06 with search results, D07 with
   `Detail lainnya` open and the duplicate-barcode error, D08 with history, D08
   archived, the restore conflict, and the two large-text shots from step 12.
+- Screenshots for LR-2.2: D14 empty from Beranda, D14 with one and two lines,
+  the invalid-quantity message, the restored cart after force quit, the archived
+  product line, the `Lanjut bayar` placeholder, and the large-text cart from
+  step 13.
 - Any manual fix applied, as a diff, plus the reason.
 
 Send the evidence to Miles for a fresh handoff. Do not push, merge or deploy.

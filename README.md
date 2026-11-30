@@ -57,7 +57,26 @@ takes it back when it is still free.
 `ProductStore` in `Packages/LumaStore` is the seam the screens use; `LumaStore`
 is its only conformance and the only database writer. Opening stock is written
 as an `opening` movement plus the `stock_balance` row inside one transaction.
-Camera scan and the cart are later stories (2.5 and 2.2).
+Camera scan is a later story (2.5).
+
+## Local cart
+
+D04 Beranda and the Penjualan tab both open D14 Jual Cepat. The screen searches
+active products by name or barcode, adds one base increment per tap, merges a
+repeated product into its existing line, edits the quantity, removes a line and
+shows subtotal and total. `Lanjut bayar` is disabled while the cart is empty and
+opens a placeholder; saving a sale belongs to 2.3.
+
+Each line snapshots its unit price when it is added, so a later product price
+change never changes an open cart. The product name, unit label, increment and
+balance are read live from the catalog. The cart reserves no stock and never
+blocks a negative balance.
+
+`CartStore` in `Packages/LumaStore` is the seam, `LumaStore` is its only
+conformance and the only writer. `CartMath` in `Packages/LumaDomain` owns the
+line gross, half-up rupiah rounding and subtotal as pure functions with tests.
+Schema version 3 adds one `cart_draft` row per shop plus `cart_line`, both
+created on the first write, so an empty cart stores nothing.
 
 ## Working branches
 
@@ -67,6 +86,8 @@ Camera scan and the cart are later stories (2.5 and 2.2).
 - `foundation/lr-1-4`: local SQLite store plus the D01 to D04 onboarding flow.
 - `foundation/lr-2-1`: product catalog schema, `ProductStore`, and the D06 to
   D08 product screens.
+- `foundation/lr-2-2`: local cart schema, `CartStore`, `CartMath`, and the D04
+  and D14 Jual Cepat flow.
 
 ## Portable checks
 

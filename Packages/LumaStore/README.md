@@ -8,8 +8,8 @@ it uses only the SQLite3 C API and Foundation.
 | Path | Contents |
 | --- | --- |
 | `Sources/CSQLite` | System library target: module map, umbrella header, vendored `sqlite3.h`. |
-| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the `OnboardingStore` and `ProductStore` protocols and the `LumaStore` actor. |
-| `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence, the catalog and serialized concurrent writes. |
+| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the local cart, the `OnboardingStore`, `ProductStore` and `CartStore` protocols, and the `LumaStore` actor. |
+| `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence, the catalog, the cart and serialized concurrent writes. |
 
 ## Guarantees
 
@@ -30,6 +30,11 @@ it uses only the SQLite3 C API and Foundation.
   among active rows so an archived code can be reused.
 - Opening stock is one `opening` movement and the balance row written in the
   same transaction as the product, so no balance exists without its history.
+- Schema version 3 adds `cart_draft` and `cart_line`. A unique index allows one
+  draft per shop, and one line per product and unit. Each line snapshots the
+  unit price at insert time; the cart writes no stock and reserves nothing.
+  Rows are created on the first mutation, so an empty cart stores nothing and
+  the draft id stays stable through clear.
 
 ## SQLite header provenance
 

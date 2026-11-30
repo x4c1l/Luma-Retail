@@ -23,22 +23,26 @@ final class AppSession: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var isSaving = false
 
-    private let store: (any OnboardingStore & ProductStore)?
+    private let store: (any OnboardingStore & ProductStore & CartStore)?
     private let startupError: String?
     private var didLoad = false
     /// Catalog state shared by the product screens once setup is complete.
     let catalog: ProductCatalogModel?
+    /// Cart state shared by Beranda and Penjualan (LR-2.2).
+    let cart: CartModel?
 
-    init(store: any OnboardingStore & ProductStore) {
+    init(store: any OnboardingStore & ProductStore & CartStore) {
         self.store = store
         self.startupError = nil
         self.catalog = ProductCatalogModel(store: store)
+        self.cart = CartModel(store: store)
     }
 
     init(startupError: String) {
         self.store = nil
         self.startupError = startupError
         self.catalog = nil
+        self.cart = nil
     }
 
     /// Creates the session with the production store, or a failure session when

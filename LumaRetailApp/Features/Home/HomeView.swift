@@ -6,8 +6,10 @@ import LumaDomain
 /// stories.
 struct HomeView: View {
     let storeName: String
+    let cart: CartModel
 
     @State private var showComingSoon = false
+    @State private var showCart = false
 
     var body: some View {
         NavigationStack {
@@ -16,7 +18,7 @@ struct HomeView: View {
                     summaryCard
 
                     HStack(spacing: 12) {
-                        Button(action: { showComingSoon = true }) {
+                        Button(action: { showCart = true }) {
                             Label("Jual Cepat", systemImage: "cart")
                                 .font(.headline)
                                 .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
@@ -41,6 +43,9 @@ struct HomeView: View {
             }
             .background(LumaTheme.paper.ignoresSafeArea())
             .navigationTitle(storeName)
+            .sheet(isPresented: $showCart) {
+                CartView(model: cart)
+            }
             .alert("Segera hadir", isPresented: $showComingSoon) {
                 Button("Tutup", role: .cancel) {}
             } message: {

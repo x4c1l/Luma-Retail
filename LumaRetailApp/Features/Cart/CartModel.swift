@@ -1,0 +1,179 @@
+import Combine
+import Foundation
+import LumaDomain
+import LumaStore
+
+/// Cart state for D14 and the two Jual Cepat entry points.
+///
+/// Views never touch the store directly. Every mutation goes through
+/// `LumaStore` on the single writer and the returned draft replaces local
+/// state, so the screen always shows what is persisted.
+@MainActor
+final class CartModel: ObservableObject {
+    @Published private(set) var draft: CartDraft
+    @Published var searchText = ""
+    @Published private(set) var results: [ProductSummary] = []
+    @Published private(set) var isBusy = false
+    @Published private(set) var isSearching = false
+    @Published var errorMessage: String?
+
+    private let store: any ProductStore & CartStore
+    private var loadGeneration = 0
+    private var searchGeneration = 0
+
+    init(store: any ProductStore & CartStore) {
+        self.store = store
+        self.draft = CartDraft(
+            id: UUID(),
+            updatedAt: Date(),
+            lines: [],
+            subtotal: .zero,
+            total: .zero
+        )
+    }
+
+    var lines: [CartLine] { draft.lines }
+    var total: Money { draft.total }
+    var subtotal: Money { draft.subtotal }
+    var isEmpty: Bool { draft.isEmpty }
+
+    var isQuerying: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Loads the persisted draft. A stale response never overwrites a newer one.
+    func load() async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        do {
+            let loaded = try await store.currentCart()
+            guard generation == loadGeneration else { return }
+            draft = loaded
+            errorMessage = nil
+        } catch {
+            guard generation == loadGeneration else { return }
+            errorMessage = StoreErrorMessage.text(
+                for: error,
+                fallback: "Keranjang gagal dimuat. Coba lagi."
+            )
+        }
+    }
+
+    /// Search across name and barcode, active products only.
+    func search() async {
+        searchGeneration += 1
+        let generation = searchGeneration
+        let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else {
+            results = []
+            isSearching = false
+            return
+        }
+
+        isSearching = true
+        do {
+            let found = try await store.listProducts(
+                ProductQuery(search: term, filter: .active)
+            )
+            guard generation == searchGeneration else { return }
+            results = found
+            errorMessage = nil
+        } catch {
+            guard generation == searchGeneration else { return }
+            results = []
+            errorMessage = StoreErrorMessage.text(
+                for: error,
+                fallback: "Pencarian gagal. Coba lagi."
+            )
+        }
+        if generation == searchGeneration {
+            isSearching = false
+        }
+    }
+
+    func clearSearch() {
+        searchGeneration += 1
+        searchText = ""
+        results = []
+        isSearching = false
+    }
+
+    /// Adds one increment of a product, or merges it into its existing line.
+    func add(_ product: ProductSummary) async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            draft = try await store.addToCart(
+                productID: product.id,
+                quantityThousandths: product.baseIncrement.thousandths
+            )
+            errorMessage = nil
+        } catch {
+            errorMessage = StoreErrorMessage.text(
+                for: error,
+                fallback: "Produk gagal ditambahkan ke keranjang."
+            )
+        }
+    }
+
+    /// Sets an exact quantity. Returns the message to show on the row, or nil.
+    func setQuantity(lineID: UUID, thousandths: Int64) async -> String? {
+        guard !isBusy else { return "Tunggu sebentar." }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            draft = try await store.setCartLineQuantity(
+                lineID: lineID,
+                quantityThousandths: thousandths
+            )
+            errorMessage = nil
+            return nil
+        } catch {
+            return StoreErrorMessage.text(
+                for: error,
+                fallback: "Kuantitas gagal diubah."
+            )
+        }
+    }
+
+    /// Steps a line by its own increment. Returns the row message, or nil.
+    func step(_ line: CartLine, by steps: Int) async -> String? {
+        let delta = Int64(steps) * line.increment.thousandths
+        let (next, overflow) = line.quantity.thousandths.addingReportingOverflow(delta)
+        guard !overflow else {
+            return "Kuantitas terlalu besar."
+        }
+        return await setQuantity(lineID: line.id, thousandths: next)
+    }
+
+    func remove(_ line: CartLine) async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            draft = try await store.removeCartLine(lineID: line.id)
+            errorMessage = nil
+        } catch {
+            errorMessage = StoreErrorMessage.text(
+                for: error,
+                fallback: "Baris gagal dihapus. Coba lagi."
+            )
+        }
+    }
+
+    func clear() async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            draft = try await store.clearCart()
+            errorMessage = nil
+        } catch {
+            errorMessage = StoreErrorMessage.text(
+                for: error,
+                fallback: "Keranjang gagal dikosongkan. Coba lagi."
+            )
+        }
+    }
+}

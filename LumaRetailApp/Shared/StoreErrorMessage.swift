@@ -21,6 +21,10 @@ enum StoreErrorMessage {
             return "Barcode \(barcode) sudah dipakai produk aktif lain."
         case .productNotFound:
             return "Produk tidak ditemukan. Muat ulang daftar produk."
+        case .cartLineNotFound:
+            return "Baris keranjang sudah tidak ada. Muat ulang keranjang."
+        case .productNotSellable:
+            return "Produk diarsipkan atau tidak punya satuan aktif. Pulihkan dulu untuk menjualnya."
         case .shopAlreadyExists:
             return "Toko sudah tersimpan di perangkat ini."
         case .shopNotConfigured:
