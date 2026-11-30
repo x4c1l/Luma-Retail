@@ -1,0 +1,48 @@
+name: Luma Retail iPhone Simulator smoke
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  simulator:
+    name: Verify Xcode and iPhone Simulator
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - name: Boot an available iPhone
+        shell: bash
+        run: |
+          xcodebuild -version
+          echo "Commit: ${GITHUB_SHA}"
+
+          device_id="$(
+            xcrun simctl list --json devices available | python3 -c '
+          import json
+          import sys
+
+          prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
+          devices_by_runtime = json.load(sys.stdin)["devices"]
+          runtimes = sorted(
+              (runtime for runtime in devices_by_runtime if runtime.startswith(prefix)),
+              key=lambda runtime: tuple(int(part) for part in runtime[len(prefix):].split("-")),
+              reverse=True,
+          )
+          for runtime in runtimes:
+              iphones = [
+                  device for device in devices_by_runtime[runtime]
+                  if device.get("isAvailable") and device["name"].startswith("iPhone")
+              ]
+              if iphones:
+                  device = iphones[0]
+                  print(f"Selected {device['"'"'name'"'"']} on {runtime}", file=sys.stderr)
+                  print(device["udid"])
+                  break
+          else:
+              sys.exit("No available iPhone Simulator on this runner.")
+          '
+          )"
+
+          xcrun simctl bootstatus "$device_id" -b
+          echo "iPhone Simulator boot completed."
