@@ -1,9 +1,9 @@
 # Fallback only: XcodeGen specification for the LumaRetail project.
 #
 # The committed LumaRetail.xcodeproj is hand-written and has not been opened in
-# Xcode yet. If it fails to open or build on the Mac (LR-1.3 device
-# verification), install XcodeGen on the Mac and regenerate the project from
-# this file instead of editing the project by hand:
+# Xcode yet. If it fails to open or build on the Mac (device verification),
+# install XcodeGen on the Mac and regenerate the project from this file instead
+# of editing the project by hand:
 #
 #   brew install xcodegen
 #   xcodegen generate
@@ -17,6 +17,8 @@ options:
 packages:
   LumaDomain:
     path: Packages/LumaDomain
+  LumaStore:
+    path: Packages/LumaStore
 targets:
   LumaRetailApp:
     type: application
@@ -33,3 +35,5 @@ targets:
     dependencies:
       - package: LumaDomain
         product: LumaDomain
+      - package: LumaStore
+        product: LumaStore

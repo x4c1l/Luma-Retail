@@ -1,0 +1,63 @@
+# LumaStore
+
+Local SQLite persistence for Luma Retail V1. The package is platform-neutral:
+it uses only the SQLite3 C API and Foundation.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `Sources/CSQLite` | System library target: module map, umbrella header, vendored `sqlite3.h`. |
+| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the `OnboardingStore` protocol and the `LumaStore` actor. |
+| `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence and serialized concurrent writes. |
+
+## Guarantees
+
+- Ordered migrations stored in `PRAGMA user_version`, each applied inside its
+  own write transaction.
+- `PRAGMA foreign_keys = ON`, `journal_mode = WAL`, `synchronous = FULL` and a
+  `busy_timeout` configured on every open.
+- One actor owns one connection: all reads and writes are serialized per
+  database file. Multi-statement work uses `BEGIN IMMEDIATE`.
+- Exactly one shop row. The schema enforces it with a `UNIQUE` singleton column
+  and `CHECK (singleton = 1)`; the repository maps a second shop to
+  `StoreError.shopAlreadyExists`.
+- The onboarding draft is a single row updated with an upsert, so an
+  interrupted setup resumes from the last saved step.
+
+## SQLite header provenance
+
+`Sources/CSQLite/include/sqlite3.h` is the unmodified header from the
+public-domain SQLite 3.45.1 amalgamation:
+
+- Source: <https://www.sqlite.org/2024/sqlite-amalgamation-3450100.zip>
+- `SQLITE_VERSION` 3.45.1, `SQLITE_VERSION_NUMBER` 3045001
+- SHA-256 `41e066ccd4f89e938f136ceb48c996c54dc381b59fe566dea48864c3750b779e`
+
+It is vendored because Linux hosts that only install the `libsqlite3-0`
+runtime have no `sqlite3.h`. Apple platforms link the `libsqlite3` that ships
+with the SDK, because the module map declares `link "sqlite3"`.
+
+## Checks on Linux
+
+`swift test` links `-lsqlite3`, which needs the development symlink that only
+`libsqlite3-dev` provides. Without installing packages, point the linker at a
+directory that contains a symlink to the runtime library:
+
+```
+link_dir=/tmp/luma-sqlite-link
+mkdir -p "$link_dir"
+ln -sf /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 "$link_dir/libsqlite3.so"
+
+cd Packages/LumaStore
+swift test -Xlinker -L"$link_dir"
+```
+
+`scripts/linux-checks.sh` in the repository root does this for both packages
+plus the SwiftUI syntax check. If `libsqlite3-dev` is installed instead, plain
+`swift test` is enough.
+
+## Xcode
+
+`LumaRetail.xcodeproj` links this package as a local package dependency. No
+generated file is required.

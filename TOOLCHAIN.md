@@ -38,7 +38,43 @@ export PATH=<project-local>/swift-6.4.3-ubuntu24.04/usr/bin:$PATH
 - Apple device frameworks (AVFoundation, Core Bluetooth, SwiftUI): not imported
   in `Sources/LumaDomain`; the library target has no imports at all
 
-## App target configuration (LR-1.3)
+## Local storage package manifest
+
+- Package: `Packages/LumaStore`
+- Tools version: `swift-tools-version: 6.4`
+- Dependencies: none outside Foundation and the SQLite3 C API
+- Platforms declared: iOS 18
+- Targets: `CSQLite` (system library), `LumaStore`, `LumaStoreTests`
+- `CSQLite` is a system-library target: `module.modulemap` declares the umbrella
+  header `include/CSQLite.h` and `link "sqlite3"`, so Apple platforms link the
+  `libsqlite3` that ships with the SDK.
+- `Sources/CSQLite/include/sqlite3.h` is the unmodified header from the
+  public-domain SQLite 3.45.1 amalgamation
+  (`sqlite-amalgamation-3450100.zip`, published by sqlite.org, SHA-256
+  `41e066ccd4f89e938f136ceb48c996c54dc381b59fe566dea48864c3750b779e`). It is
+  vendored only because Lightsail ships the `libsqlite3.so.0` runtime without
+  headers; nothing in the package compiles SQLite from source.
+
+### Linux SQLite linking without root
+
+`ld` needs `libsqlite3.so`, which only `libsqlite3-dev` provides; Lightsail has
+`/usr/lib/x86_64-linux-gnu/libsqlite3.so.0` (3.45.1) and the `sqlite3` CLI. No
+package was installed. The checks point the linker at a temporary directory that
+holds a symlink to the runtime library:
+
+```
+link_dir=/tmp/luma-sqlite-link
+mkdir -p "$link_dir"
+ln -sf /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 "$link_dir/libsqlite3.so"
+swift test -Xlinker -L"$link_dir"
+```
+
+`-Xlinker -L` is required: `LIBRARY_PATH` alone is ignored by the Swift driver's
+own linking step in this toolchain. `scripts/linux-checks.sh` performs this
+setup automatically.
+
+
+## App target configuration (LR-1.3, unchanged in LR-1.4)
 
 | Setting | Value | Status |
 | --- | --- | --- |
@@ -47,7 +83,7 @@ export PATH=<project-local>/swift-6.4.3-ubuntu24.04/usr/bin:$PATH
 | Deployment target | iOS 18.0 (`IPHONEOS_DEPLOYMENT_TARGET = 18.0`) | Proposed, pin after device check |
 | Swift language version | 5.0 (`SWIFT_VERSION = 5.0`) | Compiles under the Swift 6.4.3 compiler in Swift 5 mode |
 | Device family | iPhone only (`TARGETED_DEVICE_FAMILY = 1`) | Portrait first, per UI/UX brief |
-| Package link | Local package reference `Packages/LumaDomain`, product `LumaDomain` | Hand-written project, unverified in Xcode |
+| Package link | Local package references `Packages/LumaDomain` and `Packages/LumaStore` | Hand-written project, unverified in Xcode |
 | Info.plist | `Config/Info.plist` via `INFOPLIST_FILE` | Parsed and key-checked on Linux |
 | Signing | `CODE_SIGN_STYLE = Automatic`, no team committed | Team is chosen on the Mac |
 
@@ -57,11 +93,25 @@ XcodeGen. Steps for the Mac are in `XCODE-VERIFICATION.md`.
 
 ## Clean-checkout commands
 
-From this repository root:
+From this repository root, one heavy job at a time:
 
 ```
 export PATH=<project-local>/swift-6.4.3-ubuntu24.04/usr/bin:$PATH
-cd Packages/LumaDomain
+./scripts/linux-checks.sh
+```
+
+The script runs, in order: `swift --version`, `swiftc -parse` for every
+`LumaRetailApp` source, then a clean `swift build` and `swift test` for
+`Packages/LumaStore`, then the same for `Packages/LumaDomain`. Equivalent manual
+commands:
+
+```
+cd Packages/LumaStore
+rm -rf .build .swiftpm
+swift build -Xlinker -L"$link_dir"
+swift test  -Xlinker -L"$link_dir"
+
+cd ../LumaDomain
 rm -rf .build .swiftpm
 swift build
 swift test
@@ -100,3 +150,28 @@ Timings vary per run; rerun the commands for fresh numbers.
 
 Xcode build, simulator run and iPhone run are not available on Lightsail and
 remain gaps for the device verification step.
+
+### LR-1.4, 30 Nov 2026, branch `foundation/lr-1-4`
+
+Run from a scratch copy of the candidate with no `.git`, `.build` or `.swiftpm`,
+using `./scripts/linux-checks.sh` so the SQLite link directory is prepared
+automatically. One heavy job at a time. Timings vary per run; rerun the script
+for fresh numbers.
+
+| Step | Exit status | Key output |
+| --- | --- | --- |
+| `swift --version` | 0 | `Swift version 6.4.3 (swift-6.4.3-RELEASE)`, `Target: x86_64-unknown-linux-gnu` |
+| `swiftc -parse` (14 `LumaRetailApp` sources) | 0 | `parse ok` per file, 14 of 14 |
+| `LumaStore`: `swift build` | 0 | `Build complete!` |
+| `LumaStore`: `swift test` | 0 | `Executed 24 tests, with 0 failures (0 unexpected)` |
+| `LumaDomain`: `swift build` | 0 | `Build complete!` |
+| `LumaDomain`: `swift test` | 0 | `Executed 2 tests, with 0 failures (0 unexpected)` |
+| `scripts/linux-checks.sh` overall | 0 | `all Linux checks passed` |
+
+`LumaStore` test groups: migrations 4, shop repository 11, onboarding draft 6,
+concurrency 3. SQLite linked against the runtime `libsqlite3.so.0` 3.45.1
+through the temporary symlink described above.
+
+Xcode build, simulator run and iPhone onboarding run remain gaps for the device
+verification step; steps are in `XCODE-VERIFICATION.md`.
+

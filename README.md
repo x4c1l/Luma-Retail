@@ -7,13 +7,15 @@ V1 targets one owner and one store per installation.
 
 | Path | Responsibility |
 | --- | --- |
-| `LumaRetailApp` | SwiftUI scenes, navigation and feature presentation (app target sources). |
-| `LumaRetail.xcodeproj` | Minimal Xcode project with one app target that links `LumaDomain`. |
+| `LumaRetailApp` | SwiftUI scenes, onboarding flow, navigation and feature presentation (app target sources). |
+| `LumaRetail.xcodeproj` | Minimal Xcode project with one app target that links `LumaDomain` and `LumaStore`. |
 | `Config/Info.plist` | App bundle metadata used through `INFOPLIST_FILE`. |
 | `Packages/LumaDomain` | Portable Swift package for domain values and rules. Builds and tests on Linux without Apple device frameworks. |
-| `Persistence` | Placeholder for SQLite migrations and repositories (LR-1.4 and later). |
+| `Packages/LumaStore` | Local SQLite persistence: migrations, the shop singleton, the onboarding draft and the `LumaStore` actor. |
+| `Persistence` | Placeholder for the remaining schema and repositories (later stories). |
 | `Platform` | Placeholder for AVFoundation, Bluetooth, Files and contact adapters. |
 | `Tests` | Placeholder for Apple integration and UI tests. |
+| `scripts/linux-checks.sh` | One Linux run: SwiftUI parse check, `LumaStore` build and test, `LumaDomain` build and test. |
 | `TOOLCHAIN.md` | Pinned Swift toolchain, app target settings and recorded check results. |
 | `XCODE-VERIFICATION.md` | Steps for Mac and iPhone verification, still outstanding. |
 | `project.yml` | XcodeGen fallback that regenerates the project if the hand-written one fails. |
@@ -23,18 +25,28 @@ the shared Luma-Retail folder, outside this checkout.
 
 ## App shell
 
-`LumaRetailApp` starts on a placeholder welcome screen (D01: Luma wordmark,
-purpose line, `Mulai` and a disabled `Pulihkan cadangan`), then shows a bottom tab
-shell with **Beranda**, **Produk**, **Penjualan** and **Pengaturan**. Each tab is
-a placeholder with its primary action from the UI/UX brief: Jual Cepat, Tambah
-produk, Jual Cepat and settings groups. The bundle identifier is the placeholder
-`com.lumaretail.local`. See `TOOLCHAIN.md` for the recorded target settings.
+The app resolves its launch state through `AppSession`: an existing shop opens
+the tab shell, a saved onboarding draft resumes on its last step, and an empty
+database starts at D01.
+
+Onboarding collects a store name (required), an optional local phone number with
+a consent toggle, and the initial PPN setting, which stays off by default. The
+draft is written to SQLite on every step change, so a terminated setup resumes
+after relaunch. Finishing setup stores the single shop row, clears the draft and
+shows **Beranda**, **Produk**, **Penjualan** and **Pengaturan**. Beranda and the
+`Toko` settings row display the persisted store name. Store name alone is enough
+to finish setup; the phone number never leaves the device. `Pulihkan cadangan`
+stays a disabled placeholder until story 5.2.
+
+The bundle identifier is the placeholder `com.lumaretail.local`. See
+`TOOLCHAIN.md` for the recorded target settings.
 
 ## Working branches
 
 - `foundation/lr-1-2`: portable `Packages/LumaDomain` package.
 - `foundation/lr-1-3`: SwiftUI app shell with the welcome placeholder and the
   Beranda, Produk, Penjualan, Pengaturan tab shell.
+- `foundation/lr-1-4`: local SQLite store plus the D01 to D04 onboarding flow.
 
 ## Portable checks
 
@@ -43,16 +55,9 @@ configuration record and the exact commands. From a clean checkout:
 
 ```
 export PATH=<project-local Swift toolchain>/usr/bin:$PATH
-cd Packages/LumaDomain
-rm -rf .build .swiftpm
-swift build
-swift test
+./scripts/linux-checks.sh
 ```
 
-SwiftUI sources only get a syntax check on Linux:
-
-```
-for f in $(find LumaRetailApp -name '*.swift' | sort); do
-  swiftc -parse "$f" || echo "PARSE FAIL $f"
-done
-```
+The script links SQLite through a project-local symlink because Lightsail has
+the runtime library but no `libsqlite3-dev`. `Packages/LumaStore/README.md`
+explains that step and the provenance of the vendored `sqlite3.h`.

@@ -17,6 +17,12 @@
 		B20000000000000000000036 /* SalesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000026 /* SalesView.swift */; };
 		B20000000000000000000037 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000027 /* SettingsView.swift */; };
 		B20000000000000000000038 /* MoneyDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000028 /* MoneyDisplay.swift */; };
+		B20000000000000000000039 /* AppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000029 /* AppSession.swift */; };
+		B2000000000000000000003A /* StoreLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000002A /* StoreLocation.swift */; };
+		B2000000000000000000003B /* PPNPercent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000002B /* PPNPercent.swift */; };
+		B2000000000000000000003C /* ShopProfileStepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000002C /* ShopProfileStepView.swift */; };
+		B2000000000000000000003D /* InitialSettingsStepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000002D /* InitialSettingsStepView.swift */; };
+		B20000000000000000000015 /* LumaStore in Frameworks */ = {isa = PBXBuildFile; productRef = B20000000000000000000014 /* LumaStore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +36,11 @@
 		B20000000000000000000026 /* SalesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SalesView.swift; sourceTree = "<group>"; };
 		B20000000000000000000027 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/SettingsView.swift; sourceTree = "<group>"; };
 		B20000000000000000000028 /* MoneyDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/MoneyDisplay.swift; sourceTree = "<group>"; };
+		B20000000000000000000029 /* AppSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AppSession.swift; sourceTree = "<group>"; };
+		B2000000000000000000002A /* StoreLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/StoreLocation.swift; sourceTree = "<group>"; };
+		B2000000000000000000002B /* PPNPercent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding/PPNPercent.swift; sourceTree = "<group>"; };
+		B2000000000000000000002C /* ShopProfileStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding/ShopProfileStepView.swift; sourceTree = "<group>"; };
+		B2000000000000000000002D /* InitialSettingsStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding/InitialSettingsStepView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -38,6 +49,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B20000000000000000000012 /* LumaDomain in Frameworks */,
+				B20000000000000000000015 /* LumaStore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -72,6 +84,11 @@
 				B20000000000000000000026 /* SalesView.swift */,
 				B20000000000000000000027 /* SettingsView.swift */,
 				B20000000000000000000028 /* MoneyDisplay.swift */,
+				B20000000000000000000029 /* AppSession.swift */,
+				B2000000000000000000002A /* StoreLocation.swift */,
+				B2000000000000000000002B /* PPNPercent.swift */,
+				B2000000000000000000002C /* ShopProfileStepView.swift */,
+				B2000000000000000000002D /* InitialSettingsStepView.swift */,
 			);
 			path = LumaRetailApp;
 			sourceTree = "<group>";
@@ -94,6 +111,7 @@
 			name = LumaRetailApp;
 			packageProductDependencies = (
 				B20000000000000000000011 /* LumaDomain */,
+				B20000000000000000000014 /* LumaStore */,
 			);
 			productName = LumaRetailApp;
 			productReference = B20000000000000000000009 /* LumaRetailApp.app */;
@@ -126,6 +144,7 @@
 			mainGroup = B20000000000000000000002;
 			packageReferences = (
 				B20000000000000000000010 /* XCLocalSwiftPackageReference "Packages/LumaDomain" */,
+				B20000000000000000000013 /* XCLocalSwiftPackageReference "Packages/LumaStore" */,
 			);
 			productRefGroup = B20000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -160,6 +179,11 @@
 				B20000000000000000000036 /* SalesView.swift in Sources */,
 				B20000000000000000000037 /* SettingsView.swift in Sources */,
 				B20000000000000000000038 /* MoneyDisplay.swift in Sources */,
+				B20000000000000000000039 /* AppSession.swift in Sources */,
+				B2000000000000000000003A /* StoreLocation.swift in Sources */,
+				B2000000000000000000003B /* PPNPercent.swift in Sources */,
+				B2000000000000000000003C /* ShopProfileStepView.swift in Sources */,
+				B2000000000000000000003D /* InitialSettingsStepView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -286,12 +310,20 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/LumaDomain;
 		};
+		B20000000000000000000013 /* XCLocalSwiftPackageReference "Packages/LumaStore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/LumaStore;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		B20000000000000000000011 /* LumaDomain */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LumaDomain;
+		};
+		B20000000000000000000014 /* LumaStore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LumaStore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

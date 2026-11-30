@@ -5,6 +5,8 @@ import LumaDomain
 /// primary action and quick actions. Real data and flows arrive in later
 /// stories.
 struct HomeView: View {
+    let storeName: String
+
     @State private var showComingSoon = false
 
     var body: some View {
@@ -38,7 +40,7 @@ struct HomeView: View {
                 .padding(16)
             }
             .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Beranda")
+            .navigationTitle(storeName)
             .alert("Segera hadir", isPresented: $showComingSoon) {
                 Button("Tutup", role: .cancel) {}
             } message: {
