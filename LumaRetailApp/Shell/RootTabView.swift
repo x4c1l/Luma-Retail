@@ -4,13 +4,14 @@ import SwiftUI
 /// Beranda, Produk, Penjualan, Pengaturan.
 struct RootTabView: View {
     let storeName: String
+    let catalog: ProductCatalogModel
 
     var body: some View {
         TabView {
             HomeView(storeName: storeName)
                 .tabItem { Label("Beranda", systemImage: "house") }
 
-            ProductsView()
+            ProductsView(catalog: catalog)
                 .tabItem { Label("Produk", systemImage: "shippingbox") }
 
             SalesView()

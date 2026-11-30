@@ -11,7 +11,7 @@ V1 targets one owner and one store per installation.
 | `LumaRetail.xcodeproj` | Minimal Xcode project with one app target that links `LumaDomain` and `LumaStore`. |
 | `Config/Info.plist` | App bundle metadata used through `INFOPLIST_FILE`. |
 | `Packages/LumaDomain` | Portable Swift package for domain values and rules. Builds and tests on Linux without Apple device frameworks. |
-| `Packages/LumaStore` | Local SQLite persistence: migrations, the shop singleton, the onboarding draft and the `LumaStore` actor. |
+| `Packages/LumaStore` | Local SQLite persistence: migrations, the shop singleton, the onboarding draft, the product catalog and the `LumaStore` actor. |
 | `Persistence` | Placeholder for the remaining schema and repositories (later stories). |
 | `Platform` | Placeholder for AVFoundation, Bluetooth, Files and contact adapters. |
 | `Tests` | Placeholder for Apple integration and UI tests. |
@@ -41,12 +41,32 @@ stays a disabled placeholder until story 5.2.
 The bundle identifier is the placeholder `com.lumaretail.local`. See
 `TOOLCHAIN.md` for the recorded target settings.
 
+## Product catalog
+
+D06 lists products sorted by name with a name or barcode search and an
+Aktif/Arsip/Semua filter. D07 creates and edits a product with name, selling
+price, base unit and barcode, and "Detail lainnya" opens the optional category,
+base increment, opening balance and cost. D08 shows the summary, the balance and
+the stock history, plus archive and restore.
+
+Money is whole rupiah and quantities are thousandths of the base unit, both
+stored as integers. Barcodes stay text, so a leading zero survives, and only one
+active product in the shop can own a code: archiving releases it, restoring
+takes it back when it is still free.
+
+`ProductStore` in `Packages/LumaStore` is the seam the screens use; `LumaStore`
+is its only conformance and the only database writer. Opening stock is written
+as an `opening` movement plus the `stock_balance` row inside one transaction.
+Camera scan and the cart are later stories (2.5 and 2.2).
+
 ## Working branches
 
 - `foundation/lr-1-2`: portable `Packages/LumaDomain` package.
 - `foundation/lr-1-3`: SwiftUI app shell with the welcome placeholder and the
   Beranda, Produk, Penjualan, Pengaturan tab shell.
 - `foundation/lr-1-4`: local SQLite store plus the D01 to D04 onboarding flow.
+- `foundation/lr-2-1`: product catalog schema, `ProductStore`, and the D06 to
+  D08 product screens.
 
 ## Portable checks
 

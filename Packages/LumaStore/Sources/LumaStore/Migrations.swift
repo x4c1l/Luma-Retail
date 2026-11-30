@@ -39,7 +39,8 @@ struct Migration {
                 updated_at_ms INTEGER NOT NULL
             );
             """
-        )
+        ),
+        Migration(version: 2, sql: SchemaV2.sql)
     ]
 
     static var latestVersion: Int32 {

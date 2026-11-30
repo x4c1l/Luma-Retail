@@ -7,8 +7,9 @@ import Foundation
 /// reads are bounded to a single statement at a time. Multi-statement work runs
 /// inside `BEGIN IMMEDIATE`. Foreign keys and the journal configuration are set
 /// on every open (Technical Requirements §2).
-public actor LumaStore: OnboardingStore {
-    private let connection: SQLiteConnection
+public actor LumaStore: OnboardingStore, ProductStore {
+    /// One connection for every reader and writer of this database file.
+    let connection: SQLiteConnection
 
     /// Opens (or creates) the database at `databaseURL`, applies pending
     /// migrations, then serves reads and writes.
@@ -128,7 +129,7 @@ public actor LumaStore: OnboardingStore {
         try statement.bindInt64(shop.updatedAt.epochMilliseconds, at: 11)
         do {
             try statement.run()
-        } catch let StoreError.sqlite(code, _) where code == SQLITE_CONSTRAINT {
+        } catch let StoreError.sqlite(code, _) where (code & 0xFF) == SQLITE_CONSTRAINT {
             throw StoreError.shopAlreadyExists
         }
     }

@@ -1,0 +1,99 @@
+import Combine
+import Foundation
+import LumaDomain
+import LumaStore
+
+/// Catalog state for the product screens (D06–D08).
+///
+/// Views never touch the store directly: this model owns the search text, the
+/// activity filter, the list, and every write. `LumaStore` remains the single
+/// database writer, so the screens only call through here.
+@MainActor
+final class ProductCatalogModel: ObservableObject {
+    /// What the D06 filter chip shows.
+    enum Filter: String, CaseIterable, Identifiable {
+        case active
+        case archived
+        case all
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .active: return "Aktif"
+            case .archived: return "Arsip"
+            case .all: return "Semua"
+            }
+        }
+
+        var storeFilter: ProductActivityFilter {
+            switch self {
+            case .active: return .active
+            case .archived: return .archived
+            case .all: return .all
+            }
+        }
+    }
+
+    @Published var searchText = ""
+    @Published var filter: Filter = .active
+    @Published private(set) var products: [ProductSummary] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var errorMessage: String?
+
+    private let store: any ProductStore
+
+    init(store: any ProductStore) {
+        self.store = store
+    }
+
+    /// Identity of the current query. The list refreshes when it changes.
+    var queryKey: String {
+        "\(filter.rawValue)|\(searchText)"
+    }
+
+    var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Reloads the list for the current search and filter.
+    func refresh() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            products = try await store.listProducts(
+                ProductQuery(search: searchText, filter: filter.storeFilter)
+            )
+            errorMessage = nil
+        } catch {
+            errorMessage = StoreErrorMessage.text(
+                for: error,
+                fallback: "Daftar produk gagal dimuat. Coba lagi."
+            )
+        }
+    }
+
+    func product(id: UUID) async throws -> Product? {
+        try await store.product(id: id)
+    }
+
+    func stockMovements(productID: UUID) async throws -> [StockMovement] {
+        try await store.stockMovements(productID: productID)
+    }
+
+    func create(_ draft: ProductDraft) async throws -> Product {
+        try await store.createProduct(draft)
+    }
+
+    func update(_ draft: ProductDraft) async throws -> Product {
+        try await store.updateProduct(draft)
+    }
+
+    func archive(id: UUID) async throws {
+        try await store.archiveProduct(id: id)
+    }
+
+    func restore(id: UUID) async throws {
+        try await store.restoreProduct(id: id)
+    }
+}

@@ -74,7 +74,7 @@ own linking step in this toolchain. `scripts/linux-checks.sh` performs this
 setup automatically.
 
 
-## App target configuration (LR-1.3, unchanged in LR-1.4)
+## App target configuration (LR-1.3, unchanged in LR-1.4 and LR-2.1)
 
 | Setting | Value | Status |
 | --- | --- | --- |
@@ -175,3 +175,29 @@ through the temporary symlink described above.
 Xcode build, simulator run and iPhone onboarding run remain gaps for the device
 verification step; steps are in `XCODE-VERIFICATION.md`.
 
+
+### LR-2.1, 30 Nov 2026, branch `foundation/lr-2-1`
+
+Run from the working tree first, then repeated from a scratch copy of the
+candidate with no `.git`, `.build` or `.swiftpm`, using
+`./scripts/linux-checks.sh`. One heavy job at a time. Timings vary per run;
+rerun the script for fresh numbers.
+
+| Step | Exit status | Key output |
+| --- | --- | --- |
+| `swift --version` | 0 | `Swift version 6.4.3 (swift-6.4.3-RELEASE)`, `Target: x86_64-unknown-linux-gnu` |
+| `swiftc -parse` (19 `LumaRetailApp` sources) | 0 | `parse ok` per file, 19 of 19 |
+| `LumaStore`: `swift build` | 0 | `Build complete!` |
+| `LumaStore`: `swift test` | 0 | `Executed 49 tests, with 0 failures (0 unexpected)` |
+| `LumaDomain`: `swift build` | 0 | `Build complete!` |
+| `LumaDomain`: `swift test` | 0 | `Executed 2 tests, with 0 failures (0 unexpected)` |
+| `scripts/linux-checks.sh` overall | 0 | `all Linux checks passed` |
+
+`LumaStore` test groups: migrations 4, shop repository 11, onboarding draft 6,
+concurrency 3, quantity parsing 4, product catalog 19, catalog migration 2.
+SQLite linked against the runtime `libsqlite3.so.0` 3.45.1 through the temporary
+symlink described above.
+
+Xcode build, SwiftUI type-check, simulator run and the product flow on an iPhone
+remain gaps for the device verification step; steps are in
+`XCODE-VERIFICATION.md`.

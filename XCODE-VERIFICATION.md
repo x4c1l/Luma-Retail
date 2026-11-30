@@ -1,28 +1,30 @@
-# Xcode and iPhone verification (LR-1.4)
+# Xcode and iPhone verification (LR-1.4 and LR-2.1)
 
 The candidate was built, parsed and tested on Linux only. Nothing in this
 document has been executed on Apple hardware yet. Patra runs these steps on the
-Mac and sends the evidence back.
+Mac and sends the evidence back. Sections 2 to 7 cover the onboarding flow from
+LR-1.4; section 8 covers the product catalog added by LR-2.1.
 
 Record the result of every numbered step, including failures. A failed step is
 useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-1-4` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-2-1` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of `foundation/lr-1-3`: LR-1.4 commits on top of `aa8d331`.
+of `foundation/lr-1-3`: LR-2.1 commits on top of LR-1.4 at
+`04fa9720d01ead978747dc1fec643b3634ec2356`.
 
 Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-1-4.bundle foundation/lr-1-4
+git bundle create /tmp/luma-lr-2-1.bundle foundation/lr-2-1
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-1-4.bundle Luma-Retail
+git clone /path/to/luma-lr-2-1.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-1-4
+git switch foundation/lr-2-1
 ```
 
 Route B, after an approved push:
@@ -30,7 +32,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-1-4
+git switch foundation/lr-2-1
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -140,7 +142,44 @@ Exit code 0 is the pass condition. Save the last 40 lines plus any `error:` line
    size, reopen the app, and capture one screenshot of D02 and one of Beranda.
    Text must stay readable and no control clipped.
 
-## 7. Evidence to return
+## 7. Product catalog on the iPhone (LR-2.1)
+
+Run this after the onboarding checks, on the same install. No camera scan and no
+cart are in scope; both belong to later stories.
+
+1. Open the Produk tab on a store with no products. Expect `Belum ada produk`
+   with helper text and a `Tambah produk` button. Capture the screenshot.
+2. Tap `Tambah produk`. D07 must show `Nama produk`, `Harga jual (Rp)`,
+   `Satuan dasar` and `Barcode`, with `Detail lainnya` collapsed.
+3. Fill name `Kopi Bubuk`, price `25000`, unit `bungkus`, barcode
+   `089686010123`. Open `Detail lainnya`, set category `Minuman`, opening
+   balance `12`, opening cost `18000`, increment `1`. Save.
+4. D06 row shows `Rp25.000`, `12 bungkus` and the barcode. Open it: D08 shows
+   the summary, `Biaya terakhir Rp18.000` with source `Saldo awal`, and one
+   movement `Saldo awal +12` with `Saldo 12 bungkus` and a date.
+5. Search `kopi` and then `0896`. Both return the product. Search `tidak ada`
+   and confirm the `Produk tidak ditemukan` state. Clear the search.
+6. Duplicate barcode: add a second product with the same barcode. Expect the
+   inline error `Barcode 089686010123 sudah dipakai produk aktif lain.`, the
+   sheet still open, and the typed values intact. Change the code and save; the
+   retry must succeed.
+7. Leading zero: add a product with barcode `0001234567890`, force quit the app,
+   relaunch, search `000123`. The row and D08 must still show the leading zeros.
+8. Edit the first product: change the name and price only. Save, reopen D08 and
+   confirm the balance is still `12 bungkus` and the movement count is still 1.
+9. Archive from the D08 menu, confirm the dialog. The product leaves `Aktif` and
+   appears under `Arsip`. Open it, use `Pulihkan produk`, and confirm it returns
+   to `Aktif` with its history intact.
+10. Conflict on restore: archive the product again, create another product with
+    its barcode, then restore the archived one. Expect
+    `Barcode <code> sudah dipakai produk aktif lain.` and the product staying
+    archived.
+11. Enable Airplane Mode, then repeat one create, one search, one edit and one
+    archive/restore. Everything must work locally with no network.
+12. Set Larger Text to a large size, reopen Produk and one D08, and capture a
+    screenshot of each. Text must stay readable and no control clipped.
+
+## 8. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -152,6 +191,9 @@ Exit code 0 is the pass condition. Save the last 40 lines plus any `error:` line
   Expect `0.1.0` (`MARKETING_VERSION`) and `1` (`CURRENT_PROJECT_VERSION`).
 - Screenshots: D01, D02, D03 with PPN on, D04 Beranda, Pengaturan `Toko` row,
   plus the D03 and D02 resume screenshots and the two large-text shots.
+- Screenshots for LR-2.1: D06 empty, D06 with search results, D07 with
+  `Detail lainnya` open and the duplicate-barcode error, D08 with history, D08
+  archived, the restore conflict, and the two large-text shots from step 12.
 - Any manual fix applied, as a diff, plus the reason.
 
 Send the evidence to Miles for a fresh handoff. Do not push, merge or deploy.

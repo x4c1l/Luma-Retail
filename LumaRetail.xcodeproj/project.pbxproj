@@ -23,6 +23,11 @@
 		B2000000000000000000003C /* ShopProfileStepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000002C /* ShopProfileStepView.swift */; };
 		B2000000000000000000003D /* InitialSettingsStepView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000002D /* InitialSettingsStepView.swift */; };
 		B20000000000000000000015 /* LumaStore in Frameworks */ = {isa = PBXBuildFile; productRef = B20000000000000000000014 /* LumaStore */; };
+		B2000000000000000000002F /* ProductCatalogModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000002E /* ProductCatalogModel.swift */; };
+		B20000000000000000000041 /* ProductDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000040 /* ProductDetailView.swift */; };
+		B20000000000000000000043 /* ProductFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000042 /* ProductFormView.swift */; };
+		B20000000000000000000045 /* ProductFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000044 /* ProductFormat.swift */; };
+		B20000000000000000000047 /* StoreErrorMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000046 /* StoreErrorMessage.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -41,6 +46,11 @@
 		B2000000000000000000002B /* PPNPercent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding/PPNPercent.swift; sourceTree = "<group>"; };
 		B2000000000000000000002C /* ShopProfileStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding/ShopProfileStepView.swift; sourceTree = "<group>"; };
 		B2000000000000000000002D /* InitialSettingsStepView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding/InitialSettingsStepView.swift; sourceTree = "<group>"; };
+		B2000000000000000000002E /* ProductCatalogModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductCatalogModel.swift; sourceTree = "<group>"; };
+		B20000000000000000000040 /* ProductDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductDetailView.swift; sourceTree = "<group>"; };
+		B20000000000000000000042 /* ProductFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductFormView.swift; sourceTree = "<group>"; };
+		B20000000000000000000044 /* ProductFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductFormat.swift; sourceTree = "<group>"; };
+		B20000000000000000000046 /* StoreErrorMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/StoreErrorMessage.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -89,6 +99,11 @@
 				B2000000000000000000002B /* PPNPercent.swift */,
 				B2000000000000000000002C /* ShopProfileStepView.swift */,
 				B2000000000000000000002D /* InitialSettingsStepView.swift */,
+				B2000000000000000000002E /* ProductCatalogModel.swift */,
+				B20000000000000000000040 /* ProductDetailView.swift */,
+				B20000000000000000000042 /* ProductFormView.swift */,
+				B20000000000000000000044 /* ProductFormat.swift */,
+				B20000000000000000000046 /* StoreErrorMessage.swift */,
 			);
 			path = LumaRetailApp;
 			sourceTree = "<group>";
@@ -184,6 +199,11 @@
 				B2000000000000000000003B /* PPNPercent.swift in Sources */,
 				B2000000000000000000003C /* ShopProfileStepView.swift in Sources */,
 				B2000000000000000000003D /* InitialSettingsStepView.swift in Sources */,
+				B2000000000000000000002F /* ProductCatalogModel.swift in Sources */,
+				B20000000000000000000041 /* ProductDetailView.swift in Sources */,
+				B20000000000000000000043 /* ProductFormView.swift in Sources */,
+				B20000000000000000000045 /* ProductFormat.swift in Sources */,
+				B20000000000000000000047 /* StoreErrorMessage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

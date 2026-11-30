@@ -1,39 +1,232 @@
 import SwiftUI
+import LumaStore
 
-/// D06 Produk placeholder with the required Tambah produk primary action.
-/// Catalog, search and scan lookup arrive in later stories.
+/// D06 Produk: product list, search by name or barcode, archived filter, and
+/// the entry point to D07 and D08.
 struct ProductsView: View {
-    @State private var showComingSoon = false
+    @ObservedObject var catalog: ProductCatalogModel
+
+    @State private var showCreate = false
+    @State private var reloadToken = 0
+    @State private var path: [UUID] = []
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                Text("Belum ada produk")
+        NavigationStack(path: $path) {
+            Group {
+                if catalog.products.isEmpty {
+                    emptyState
+                } else {
+                    productList
+                }
+            }
+            .background(LumaTheme.paper.ignoresSafeArea())
+            .navigationTitle("Produk")
+            .navigationDestination(for: UUID.self) { productID in
+                ProductDetailView(
+                    catalog: catalog,
+                    productID: productID,
+                    onChanged: { reloadToken += 1 }
+                )
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showCreate = true
+                    } label: {
+                        Label("Tambah produk", systemImage: "plus")
+                    }
+                    .accessibilityLabel("Tambah produk")
+                }
+            }
+            .searchable(
+                text: $catalog.searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Cari nama atau barcode"
+            )
+            .safeAreaInset(edge: .top, spacing: 0) {
+                filterBar
+            }
+        }
+        .task(id: "\(catalog.queryKey)|\(reloadToken)") {
+            // Typing coalesces; a fresh list or a return from detail does not.
+            if catalog.isSearching, !catalog.products.isEmpty {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            await catalog.refresh()
+        }
+        .sheet(isPresented: $showCreate) {
+            ProductFormView(catalog: catalog, product: nil) { _ in
+                reloadToken += 1
+            }
+        }
+    }
+
+    private var filterBar: some View {
+        Picker("Tampilkan", selection: $catalog.filter) {
+            ForEach(ProductCatalogModel.Filter.allCases) { filter in
+                Text(filter.label).tag(filter)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(LumaTheme.paper)
+        .accessibilityLabel("Saring produk")
+    }
+
+    private var productList: some View {
+        List {
+            if let errorMessage = catalog.errorMessage {
+                errorRow(errorMessage)
+            }
+            ForEach(catalog.products) { product in
+                NavigationLink(value: product.id) {
+                    ProductRow(summary: product)
+                }
+                .listRowBackground(LumaTheme.paper)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .overlay {
+            if catalog.isLoading, catalog.products.isEmpty {
+                ProgressView()
+            }
+        }
+        .refreshable { await catalog.refresh() }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            if catalog.isLoading {
+                ProgressView("Memuat produk…")
+            } else if let errorMessage = catalog.errorMessage {
+                Text("Produk gagal dimuat")
                     .font(LumaTheme.sectionTitle)
                     .foregroundStyle(LumaTheme.ink)
-
-                Text("Tambahkan produk pertama supaya bisa langsung dijual.")
+                    .multilineTextAlignment(.center)
+                Text(errorMessage)
                     .font(LumaTheme.helper)
                     .foregroundStyle(LumaTheme.ink.opacity(0.7))
                     .multilineTextAlignment(.center)
-
-                Button(action: { showComingSoon = true }) {
-                    Label("Tambah produk", systemImage: "plus")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                Button("Coba lagi") {
+                    Task { await catalog.refresh() }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .tint(LumaTheme.forest)
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Produk")
-            .alert("Segera hadir", isPresented: $showComingSoon) {
-                Button("Tutup", role: .cancel) {}
-            } message: {
-                Text("Alur ini masuk story berikutnya.")
+                .frame(minHeight: LumaTheme.minimumHitTarget)
+            } else {
+                Text(emptyTitle)
+                    .font(LumaTheme.sectionTitle)
+                    .foregroundStyle(LumaTheme.ink)
+                    .multilineTextAlignment(.center)
+                Text(emptyMessage)
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                    .multilineTextAlignment(.center)
+                if !catalog.isSearching && catalog.filter == .active {
+                    Button {
+                        showCreate = true
+                    } label: {
+                        Label("Tambah produk", systemImage: "plus")
+                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(LumaTheme.forest)
+                    .padding(.top, 4)
+                }
             }
         }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyTitle: String {
+        if catalog.isSearching {
+            return "Produk tidak ditemukan"
+        }
+        switch catalog.filter {
+        case .active: return "Belum ada produk"
+        case .archived: return "Belum ada produk diarsipkan"
+        case .all: return "Belum ada produk"
+        }
+    }
+
+    private var emptyMessage: String {
+        if catalog.isSearching {
+            return "Coba kata kunci lain, atau periksa ejaan nama dan barcode."
+        }
+        switch catalog.filter {
+        case .active:
+            return "Tambahkan produk pertama supaya bisa langsung dijual."
+        case .archived:
+            return "Produk yang diarsipkan muncul di sini dan bisa dipulihkan."
+        case .all:
+            return "Tambahkan produk pertama supaya bisa langsung dijual."
+        }
+    }
+
+    private func errorRow(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.amber)
+            Spacer(minLength: 0)
+            Button("Coba lagi") {
+                Task { await catalog.refresh() }
+            }
+            .font(LumaTheme.helper)
+        }
+        .listRowBackground(LumaTheme.amber.opacity(0.1))
+    }
+}
+
+/// One D06 row: name, price, stock and unit, with the negative stock flag.
+private struct ProductRow: View {
+    let summary: ProductSummary
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(summary.name)
+                    .font(LumaTheme.body.weight(.semibold))
+                    .foregroundStyle(LumaTheme.ink)
+
+                if let barcode = summary.barcode, !barcode.isEmpty {
+                    Text(barcode)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(LumaTheme.ink.opacity(0.55))
+                }
+
+                if !summary.isActive {
+                    Text("Diarsipkan")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(LumaTheme.sage, in: Capsule())
+                        .foregroundStyle(LumaTheme.forest)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(MoneyDisplay.rupiah(summary.sellingPrice))
+                    .font(LumaTheme.body)
+                    .foregroundStyle(LumaTheme.ink)
+                Text(ProductFormat.stock(summary.balance, unit: summary.baseUnitLabel))
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(
+                        summary.balance.isNegative ? LumaTheme.amber : LumaTheme.ink.opacity(0.65)
+                    )
+                if summary.balance.isNegative {
+                    Text("Stok minus")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(LumaTheme.amber)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }

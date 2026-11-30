@@ -15,9 +15,21 @@ let package = Package(
     products: [
         .library(name: "LumaStore", targets: ["LumaStore"])
     ],
+    dependencies: [
+        .package(path: "../LumaDomain")
+    ],
     targets: [
         .systemLibrary(name: "CSQLite", path: "Sources/CSQLite"),
-        .target(name: "LumaStore", dependencies: ["CSQLite"]),
-        .testTarget(name: "LumaStoreTests", dependencies: ["LumaStore"])
+        .target(
+            name: "LumaStore",
+            dependencies: [
+                "CSQLite",
+                .product(name: "LumaDomain", package: "LumaDomain")
+            ]
+        ),
+        .testTarget(
+            name: "LumaStoreTests",
+            dependencies: ["LumaStore", .product(name: "LumaDomain", package: "LumaDomain")]
+        )
     ]
 )

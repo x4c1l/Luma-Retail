@@ -7,6 +7,12 @@ public enum StoreError: Error, Equatable, Sendable {
     /// The database already holds a different shop. Luma Retail keeps exactly
     /// one shop per installation.
     case shopAlreadyExists
-    /// A value does not satisfy a stored constraint.
+    /// A value does not satisfy a stored constraint or a field rule.
     case invalidValue(String)
+    /// The shop profile has not been created yet.
+    case shopNotConfigured
+    /// No product exists with that identifier.
+    case productNotFound
+    /// Another active product or unit already owns this barcode.
+    case duplicateBarcode(String)
 }

@@ -1,0 +1,32 @@
+import Foundation
+import LumaStore
+
+/// Turns store failures into text the owner can act on.
+///
+/// Validation messages come from the store already written in Indonesian, so
+/// they pass through unchanged. Infrastructure failures get the caller's
+/// fallback sentence because retrying is the only useful action.
+enum StoreErrorMessage {
+    static func text(for error: Error, fallback: String) -> String {
+        guard let storeError = error as? StoreError else {
+            return fallback
+        }
+        switch storeError {
+        case .invalidValue(let message):
+            return message
+        case .duplicateBarcode(let barcode):
+            if barcode.isEmpty {
+                return "Barcode sudah dipakai produk aktif lain."
+            }
+            return "Barcode \(barcode) sudah dipakai produk aktif lain."
+        case .productNotFound:
+            return "Produk tidak ditemukan. Muat ulang daftar produk."
+        case .shopAlreadyExists:
+            return "Toko sudah tersimpan di perangkat ini."
+        case .shopNotConfigured:
+            return "Profil toko belum selesai. Selesaikan pengaturan awal dulu."
+        case .sqlite:
+            return fallback
+        }
+    }
+}

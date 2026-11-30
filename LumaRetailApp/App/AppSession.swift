@@ -23,18 +23,22 @@ final class AppSession: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var isSaving = false
 
-    private let store: OnboardingStore?
+    private let store: (any OnboardingStore & ProductStore)?
     private let startupError: String?
     private var didLoad = false
+    /// Catalog state shared by the product screens once setup is complete.
+    let catalog: ProductCatalogModel?
 
-    init(store: OnboardingStore) {
+    init(store: any OnboardingStore & ProductStore) {
         self.store = store
         self.startupError = nil
+        self.catalog = ProductCatalogModel(store: store)
     }
 
     init(startupError: String) {
         self.store = nil
         self.startupError = startupError
+        self.catalog = nil
     }
 
     /// Creates the session with the production store, or a failure session when
@@ -134,8 +138,17 @@ final class AppSession: ObservableObject {
 
     /// Best-effort draft write. A failure here must not block the owner: the
     /// next transition tries again.
+    ///
+    /// Only onboarding writes a draft. Once setup has completed the draft is
+    /// cleared, so a later scene-phase change must not recreate it.
     func persistDraft() async {
         guard let store else { return }
+        switch screen {
+        case .welcome, .shopProfile, .initialSettings:
+            break
+        case .loading, .ready, .failed:
+            return
+        }
         do {
             try await store.saveOnboardingDraft(draft)
         } catch {
@@ -148,16 +161,9 @@ final class AppSession: ObservableObject {
     }
 
     static func message(for error: Error) -> String {
-        if let storeError = error as? StoreError {
-            switch storeError {
-            case .invalidValue(let text):
-                return text
-            case .shopAlreadyExists:
-                return "Toko sudah tersimpan di perangkat ini."
-            case .sqlite:
-                break
-            }
-        }
-        return "Penyimpanan lokal gagal. Coba lagi."
+        StoreErrorMessage.text(
+            for: error,
+            fallback: "Penyimpanan lokal gagal. Coba lagi."
+        )
     }
 }

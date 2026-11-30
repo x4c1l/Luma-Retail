@@ -8,8 +8,8 @@ it uses only the SQLite3 C API and Foundation.
 | Path | Contents |
 | --- | --- |
 | `Sources/CSQLite` | System library target: module map, umbrella header, vendored `sqlite3.h`. |
-| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the `OnboardingStore` protocol and the `LumaStore` actor. |
-| `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence and serialized concurrent writes. |
+| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the `OnboardingStore` and `ProductStore` protocols and the `LumaStore` actor. |
+| `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence, the catalog and serialized concurrent writes. |
 
 ## Guarantees
 
@@ -24,6 +24,12 @@ it uses only the SQLite3 C API and Foundation.
   `StoreError.shopAlreadyExists`.
 - The onboarding draft is a single row updated with an upsert, so an
   interrupted setup resumes from the last saved step.
+- Schema version 2 adds `product`, `product_unit`, `barcode`,
+  `stock_movement` and `stock_balance`. Money is whole rupiah, quantities are
+  64-bit thousandths, and a partial unique index keeps a barcode unique only
+  among active rows so an archived code can be reused.
+- Opening stock is one `opening` movement and the balance row written in the
+  same transaction as the product, so no balance exists without its history.
 
 ## SQLite header provenance
 

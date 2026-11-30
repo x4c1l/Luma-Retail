@@ -39,7 +39,11 @@ struct RootView: View {
                 InitialSettingsStepView(session: session)
 
             case .ready:
-                RootTabView(storeName: session.storeName)
+                if let catalog = session.catalog {
+                    RootTabView(storeName: session.storeName, catalog: catalog)
+                } else {
+                    StorageFailureView(message: "Penyimpanan lokal tidak tersedia.")
+                }
 
             case .failed:
                 StorageFailureView(message: session.errorMessage ?? "Penyimpanan lokal tidak bisa dibuka.")
