@@ -60,11 +60,14 @@ if [[ "$missing_swiftui_import" -ne 0 ]]; then
 fi
 echo "SwiftUI imports ok"
 
-echo "== swiftc -parse LumaRetailApp"
+echo "== swiftc -parse app and UI test sources"
+# The UI test target only compiles on the runner (its scheme entry is
+# buildForTesting), and XCTest types cannot be resolved on Linux, so a syntax
+# error there would cost a full run. Parse both trees here.
 while IFS= read -r file; do
     swiftc -parse "$file"
     echo "parse ok: $file"
-done < <(find "$root/LumaRetailApp" -name '*.swift' | sort)
+done < <(find "$root/LumaRetailApp" "$root/LumaRetailUITests" -name '*.swift' | sort)
 
 echo "== LumaStore clean build and test"
 cd "$root/Packages/LumaStore"

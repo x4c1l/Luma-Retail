@@ -120,9 +120,34 @@ final class LumaRetailE2ETests: XCTestCase {
         tap("cart-add-Kopi", "D14 tombol Tambah untuk Kopi tidak muncul")
         waitFor("cart-total", "D14 total keranjang tidak muncul")
         capture("08-keranjang")
+        // While the search field is focused iOS 26 keeps the leading Tutup and
+        // drops the trailing Diskon from the navigation bar, so the toolbar
+        // cannot be used from here (run 46667413956 stopped exactly there).
+        // Empty the query, submit it to put the keyboard away, then close and
+        // reopen the cart. The line lives in the model, so the reopened D14
+        // shows it again with the whole toolbar.
+        search.tap()
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
+        search.typeText("\n")
+        tapToolbar("cart-close", label: "Tutup", "D14 tombol Tutup keranjang tidak muncul")
+        let quickSale = waitFor(
+            "sales-quick-sale",
+            "D20 tombol Jual Cepat tidak kembali setelah keranjang ditutup"
+        )
+        quickSale.tap()
+        waitFor("cart-total", "D14 total keranjang hilang setelah keranjang dibuka ulang")
+        XCTAssertNotEqual(
+            app.searchFields.firstMatch.value as? String,
+            "Kopi",
+            "D14 kolom cari masih berisi Kopi, toolbar Diskon tetap tersembunyi"
+        )
 
         // 9 · D15. Diskon nominal Rp1.000.
-        tap("cart-discount-open", "D14 tombol Diskon tidak muncul")
+        tapToolbar("cart-discount-open", label: "Diskon", "D14 tombol Diskon tidak muncul")
+        let kind = waitFor("discount-kind", "D15 pilihan jenis diskon tidak muncul")
+        let rupiah = kind.buttons["Rp"]
+        XCTAssertTrue(rupiah.waitForExistence(timeout: 10), "D15 pilihan Rp tidak muncul")
+        rupiah.tap()
         let amount = waitFor("discount-amount", "D15 kolom diskon tidak muncul")
         amount.tap()
         amount.typeText("1000")
@@ -142,10 +167,10 @@ final class LumaRetailE2ETests: XCTestCase {
         // 11 · D17. Struk penjualan yang baru disimpan.
         waitFor("receipt-reference", "D17 struk tidak muncul")
         capture("11-struk")
-        tap("receipt-close", "D17 tombol Tutup tidak muncul")
+        tapToolbar("receipt-close", label: "Tutup", "D17 tombol Tutup tidak muncul")
 
         // 12 · D20. Struk menutup D16, keranjang ditutup, daftar memuat penjualan.
-        tap("cart-close", "D14 tombol Tutup keranjang tidak muncul")
+        tapToolbar("cart-close", label: "Tutup", "D14 tombol Tutup keranjang tidak muncul")
         let saved = waitFor("sales-row", "D20 daftar penjualan tidak memuat penjualan baru")
         XCTAssertTrue(saved.isHittable, "D20 baris penjualan tidak bisa diketuk")
         capture("12-penjualan")
@@ -178,12 +203,32 @@ final class LumaRetailE2ETests: XCTestCase {
     }
 
     /// The software keyboard covers the lower half on an iPhone and hides
-    /// buttons below it. Keyboard toolbars in this app always carry `Selesai`.
+    /// buttons below it. Keyboard toolbars in this app carry `Selesai`; the D14
+    /// search field has none, so it is submitted with Return instead.
     private func dismissKeyboard() {
         let done = app.toolbars.buttons["Selesai"]
         if done.exists, done.isHittable {
             done.tap()
         }
+    }
+
+    /// Toolbar buttons can lose their accessibility identifier while the search
+    /// field is active (iOS 26 dropped D14's `cart-close`), so fall back to the
+    /// label the app itself writes.
+    private func tapToolbar(
+        _ identifier: String,
+        label: String,
+        _ message: String,
+        timeout: TimeInterval = 15
+    ) {
+        let byIdentifier = element(identifier)
+        if byIdentifier.waitForExistence(timeout: timeout) {
+            byIdentifier.tap()
+            return
+        }
+        let byLabel = app.navigationBars.buttons[label]
+        XCTAssertTrue(byLabel.waitForExistence(timeout: timeout), message)
+        byLabel.tap()
     }
 
     /// One PNG per step. The name is the artifact file name after export.
