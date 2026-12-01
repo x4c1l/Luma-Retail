@@ -28,7 +28,7 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B20000000000000000000075"
+               BlueprintIdentifier = "B20000000000000000000093"
                BuildableName = "LumaRetailUITests.xctest"
                BlueprintName = "LumaRetailUITests"
                ReferencedContainer = "container:LumaRetail.xcodeproj">
@@ -46,7 +46,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B20000000000000000000075"
+               BlueprintIdentifier = "B20000000000000000000093"
                BuildableName = "LumaRetailUITests.xctest"
                BlueprintName = "LumaRetailUITests"
                ReferencedContainer = "container:LumaRetail.xcodeproj">
