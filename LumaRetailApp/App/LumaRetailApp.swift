@@ -3,14 +3,36 @@ import SwiftUI
 @main
 struct LumaRetailApp: App {
     @StateObject private var session: AppSession
+    #if DEBUG
+    /// DEBUG screenshot route. Absent from a release build entirely.
+    private let screenshot: ScreenshotScreen?
+    #endif
 
     init() {
+        #if DEBUG
+        if let requested = ScreenshotScreen.requested() {
+            // The owner database is never opened on a screenshot launch: the
+            // harness seeds its own throwaway store.
+            screenshot = requested
+            _session = StateObject(wrappedValue: AppSession(startupError: "Mode screenshot."))
+            return
+        }
+        screenshot = nil
+        #endif
         _session = StateObject(wrappedValue: AppSession.makeDefault())
     }
 
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
+            if let screenshot {
+                ScreenshotHostView(screen: screenshot)
+            } else {
+                RootView(session: session)
+            }
+            #else
             RootView(session: session)
+            #endif
         }
     }
 }

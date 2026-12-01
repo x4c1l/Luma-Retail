@@ -79,7 +79,18 @@ struct CartView: View {
                 }
             }
         }
-        .task { await model.load() }
+        .task {
+            await model.load()
+            #if DEBUG
+            // CI screenshot route (LR-3.2 Bagian D): open the D15 sheet once
+            // the cart is readable, so the capture shows a filled sheet
+            // instead of an empty one. Debug only: a release build has no
+            // such branch and D15 still needs the Diskon tap.
+            if ScreenshotScreen.requested() == .d15 {
+                showDiscount = true
+            }
+            #endif
+        }
         .task(id: model.searchText) {
             if model.isQuerying {
                 try? await Task.sleep(for: .milliseconds(200))
