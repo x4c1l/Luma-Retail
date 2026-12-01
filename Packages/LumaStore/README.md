@@ -104,12 +104,14 @@ it uses only the SQLite3 C API and Foundation.
 - `CartDraft.emptied(id:updatedAt:)` produces the draft after a committed
   checkout. It lets the screen keep showing a saved sale when the follow-up cart
   read fails instead of reporting a failed save.
-- Shrinking a line can leave a nominal discount above the new subtotal. That
-  discount is dropped inside the same transaction, exactly like a removed line,
-  and the draft returned by `setCartLineQuantity` carries `discountDropped` so
-  D14 can say so once. The flag is not stored: a later read reports `false`, so a
-  relaunch never shows a notice about a discount that is already gone, and a
-  percentage discount never sets it.
+- Shrinking a line, or switching it to a larger unit, can leave a nominal
+  discount above the new subtotal. That discount is dropped inside the same
+  transaction, exactly like a removed line, and the draft returned by
+  `setCartLineQuantity` or `setCartLineUnit` carries `discountDropped` so D14 can
+  say so once (the unit-switch case closed the LR-3.2 finding in LR-3.4). The
+  flag is not stored: a later read reports `false`, so a relaunch never shows a
+  notice about a discount that is already gone, and a percentage discount never
+  sets it.
 
 ## SQLite header provenance
 

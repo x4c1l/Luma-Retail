@@ -151,9 +151,11 @@ extension LumaStore {
     }
 
     public func setCartLineUnit(lineID: UUID, unitID: UUID) async throws -> CartDraft {
-        try connection.withWriteTransaction {
+        let droppedDiscount = try connection.withWriteTransaction { () -> Bool in
             let context = try Self.lineContext(lineID, connection: connection)
-            guard context.unitID != unitID else { return }
+            // The same unit is not a change: no conversion, no repricing, so a
+            // standing discount cannot be lost either.
+            guard context.unitID != unitID else { return false }
             let target = try Self.sellableLineUnit(
                 productID: context.productID,
                 unitID: unitID,
@@ -192,13 +194,19 @@ extension LumaStore {
                 throw StoreError.cartLineNotFound
             }
             try touchCartDraft(context.cartID, now: now)
-            try Self.sanitizeDiscount(
+            // Switching unit rewrites the line price and quantity, so a nominal
+            // discount can end up above the new subtotal. Drop it in the same
+            // transaction and report it once through `discountDropped`, exactly
+            // like a quantity change (LR-3.4, closing the LR-3.2 finding).
+            return try Self.sanitizeDiscount(
                 cartID: context.cartID,
                 now: now,
                 connection: connection
             )
         }
-        return try Self.readCart(connection)
+        var cart = try Self.readCart(connection)
+        cart.discountDropped = droppedDiscount
+        return cart
     }
 
     public func removeCartLine(lineID: UUID) async throws -> CartDraft {

@@ -35,6 +35,11 @@ public protocol CartStore: Sendable {
     /// Moves a line to another unit of the same product. Refused unless the
     /// line's base quantity is an exact whole number of that unit, so the stock
     /// the sale books never changes behind the cashier.
+    ///
+    /// The new unit brings its own price, so a nominal discount can stop
+    /// fitting. It is dropped in the same transaction and the returned draft
+    /// sets `discountDropped` so D14 says so once, exactly like a quantity
+    /// change (LR-3.4).
     func setCartLineUnit(lineID: UUID, unitID: UUID) async throws -> CartDraft
 
     /// Removes one line, including a line whose product was archived.

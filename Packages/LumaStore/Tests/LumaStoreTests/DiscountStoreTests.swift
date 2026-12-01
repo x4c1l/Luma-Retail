@@ -33,6 +33,27 @@ final class DiscountStoreTests: XCTestCase {
 
     private func money(_ rupiah: Int64) -> Money { Money(rupiah: rupiah) }
 
+    /// The LR-3.2 finding fixture: one product at Rp10.000 per bungkus plus an
+    /// alternative `dus` of 40 bungkus at Rp380.000.
+    private func makeStoreWithBox(
+        price: Int64 = 10_000,
+        boxPrice: Int64 = 380_000
+    ) async throws -> (TestDatabase, LumaStore, Product, ProductUnit) {
+        let (database, store, product) = try await makeStore(
+            ppnRateBasisPoints: 0,
+            price: price
+        )
+        let box = try await store.createUnit(
+            UnitDraft(
+                productID: product.id,
+                label: "dus",
+                factor: Quantity(thousandths: 40_000),
+                sellingPriceRupiah: boxPrice
+            )
+        )
+        return (database, store, product, box)
+    }
+
     // MARK: - The worked fixture, through the store
 
     func testTenPercentDiscountAndElevenPercentPPNPriceTheCart() async throws {
@@ -662,6 +683,78 @@ final class DiscountStoreTests: XCTestCase {
         await plainStore.close()
         await store.close()
         _ = plainDatabase
+        _ = database
+    }
+
+    // MARK: - S1 for a unit switch: the LR-3.2 finding (LR-3.4 commit 1)
+
+    /// The fixture the LR-3.2 audit used: Rp10.000 per bungkus, a Rp400.000
+    /// nominal discount, then the line moves to one dus at Rp380.000.
+    ///
+    /// Before this commit the switch dropped the discount in silence; the
+    /// cashier saw a smaller total with no explanation.
+    func testAUnitSwitchThatDropsTheDiscountIsReported() async throws {
+        let (database, store, product, box) = try await makeStoreWithBox()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 40_000)
+        let discounted = try await store.setCartDiscount(.amount(money(400_000)))
+        XCTAssertEqual(discounted.subtotal, money(400_000))
+        XCTAssertEqual(discounted.discountAmount, money(400_000))
+        XCTAssertEqual(discounted.total, .zero)
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+
+        let switched = try await store.setCartLineUnit(lineID: lineID, unitID: box.id)
+
+        XCTAssertTrue(switched.discountDropped)
+        XCTAssertEqual(switched.discount, .none)
+        XCTAssertEqual(switched.discountAmount, .zero)
+        XCTAssertEqual(switched.subtotal, money(380_000))
+        XCTAssertEqual(switched.total, money(380_000))
+        XCTAssertEqual(switched.lines.first?.unitLabel, "dus")
+        XCTAssertEqual(switched.lines.first?.quantity, Quantity(thousandths: 1_000))
+        await store.close()
+        _ = database
+    }
+
+    /// A switch that still fits the nominal discount, and a switch to the unit
+    /// the line already has, both report nothing and keep the selection.
+    func testAUnitSwitchThatKeepsTheDiscountReportsNothing() async throws {
+        let (database, store, product, box) = try await makeStoreWithBox()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 80_000)
+        let discounted = try await store.setCartDiscount(.amount(money(100_000)))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+
+        // Rp800.000 down to 2 dus at Rp380.000 = Rp760.000, still above Rp100.000.
+        let kept = try await store.setCartLineUnit(lineID: lineID, unitID: box.id)
+        XCTAssertFalse(kept.discountDropped)
+        XCTAssertEqual(kept.discount, .amount(money(100_000)))
+        XCTAssertEqual(kept.subtotal, money(760_000))
+        XCTAssertEqual(kept.total, money(660_000))
+
+        // Choosing the unit the line already has is not a change at all.
+        let unchanged = try await store.setCartLineUnit(lineID: lineID, unitID: box.id)
+        XCTAssertFalse(unchanged.discountDropped)
+        XCTAssertEqual(unchanged.discount, .amount(money(100_000)))
+        XCTAssertEqual(unchanged.subtotal, money(760_000))
+        await store.close()
+        _ = database
+    }
+
+    /// Like a quantity change, the flag is a one-shot signal on the returned
+    /// draft. A plain read afterwards reports nothing, even though the discount
+    /// is gone.
+    func testTheUnitSwitchNoticeIsGoneOnTheNextRead() async throws {
+        let (database, store, product, box) = try await makeStoreWithBox()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 40_000)
+        let discounted = try await store.setCartDiscount(.amount(money(400_000)))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+        let switched = try await store.setCartLineUnit(lineID: lineID, unitID: box.id)
+        XCTAssertTrue(switched.discountDropped)
+
+        let reread = try await store.currentCart()
+        XCTAssertFalse(reread.discountDropped)
+        XCTAssertEqual(reread.discount, .none)
+        XCTAssertEqual(reread.subtotal, money(380_000))
+        await store.close()
         _ = database
     }
 
