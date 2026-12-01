@@ -161,6 +161,19 @@ final class CartModel: ObservableObject {
         }
     }
 
+    /// Applies a draft returned by the store and reports a dropped nominal
+    /// discount once.
+    ///
+    /// Every cart mutation stores its draft through here, so a path cannot
+    /// commit a smaller subtotal and forget the notice D14 has to show. The
+    /// flag itself is not stored: the next read reports `false` (S1).
+    private func apply(_ next: CartDraft) {
+        draft = next
+        if next.discountDropped {
+            discountNotice = "Diskon dihapus karena melebihi subtotal."
+        }
+    }
+
     /// Sets an exact quantity. Returns the message to show on the row, or nil.
     func setQuantity(lineID: UUID, thousandths: Int64) async -> String? {
         guard !isBusy else { return "Tunggu sebentar." }
@@ -168,14 +181,13 @@ final class CartModel: ObservableObject {
         defer { isBusy = false }
         discountNotice = nil
         do {
-            draft = try await store.setCartLineQuantity(
-                lineID: lineID,
-                quantityThousandths: thousandths
+            apply(
+                try await store.setCartLineQuantity(
+                    lineID: lineID,
+                    quantityThousandths: thousandths
+                )
             )
             errorMessage = nil
-            if draft.discountDropped {
-                discountNotice = "Diskon dihapus karena melebihi subtotal."
-            }
             return nil
         } catch {
             return StoreErrorMessage.text(
@@ -199,7 +211,7 @@ final class CartModel: ObservableObject {
         defer { isBusy = false }
         discountNotice = nil
         do {
-            draft = try await store.setCartLineUnit(lineID: line.id, unitID: unitID)
+            apply(try await store.setCartLineUnit(lineID: line.id, unitID: unitID))
             errorMessage = nil
             return nil
         } catch {
