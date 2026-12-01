@@ -23,6 +23,10 @@ final class CartModel: ObservableObject {
     @Published private(set) var isCheckingOut = false
     @Published private(set) var isSearching = false
     @Published var errorMessage: String?
+    /// One-shot notice for D14 when a nominal discount no longer fitted the
+    /// cart (LR-3.1 QA S1). It never shares `errorMessage`, which every change
+    /// clears, and it is dismissed by the owner or by the next cart change.
+    @Published private(set) var discountNotice: String?
     /// True when the cart could not be re-read after a committed sale. The sale
     /// is saved; the next load refreshes the lines.
     @Published private(set) var needsCartReload = false
@@ -73,6 +77,9 @@ final class CartModel: ObservableObject {
             draft = loaded
             needsCartReload = false
             errorMessage = nil
+            // A fresh read carries no one-shot signal; a notice about a
+            // discount dropped before the reload must not come back.
+            discountNotice = nil
         } catch {
             guard generation == loadGeneration else { return }
             errorMessage = StoreErrorMessage.text(
@@ -136,6 +143,7 @@ final class CartModel: ObservableObject {
         guard !isBusy else { return "Tunggu sebentar." }
         isBusy = true
         defer { isBusy = false }
+        discountNotice = nil
         do {
             draft = try await store.addToCart(
                 productID: product.id,
@@ -158,12 +166,16 @@ final class CartModel: ObservableObject {
         guard !isBusy else { return "Tunggu sebentar." }
         isBusy = true
         defer { isBusy = false }
+        discountNotice = nil
         do {
             draft = try await store.setCartLineQuantity(
                 lineID: lineID,
                 quantityThousandths: thousandths
             )
             errorMessage = nil
+            if draft.discountDropped {
+                discountNotice = "Diskon dihapus karena melebihi subtotal."
+            }
             return nil
         } catch {
             return StoreErrorMessage.text(
@@ -173,6 +185,11 @@ final class CartModel: ObservableObject {
         }
     }
 
+    /// The owner has read the dropped-discount notice. Nothing else changes.
+    func dismissDiscountNotice() {
+        discountNotice = nil
+    }
+
     /// Moves a line to another unit of the same product, keeping the stock the
     /// sale books. Returns the row message, or nil.
     func setUnit(_ line: CartLine, unitID: UUID) async -> String? {
@@ -180,6 +197,7 @@ final class CartModel: ObservableObject {
         guard !isBusy else { return "Tunggu sebentar." }
         isBusy = true
         defer { isBusy = false }
+        discountNotice = nil
         do {
             draft = try await store.setCartLineUnit(lineID: line.id, unitID: unitID)
             errorMessage = nil
@@ -206,6 +224,7 @@ final class CartModel: ObservableObject {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
+        discountNotice = nil
         do {
             draft = try await store.removeCartLine(lineID: line.id)
             errorMessage = nil
@@ -223,6 +242,7 @@ final class CartModel: ObservableObject {
         guard !isBusy else { return "Tunggu sebentar." }
         isBusy = true
         defer { isBusy = false }
+        discountNotice = nil
         do {
             draft = try await store.setCartDiscount(discount)
             errorMessage = nil
@@ -245,6 +265,7 @@ final class CartModel: ObservableObject {
         guard !isBusy else { return "Tunggu sebentar." }
         isBusy = true
         defer { isBusy = false }
+        discountNotice = nil
         do {
             draft = try await store.confirmCartPricing()
             errorMessage = nil
@@ -286,6 +307,7 @@ final class CartModel: ObservableObject {
                 needsCartReload = true
             }
             errorMessage = nil
+            discountNotice = nil
             return .saved(sale)
         } catch {
             let message = StoreErrorMessage.text(
@@ -301,6 +323,7 @@ final class CartModel: ObservableObject {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
+        discountNotice = nil
         do {
             draft = try await store.clearCart()
             errorMessage = nil

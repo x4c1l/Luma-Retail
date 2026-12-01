@@ -134,6 +134,13 @@ public struct CartDraft: Equatable, Sendable, Identifiable {
     public var total: Money
     /// What changed since this cart was priced, if anything.
     public var review: CartReview
+    /// True only on the draft returned by a write that dropped a nominal
+    /// discount because it no longer fit the subtotal (LR-3.1 QA S1).
+    ///
+    /// It is a one-shot signal for the screen that made the change, not stored
+    /// state: a plain read always reports `false`, so a relaunch never shows a
+    /// notice about a discount that is already gone.
+    public var discountDropped: Bool = false
 
     public init(
         id: UUID,
@@ -146,7 +153,8 @@ public struct CartDraft: Equatable, Sendable, Identifiable {
         taxBase: Money? = nil,
         taxAmount: Money = .zero,
         total: Money,
-        review: CartReview = CartReview()
+        review: CartReview = CartReview(),
+        discountDropped: Bool = false
     ) {
         self.id = id
         self.updatedAt = updatedAt
@@ -159,6 +167,7 @@ public struct CartDraft: Equatable, Sendable, Identifiable {
         self.taxAmount = taxAmount
         self.total = total
         self.review = review
+        self.discountDropped = discountDropped
     }
 
     /// True when PPN is part of this cart's total.

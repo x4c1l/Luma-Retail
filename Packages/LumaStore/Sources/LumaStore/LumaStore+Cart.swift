@@ -115,7 +115,7 @@ extension LumaStore {
         lineID: UUID,
         quantityThousandths: Int64
     ) async throws -> CartDraft {
-        try connection.withWriteTransaction {
+        let droppedDiscount = try connection.withWriteTransaction { () -> Bool in
             let context = try Self.lineContext(lineID, connection: connection)
             let quantity = try Self.validatedUnitQuantity(
                 quantityThousandths,
@@ -137,14 +137,17 @@ extension LumaStore {
             // A fixed discount above the new subtotal can no longer be paid.
             // Drop it in the same transaction, exactly like a removed line, so
             // the cart stays readable and checkout never fails on a dead
-            // selection (LR-3.1 QA D1).
-            try Self.sanitizeDiscount(
+            // selection (LR-3.1 QA D1). The returned flag is what lets D14 say
+            // so once instead of the discount vanishing without a word (S1).
+            return try Self.sanitizeDiscount(
                 cartID: context.cartID,
                 now: now,
                 connection: connection
             )
         }
-        return try Self.readCart(connection)
+        var cart = try Self.readCart(connection)
+        cart.discountDropped = droppedDiscount
+        return cart
     }
 
     public func setCartLineUnit(lineID: UUID, unitID: UUID) async throws -> CartDraft {
@@ -818,18 +821,26 @@ extension LumaStore {
     /// Drops a fixed discount that no longer fits the current subtotal.
     ///
     /// A percentage always fits by construction, so this touches nothing else.
+    /// Drops a nominal discount that no longer fits the subtotal.
+    ///
+    /// Returns `true` only when a `.amount` selection was actually cleared, so
+    /// the caller can tell the owner instead of losing the discount silently
+    /// (LR-3.1 QA S1). A percentage discount is never dropped here: it is
+    /// always in range, so it returns `false` without writing.
+    @discardableResult
     static func sanitizeDiscount(
         cartID: UUID,
         now: Date,
         connection: SQLiteConnection
-    ) throws {
+    ) throws -> Bool {
         let rows = try readLines(cartID: cartID, connection: connection)
         let subtotal = try Pricing.sum(rows.map { $0.line.lineGross })
         let selection = try readStoredDiscount(cartID: cartID, connection: connection)
         guard case .amount(let money) = selection, money.rupiah > subtotal.rupiah else {
-            return
+            return false
         }
         try writeDiscount(.none, cartID: cartID, now: now, connection: connection)
+        return true
     }
 
     /// Empty cart: no discount, and the PPN snapshot follows today's setting

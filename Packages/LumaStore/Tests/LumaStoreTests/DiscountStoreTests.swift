@@ -566,6 +566,104 @@ final class DiscountStoreTests: XCTestCase {
             825
         )
     }
+    // MARK: - S1: reporting a dropped nominal discount (LR-3.1 QA)
+
+    /// The repro from the LR-3.1 checkpoint: Rp10.000 x2, a Rp19.000 fixed
+    /// discount, then one step down. The quantity still commits and the
+    /// discount is still dropped, and the caller now learns it happened.
+    func testShrinkingPastANominalDiscountIsReportedToTheCaller() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 2_000)
+        let discounted = try await store.setCartDiscount(.amount(money(19_000)))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+
+        let cart = try await store.setCartLineQuantity(
+            lineID: lineID,
+            quantityThousandths: 1_000
+        )
+
+        XCTAssertTrue(cart.discountDropped)
+        XCTAssertEqual(cart.lines.first?.quantity, Quantity(thousandths: 1_000))
+        XCTAssertEqual(cart.discount, .none)
+        XCTAssertEqual(cart.discountAmount, .zero)
+        XCTAssertEqual(cart.subtotal, money(10_000))
+        XCTAssertEqual(cart.total, money(11_100))
+        await store.close()
+        _ = database
+    }
+
+    /// The flag is a one-shot signal on the returned draft, not stored state:
+    /// a plain read of the same cart reports nothing.
+    func testAReadNeverReportsADroppedDiscount() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 2_000)
+        let discounted = try await store.setCartDiscount(.amount(money(19_000)))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+        _ = try await store.setCartLineQuantity(lineID: lineID, quantityThousandths: 1_000)
+
+        let reread = try await store.currentCart()
+        XCTAssertEqual(reread.discount, .none)
+        XCTAssertFalse(reread.discountDropped)
+        await store.close()
+        _ = database
+    }
+
+    /// A percentage discount always fits, so shrinking the cart must not raise
+    /// the notice even though the total changes.
+    func testAPercentageDiscountIsNeverReportedAsDropped() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 2_000)
+        let discounted = try await store.setCartDiscount(.percent(basisPoints: 1_000))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+
+        let cart = try await store.setCartLineQuantity(
+            lineID: lineID,
+            quantityThousandths: 1_000
+        )
+
+        XCTAssertFalse(cart.discountDropped)
+        XCTAssertEqual(cart.discount, .percent(basisPoints: 1_000))
+        XCTAssertEqual(cart.total, money(9_990))
+        await store.close()
+        _ = database
+    }
+
+    /// A change that still fits the fixed discount, and a cart with no
+    /// discount at all, both report nothing.
+    func testAQuantityChangeThatKeepsTheDiscountReportsNothing() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 3_000)
+        let discounted = try await store.setCartDiscount(.amount(money(15_000)))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+
+        // Rp30.000 down to Rp20.000 still covers a Rp15.000 discount.
+        let kept = try await store.setCartLineQuantity(
+            lineID: lineID,
+            quantityThousandths: 2_000
+        )
+        XCTAssertFalse(kept.discountDropped)
+        XCTAssertEqual(kept.discount, .amount(money(15_000)))
+        XCTAssertEqual(kept.total, money(5_550))
+
+        // No discount at all: a shrink cannot drop one.
+        let (plainDatabase, plainStore, plainProduct) = try await makeStore()
+        _ = try await plainStore.addToCart(
+            productID: plainProduct.id,
+            quantityThousandths: 2_000
+        )
+        let plain = try await plainStore.currentCart()
+        let plainLineID = try XCTUnwrap(plain.lines.first?.id)
+        let shrunk = try await plainStore.setCartLineQuantity(
+            lineID: plainLineID,
+            quantityThousandths: 1_000
+        )
+        XCTAssertFalse(shrunk.discountDropped)
+        XCTAssertEqual(shrunk.discount, .none)
+        await plainStore.close()
+        await store.close()
+        _ = plainDatabase
+        _ = database
+    }
 }
 
 private extension DiscountStoreTests {

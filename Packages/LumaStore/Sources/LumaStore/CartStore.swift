@@ -26,6 +26,10 @@ public protocol CartStore: Sendable {
     /// Replaces the quantity of one line, in that line's own unit. The base unit
     /// accepts the product's increment steps, including fractions such as 0,5
     /// kg; an alternative unit accepts whole units only.
+    ///
+    /// A nominal discount that no longer fits the new subtotal is dropped in the
+    /// same transaction, and the returned draft sets `discountDropped` so the
+    /// screen can say so once (LR-3.1 QA S1).
     func setCartLineQuantity(lineID: UUID, quantityThousandths: Int64) async throws -> CartDraft
 
     /// Moves a line to another unit of the same product. Refused unless the

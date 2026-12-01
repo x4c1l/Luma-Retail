@@ -29,6 +29,26 @@ struct CartView: View {
                             .foregroundStyle(LumaTheme.amber)
                     }
 
+                    // LR-3.1 QA S1: a nominal discount that no longer fits is
+                    // dropped, and the owner is told once. The next cart change
+                    // or the Tutup button clears it; it never rides on
+                    // `errorMessage`, which every change resets.
+                    if let discountNotice = model.discountNotice {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Label(discountNotice, systemImage: "info.circle")
+                                .font(LumaTheme.helper)
+                                .foregroundStyle(LumaTheme.amber)
+                            Spacer(minLength: 8)
+                            Button("Tutup") {
+                                model.dismissDiscountNotice()
+                            }
+                            .font(LumaTheme.helper)
+                            .tint(LumaTheme.forest)
+                            .accessibilityIdentifier("cart-discount-notice-dismiss")
+                        }
+                        .accessibilityIdentifier("cart-discount-notice")
+                    }
+
                     scanRow
 
                     if model.needsCartReload {
