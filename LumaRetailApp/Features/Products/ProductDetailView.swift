@@ -18,6 +18,8 @@ struct ProductDetailView: View {
     @State private var isLoading = true
     @State private var isWorking = false
     @State private var showEdit = false
+    @State private var showReceipt = false
+    @State private var showCount = false
     @State private var showArchiveConfirm = false
     @State private var showUnitForm = false
     @State private var editingUnit: ProductUnit?
@@ -35,6 +37,9 @@ struct ProductDetailView: View {
 
                 if let product {
                     summaryCard(product)
+                    if product.isActive {
+                        stockQuickActions(product)
+                    }
                     if !product.isActive {
                         archivedNotice
                     }
@@ -110,6 +115,29 @@ struct ProductDetailView: View {
             Button("Batal", role: .cancel) { archiveUnitTarget = nil }
         } message: {
             Text("Satuan ini tidak bisa dipakai untuk penjualan baru. Riwayat dan struk lama tetap menampilkan namanya.")
+        }
+        .sheet(isPresented: $showReceipt) {
+            if let product {
+                StockReceiptView(
+                    catalog: catalog,
+                    product: product,
+                    units: units.filter(\.isActive)
+                ) { _ in
+                    Task { await load() }
+                    onChanged()
+                }
+            }
+        }
+        .sheet(isPresented: $showCount) {
+            if let product {
+                StockCountView(
+                    catalog: catalog,
+                    product: product
+                ) {
+                    Task { await load() }
+                    onChanged()
+                }
+            }
         }
         .sheet(isPresented: $showEdit) {
             ProductFormView(catalog: catalog, product: product, scanner: scanner) { _ in
@@ -245,6 +273,33 @@ struct ProductDetailView: View {
                     .font(.caption)
                     .foregroundStyle(LumaTheme.ink.opacity(0.6))
             }
+        }
+    }
+
+    /// D08 quick stock actions: the entry points to D10 and D11.
+    private func stockQuickActions(_ product: Product) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                showReceipt = true
+            } label: {
+                Label("Terima stok", systemImage: "shippingbox")
+                    .font(LumaTheme.helper)
+                    .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+            }
+            .buttonStyle(.bordered)
+            .tint(LumaTheme.forest)
+            .accessibilityIdentifier("product-receive-stock")
+
+            Button {
+                showCount = true
+            } label: {
+                Label("Koreksi stok", systemImage: "checklist")
+                    .font(LumaTheme.helper)
+                    .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+            }
+            .buttonStyle(.bordered)
+            .tint(LumaTheme.forest)
+            .accessibilityIdentifier("product-correct-stock")
         }
     }
 

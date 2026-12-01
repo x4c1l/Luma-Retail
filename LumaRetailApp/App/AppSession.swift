@@ -23,7 +23,7 @@ final class AppSession: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var isSaving = false
 
-    private let store: (any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore)?
+    private let store: (any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore)?
     private let startupError: String?
     private var didLoad = false
     /// Catalog state shared by the product screens once setup is complete.
@@ -37,7 +37,9 @@ final class AppSession: ObservableObject {
     /// PPN setting for D22 (LR-3.1).
     let shopSettings: ShopSettingsModel?
 
-    init(store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore) {
+    init(
+        store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore
+    ) {
         self.store = store
         self.startupError = nil
         self.catalog = ProductCatalogModel(store: store)

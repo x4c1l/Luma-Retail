@@ -69,7 +69,7 @@ extension LumaStore {
                    supplier, reason, source_reference
             FROM stock_movement
             WHERE product_id = ?
-            ORDER BY event_at_ms, rowid
+            ORDER BY event_at_ms, id
             """)
         try statement.bindText(productID.uuidString, at: 1)
 
@@ -403,35 +403,31 @@ extension LumaStore {
     }
 
     private func writeOpeningBalance(productID: UUID, opening: (quantity: Quantity, cost: Money?)?, now: Date) throws {
-        let quantity = opening?.quantity ?? .zero
-        let balance = try connection.prepare("""
-            INSERT INTO stock_balance (product_id, quantity_thousandths, updated_at_ms)
-            VALUES (?, ?, ?)
-            ON CONFLICT(product_id) DO UPDATE SET
-                quantity_thousandths = excluded.quantity_thousandths,
-                updated_at_ms = excluded.updated_at_ms
-            """)
-        try balance.bindText(productID.uuidString, at: 1)
-        try balance.bindInt64(quantity.thousandths, at: 2)
-        try balance.bindInt64(now.epochMilliseconds, at: 3)
-        try balance.run()
-
-        guard let opening, !opening.quantity.isZero else { return }
-
-        let movement = try connection.prepare("""
-            INSERT INTO stock_movement (
-                id, product_id, kind, quantity_delta_thousandths,
-                balance_before_thousandths, balance_after_thousandths,
-                event_at_ms, unit_cost_rupiah, supplier, reason, source_reference
-            ) VALUES (?, ?, 'opening', ?, 0, ?, ?, ?, NULL, NULL, 'Saldo awal')
-            """)
-        try movement.bindText(UUID().uuidString, at: 1)
-        try movement.bindText(productID.uuidString, at: 2)
-        try movement.bindInt64(opening.quantity.thousandths, at: 3)
-        try movement.bindInt64(opening.quantity.thousandths, at: 4)
-        try movement.bindInt64(now.epochMilliseconds, at: 5)
-        try movement.bindOptionalInt64(opening.cost?.rupiah, at: 6)
-        try movement.run()
+        guard let opening, !opening.quantity.isZero else {
+            // A fresh product still gets a balance row, so the product list and
+            // the detail screen read 0 without a missing-row special case.
+            let balance = try connection.prepare("""
+                INSERT INTO stock_balance (product_id, quantity_thousandths, updated_at_ms)
+                VALUES (?, 0, ?)
+                ON CONFLICT(product_id) DO NOTHING
+                """)
+            try balance.bindText(productID.uuidString, at: 1)
+            try balance.bindInt64(now.epochMilliseconds, at: 2)
+            try balance.run()
+            return
+        }
+        _ = try StockWriter.apply(
+            connection,
+            productID: productID,
+            kind: .opening,
+            deltaThousandths: opening.quantity.thousandths,
+            eventAt: now,
+            writtenAt: now,
+            unitCostRupiah: opening.cost?.rupiah,
+            supplier: nil,
+            reason: nil,
+            sourceReference: "Saldo awal"
+        )
     }
 
     // MARK: - SQL pieces
@@ -459,7 +455,7 @@ extension LumaStore {
         return id
     }
 
-    private static func readProduct(
+    static func readProduct(
         _ id: UUID,
         connection: SQLiteConnection
     ) throws -> Product? {

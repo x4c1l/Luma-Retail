@@ -221,58 +221,28 @@ extension LumaStore {
         return paymentID
     }
 
-    /// One movement per line. The balance may go negative: selling above the
-    /// recorded balance is allowed (STK-01).
+    /// One movement per line, posted through the single stock writer so the
+    /// balance and the history always agree. The balance may go negative:
+    /// selling above the recorded balance is allowed (STK-01).
     private func applySaleStock(
         cart: CartDraft,
         saleReference: String,
         occurredAt: Date
     ) throws {
         for line in cart.lines {
-            let read = try connection.prepare(
-                "SELECT quantity_thousandths FROM stock_balance WHERE product_id = ?"
+            _ = try StockWriter.apply(
+                connection,
+                productID: line.productID,
+                kind: .sale,
+                deltaThousandths: -line.baseQuantity.thousandths,
+                eventAt: occurredAt,
+                writtenAt: occurredAt,
+                unitCostRupiah: try lastCostRupiah(productID: line.productID)
+                    .map(Int64.init),
+                supplier: nil,
+                reason: nil,
+                sourceReference: saleReference
             )
-            try read.bindText(line.productID.uuidString, at: 1)
-            let before = try read.step() ? read.columnInt64(0) : 0
-
-            let (after, overflow) = before.subtractingReportingOverflow(
-                line.baseQuantity.thousandths
-            )
-            guard !overflow else {
-                throw StoreError.invalidValue("Stok melewati batas angka.")
-            }
-
-            let update = try connection.prepare("""
-                INSERT INTO stock_balance (product_id, quantity_thousandths, updated_at_ms)
-                VALUES (?, ?, ?)
-                ON CONFLICT(product_id) DO UPDATE SET
-                    quantity_thousandths = excluded.quantity_thousandths,
-                    updated_at_ms = excluded.updated_at_ms
-                """)
-            try update.bindText(line.productID.uuidString, at: 1)
-            try update.bindInt64(after, at: 2)
-            try update.bindInt64(occurredAt.epochMilliseconds, at: 3)
-            try update.run()
-
-            let movement = try connection.prepare("""
-                INSERT INTO stock_movement (
-                    id, product_id, kind, quantity_delta_thousandths,
-                    balance_before_thousandths, balance_after_thousandths,
-                    event_at_ms, unit_cost_rupiah, supplier, reason, source_reference
-                ) VALUES (?, ?, 'sale', ?, ?, ?, ?, ?, NULL, NULL, ?)
-                """)
-            try movement.bindText(UUID().uuidString, at: 1)
-            try movement.bindText(line.productID.uuidString, at: 2)
-            try movement.bindInt64(-line.baseQuantity.thousandths, at: 3)
-            try movement.bindInt64(before, at: 4)
-            try movement.bindInt64(after, at: 5)
-            try movement.bindInt64(occurredAt.epochMilliseconds, at: 6)
-            try movement.bindOptionalInt64(
-                try lastCostRupiah(productID: line.productID).map(Int64.init),
-                at: 7
-            )
-            try movement.bindText(saleReference, at: 8)
-            try movement.run()
         }
     }
 

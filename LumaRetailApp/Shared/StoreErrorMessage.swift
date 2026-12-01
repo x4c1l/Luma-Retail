@@ -43,6 +43,8 @@ enum StoreErrorMessage {
             return "Satuan ini masih dipakai di keranjang. Kosongkan barisnya dulu."
         case .unitNotSellable(let label):
             return "Satuan \(label) diarsipkan atau tidak punya harga, jadi tidak bisa dijual."
+        case .stockChangedSinceCount:
+            return "Saldo berubah saat penghitungan. Periksa saldo terbaru lalu hitung ulang."
         case .shopAlreadyExists:
             return "Toko sudah tersimpan di perangkat ini."
         case .shopNotConfigured:

@@ -40,4 +40,7 @@ public enum StoreError: Error, Equatable, Sendable {
     case unitInUseByCart
     /// The unit exists but cannot be sold: archived or without a price.
     case unitNotSellable(String)
+    /// A stock count was taken against a balance that has since changed, so the
+    /// owner recounts instead of overwriting the newer movement (D11).
+    case stockChangedSinceCount
 }

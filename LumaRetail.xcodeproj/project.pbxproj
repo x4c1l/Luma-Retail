@@ -35,6 +35,8 @@
 		B20000000000000000000043 /* ProductFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000042 /* ProductFormView.swift */; };
 		B20000000000000000000045 /* ProductFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000044 /* ProductFormat.swift */; };
 		B20000000000000000000068 /* UnitFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000069 /* UnitFormView.swift */; };
+		B2000000000000000000006E /* StockReceiptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006F /* StockReceiptView.swift */; };
+		B20000000000000000000070 /* StockCountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000071 /* StockCountView.swift */; };
 		B2000000000000000000006A /* ScreenshotHook.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006B /* ScreenshotHook.swift */; };
 		B2000000000000000000006C /* ScreenshotHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006D /* ScreenshotHostView.swift */; };
 		B20000000000000000000047 /* StoreErrorMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000046 /* StoreErrorMessage.swift */; };
@@ -74,6 +76,8 @@
 		B20000000000000000000042 /* ProductFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductFormView.swift; sourceTree = "<group>"; };
 		B20000000000000000000044 /* ProductFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductFormat.swift; sourceTree = "<group>"; };
 		B20000000000000000000069 /* UnitFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/UnitFormView.swift; sourceTree = "<group>"; };
+		B2000000000000000000006F /* StockReceiptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/StockReceiptView.swift; sourceTree = "<group>"; };
+		B20000000000000000000071 /* StockCountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/StockCountView.swift; sourceTree = "<group>"; };
 		B2000000000000000000006B /* ScreenshotHook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ScreenshotHook.swift; sourceTree = "<group>"; };
 		B2000000000000000000006D /* ScreenshotHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ScreenshotHostView.swift; sourceTree = "<group>"; };
 		B20000000000000000000046 /* StoreErrorMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/StoreErrorMessage.swift; sourceTree = "<group>"; };
@@ -143,6 +147,8 @@
 				B20000000000000000000042 /* ProductFormView.swift */,
 				B20000000000000000000044 /* ProductFormat.swift */,
 				B20000000000000000000069 /* UnitFormView.swift */,
+				B2000000000000000000006F /* StockReceiptView.swift */,
+				B20000000000000000000071 /* StockCountView.swift */,
 				B2000000000000000000006B /* ScreenshotHook.swift */,
 				B2000000000000000000006D /* ScreenshotHostView.swift */,
 				B20000000000000000000046 /* StoreErrorMessage.swift */,
@@ -259,6 +265,8 @@
 				B20000000000000000000043 /* ProductFormView.swift in Sources */,
 				B20000000000000000000045 /* ProductFormat.swift in Sources */,
 				B20000000000000000000068 /* UnitFormView.swift in Sources */,
+				B2000000000000000000006E /* StockReceiptView.swift in Sources */,
+				B20000000000000000000070 /* StockCountView.swift in Sources */,
 				B2000000000000000000006A /* ScreenshotHook.swift in Sources */,
 				B2000000000000000000006C /* ScreenshotHostView.swift in Sources */,
 				B20000000000000000000047 /* StoreErrorMessage.swift in Sources */,

@@ -8,7 +8,8 @@ it uses only the SQLite3 C API and Foundation.
 | Path | Contents |
 | --- | --- |
 | `Sources/CSQLite` | System library target: module map, umbrella header, vendored `sqlite3.h`. |
-| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the local cart, paid sales, the receipt read path, the `OnboardingStore`, `ProductStore`, `CartStore`, `SaleStore` and `BarcodeStore` protocols, and the `LumaStore` actor. |
+| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the local cart, paid sales, the receipt read path, the `OnboardingStore`, `ProductStore`, `CartStore`, `SaleStore`, `BarcodeStore` and `StockStore` protocols, and the `LumaStore`
+  actor. |
 | `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence, the catalog, the cart, checkout, and serialized concurrent writes. |
 
 ## Guarantees
@@ -30,6 +31,29 @@ it uses only the SQLite3 C API and Foundation.
   among active rows so an archived code can be reused.
 - Opening stock is one `opening` movement and the balance row written in the
   same transaction as the product, so no balance exists without its history.
+- Every stock change goes through one writer, `StockWriter.apply`: it updates
+  `stock_balance` and inserts the matching `stock_movement` in the caller's
+  transaction. Opening stock, goods receipt (`receiveStock`), count correction
+  (`correctStockCount`) and the sale path all use it, so a movement row cannot
+  exist without the balance it describes, and the last `balance_after` always
+  equals the stored balance. Sale may take the balance below zero; a count is
+  the way it comes back.
+- A receipt states its quantity in the selected unit and the writer converts it
+  with that unit's `factor_thousandths`. A quantity that is not a whole
+  alternative unit, not an exact base quantity, or that overflows is an input
+  error: nothing is rounded into a movement.
+- `unit_cost_rupiah` is the cost per base unit, whole rupiah. A per-unit price
+  that does not divide evenly is rounded half-up once and only the integer is
+  stored. A receipt without a cost keeps the last one, read from the newest
+  `receipt` movement that carried a cost rather than from the product row.
+- A count correction states the counted balance in base units, zero or more,
+  and may close a negative balance. Its reason is required. A zero difference
+  posts no movement. The request carries the balance the screen showed; if the
+  stored balance moved meanwhile the write is refused with
+  `StoreError.stockChangedSinceCount` so the owner recounts.
+- History reads order by `event_at_ms` then `id`, and stay readable after the
+  product is archived. `productsWithNegativeBalance` lists active products
+  below zero for the epic 4 warning screen.
 - Schema version 3 adds `cart_draft` and `cart_line`. A unique index allows one
   draft per shop, and one line per product and unit. Each line snapshots the
   unit price at insert time; the cart writes no stock and reserves nothing.

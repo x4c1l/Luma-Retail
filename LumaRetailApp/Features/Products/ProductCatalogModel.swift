@@ -41,10 +41,10 @@ final class ProductCatalogModel: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
 
-    private let store: any ProductStore
+    private let store: any ProductStore & StockStore
     private var generation = 0
 
-    init(store: any ProductStore) {
+    init(store: any ProductStore & StockStore) {
         self.store = store
     }
 
@@ -125,5 +125,19 @@ final class ProductCatalogModel: ObservableObject {
 
     func restore(id: UUID) async throws {
         try await store.restoreProduct(id: id)
+    }
+
+    // MARK: - STK-01, STK-02, STK-03
+
+    func receiveStock(_ request: StockReceiptRequest) async throws -> StockMovement {
+        try await store.receiveStock(request)
+    }
+
+    func correctStockCount(_ request: StockCountRequest) async throws -> StockMovement? {
+        try await store.correctStockCount(request)
+    }
+
+    func lastReceiptCost(productID: UUID) async throws -> Money? {
+        try await store.lastReceiptCost(productID: productID)
     }
 }

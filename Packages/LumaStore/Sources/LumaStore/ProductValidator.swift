@@ -138,3 +138,51 @@ public enum ProductValidator {
         return (quantity, validatedCost)
     }
 }
+
+// MARK: - Stock notes
+
+extension ProductValidator {
+    public static let maximumSupplierLength = 60
+    public static let maximumReasonLength = 160
+    public static let maximumReferenceLength = 80
+
+    /// Optional supplier name: trimmed, empty means "not recorded".
+    public static func normalizedSupplier(_ raw: String?) throws -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard trimmed.count <= maximumSupplierLength else {
+            throw StoreError.invalidValue(
+                "Nama supplier maksimal \(maximumSupplierLength) karakter."
+            )
+        }
+        return trimmed
+    }
+
+    /// Required reason for a count correction (D11).
+    public static func normalizedReason(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw StoreError.invalidValue("Alasan koreksi wajib diisi.")
+        }
+        guard trimmed.count <= maximumReasonLength else {
+            throw StoreError.invalidValue(
+                "Alasan maksimal \(maximumReasonLength) karakter."
+            )
+        }
+        return trimmed
+    }
+
+    /// Optional free reference, for example a delivery note number.
+    public static func normalizedReference(_ raw: String?) throws -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard trimmed.count <= maximumReferenceLength else {
+            throw StoreError.invalidValue(
+                "Catatan maksimal \(maximumReferenceLength) karakter."
+            )
+        }
+        return trimmed
+    }
+}

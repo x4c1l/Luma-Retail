@@ -1,4 +1,4 @@
-# Xcode and iPhone verification (LR-1.4 to LR-3.1)
+# Xcode and iPhone verification (LR-1.4 to LR-3.3)
 
 The candidate was built, parsed and tested on Linux only. Nothing in this
 document has been executed on Apple hardware yet. Patra runs these steps on the
@@ -6,17 +6,19 @@ Mac and sends the evidence back. Sections 2 to 7 cover the onboarding flow from
 LR-1.4, section 8 covers the product catalog from LR-2.1, section 9 covers the
 local cart from LR-2.2, section 10 covers payment and checkout from LR-2.3,
 section 10 covers the saved receipt from LR-2.4, section 11 covers barcode
-scanning from LR-2.5, and section 12 covers the discount and PPN flow from
-LR-3.1.
+scanning from LR-2.5, section 12 covers the discount and PPN flow from LR-3.1,
+section 13 covers units and fractional quantities from LR-3.2, and section 14
+covers goods receipt and stock count correction from LR-3.3.
 
 Record the result of every numbered step, including failures. A failed step is
 useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-3-2` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-3-3` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of an earlier branch: LR-3.2 commits on top of the LR-3.1 fix candidate at
+of an earlier branch: LR-3.3 starts from the accepted LR-3.2 candidate at
+`14c3fe89fde07b58b2bdbe84a3f770b6e573fe64`, which sits on LR-3.1 at
 `957082e`, which itself sits on LR-2.5 at
 `77d3061dae6158dbd8d113ceae07da097f9b5838`.
 
@@ -24,12 +26,12 @@ Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-3-2.bundle HEAD foundation/lr-3-2
+git bundle create /tmp/luma-lr-3-3.bundle HEAD foundation/lr-3-3
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-3-2.bundle Luma-Retail
+git clone /path/to/luma-lr-3-3.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-3-2
+git switch foundation/lr-3-3
 ```
 
 Route B, after an approved push:
@@ -37,7 +39,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-3-2
+git switch foundation/lr-3-3
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -459,7 +461,51 @@ Linux tests, but only the device proves the screens and the picker.
 18. Set Larger Text to a large size and capture D08 with three units, D09 with
     the preview, and D14 with a dus row and the picker open. Nothing may clip.
 
-## 14. Evidence to return
+## 14. Goods receipt and count correction on the iPhone (LR-3.3)
+
+These steps carry the stock risk of the story: one write path, the cost per
+base unit, and the count that must not overwrite a newer sale. The same numbers
+run as Linux tests; the device proves the two sheets and the history rows.
+
+1. Create `Kopi Bubuk` with base unit `bungkus`, price Rp2.000, and no opening
+   stock. Add unit `dus`, factor `40`, price `100.000`. D08 must show stok `0`.
+2. Tap `Terima stok`. Choose `dus`, quantity `1`, biaya `120000`, supplier
+   `CV Sumber Makmur`, catatan `Nota 001`. Before saving, the sheet must read
+   `Setara 40 bungkus`. Capture the sheet, then save.
+3. D08 must show stok `40 bungkus`, `Biaya terakhir Rp3.000`, and a
+   `Terima stok` movement with `+40`, saldo `40`, biaya `Rp3.000 per bungkus`,
+   supplier `CV Sumber Makmur`. Capture D08.
+4. Receive again with quantity `10` in `bungkus` and the biaya field empty.
+   The newest movement must still carry `Rp3.000 per bungkus`; saldo `50`.
+   Capture it.
+5. Rounding: add unit `pak` with factor `3`, then receive `1 pak` at biaya
+   `10001`. The movement must show `Rp3.334 per bungkus` (half-up, stored once).
+   Capture it.
+6. Tap `Koreksi stok`. Saldo sistem must read `53`. Type hasil hitung `51` and
+   alasan `Hitung ulang rak depan`. The sheet must preview selisih `−2` before
+   saving. Capture the sheet, save, and confirm a `Koreksi stok` movement with
+   `−2`, saldo sebelum `53`, saldo sesudah `51`, and the reason.
+7. Stale-balance guard: open `Koreksi stok`, note the saldo, then cancel and
+   sell stock from Penjualan so the saldo moves. Reopen the sheet and confirm
+   the system balance is the new one. The in-flight refusal itself is covered
+   by `testCountRefusesWhenTheBalanceChangedSinceTheSheetOpened`, because one
+   window cannot hold the sheet open and sell at the same time. Record that
+   reason when the step is reported.
+8. Negative balance: sell 60 `bungkus` when the saldo is `51`. D08 and D06 must
+   mark the product `Stok minus`, and D08 must read `−9 bungkus` in amber.
+   Then open `Koreksi stok`, hasil hitung `0`, alasan `Barang habis`, and save.
+   The movement must close the balance to `0` with delta `+9`. Capture D06, D08
+   before, and D08 after.
+9. Zero difference: open `Koreksi stok`, type the saldo that D08 shows, and
+   save. The sheet must close and the history must gain no movement. Capture
+   D08 before and after with the same movement count.
+10. Archived product: archive the product, then open D08 from the `Arsip`
+    filter. The full history must still render and the quick stock actions must
+    be hidden. Capture it.
+11. Set Larger Text to a large size and capture D10, D11 and D08. Nothing may
+    clip and the save button must stay reachable.
+
+## 15. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -507,6 +553,13 @@ Linux tests, but only the device proves the screens and the picker.
   setting change, the repricing banner with `Lanjut bayar` disabled, the cart
   after `Konfirmasi total baru`, the tax review banner, and the large-text D15
   and D14.
+- Screenshots for LR-3.3: D08 with stok `0`, D10 with `dus`, `1` and
+  `Setara 40 bungkus`, D08 after the receipt with `+40` and
+  `Rp3.000 per bungkus`, the receipt without a cost keeping `Rp3.000`, the
+  `pak` rounding movement at `Rp3.334`, D11 with selisih `−2`, the `Koreksi
+  stok` row, D06 and D08 with `Stok minus`, D08 after the negative balance is
+  closed, D11 with a zero difference and the unchanged history, D08 for the
+  archived product with history, and the large-text D10, D11 and D08.
 - Any manual fix applied, as a diff, plus the reason.
 
 Send the evidence to Miles for a fresh handoff. Do not push, merge or deploy.

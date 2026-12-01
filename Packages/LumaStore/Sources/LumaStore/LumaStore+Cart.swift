@@ -892,7 +892,8 @@ extension LumaStore {
     static func storeError(
         for error: UnitError,
         rule: UnitMath.Rule,
-        unitLabel: String
+        unitLabel: String,
+        verb: String = "dijual"
     ) -> StoreError {
         let step = rule.isBase
             ? Quantity(thousandths: rule.baseIncrementThousandths).displayText
@@ -903,7 +904,7 @@ extension LumaStore {
         case .incrementMismatch:
             return .invalidValue("Kuantitas harus kelipatan \(step) \(unitLabel).")
         case .quantityNotWholeUnit:
-            return .invalidValue("Satuan \(unitLabel) hanya bisa dijual dalam jumlah bulat.")
+            return .invalidValue("Satuan \(unitLabel) hanya bisa \(verb) dalam jumlah bulat.")
         case .nonRepresentableConversion:
             return .invalidValue("Kuantitas tidak bisa dinyatakan tepat di satuan itu.")
         case .invalidFactor:
