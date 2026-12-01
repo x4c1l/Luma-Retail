@@ -40,7 +40,7 @@
 		B20000000000000000000074 /* SaleDetailModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000075 /* SaleDetailModel.swift */; };
 		B20000000000000000000076 /* SaleDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000077 /* SaleDetailView.swift */; };
 		B20000000000000000000070 /* StockCountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000071 /* StockCountView.swift */; };
-		B20000000000000000000072 /* LumaRetailE2ETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000073 /* LumaRetailE2ETests.swift */; };
+		B20000000000000000000090 /* LumaRetailE2ETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000091 /* LumaRetailE2ETests.swift */; };
 		B2000000000000000000006A /* ScreenshotHook.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006B /* ScreenshotHook.swift */; };
 		B2000000000000000000007F /* UITestStoreReset.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000080 /* UITestStoreReset.swift */; };
 		B2000000000000000000006C /* ScreenshotHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006D /* ScreenshotHostView.swift */; };
@@ -86,8 +86,8 @@
 		B20000000000000000000075 /* SaleDetailModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SaleDetailModel.swift; sourceTree = "<group>"; };
 		B20000000000000000000077 /* SaleDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SaleDetailView.swift; sourceTree = "<group>"; };
 		B20000000000000000000071 /* StockCountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/StockCountView.swift; sourceTree = "<group>"; };
-		B20000000000000000000073 /* LumaRetailE2ETests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LumaRetailE2ETests.swift; sourceTree = "<group>"; };
-		B20000000000000000000074 /* LumaRetailUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LumaRetailUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000000000000000000091 /* LumaRetailE2ETests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LumaRetailE2ETests.swift; sourceTree = "<group>"; };
+		B20000000000000000000092 /* LumaRetailUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LumaRetailUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B2000000000000000000006B /* ScreenshotHook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ScreenshotHook.swift; sourceTree = "<group>"; };
 		B20000000000000000000080 /* UITestStoreReset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/UITestStoreReset.swift; sourceTree = "<group>"; };
 		B2000000000000000000006D /* ScreenshotHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ScreenshotHostView.swift; sourceTree = "<group>"; };
@@ -126,7 +126,7 @@
 			isa = PBXGroup;
 			children = (
 				B20000000000000000000009 /* LumaRetailApp.app */,
-				B20000000000000000000074 /* LumaRetailUITests.xctest */,
+				B20000000000000000000092 /* LumaRetailUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -182,7 +182,7 @@
 		B2000000000000000000007E /* LumaRetailUITests */ = {
 			isa = PBXGroup;
 			children = (
-				B20000000000000000000073 /* LumaRetailE2ETests.swift */,
+				B20000000000000000000091 /* LumaRetailE2ETests.swift */,
 			);
 			path = LumaRetailUITests;
 			sourceTree = "<group>";
@@ -211,9 +211,9 @@
 			productReference = B20000000000000000000009 /* LumaRetailApp.app */;
 			productType = "com.apple.product-type.application";
 		};
-		B20000000000000000000075 /* LumaRetailUITests */ = {
+		B20000000000000000000093 /* LumaRetailUITests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = B20000000000000000000076 /* Build configuration list for PBXNativeTarget "LumaRetailUITests" */;
+			buildConfigurationList = B20000000000000000000094 /* Build configuration list for PBXNativeTarget "LumaRetailUITests" */;
 			buildPhases = (
 				B20000000000000000000079 /* Sources */,
 				B2000000000000000000007A /* Frameworks */,
@@ -226,7 +226,7 @@
 			);
 			name = LumaRetailUITests;
 			productName = LumaRetailUITests;
-			productReference = B20000000000000000000074 /* LumaRetailUITests.xctest */;
+			productReference = B20000000000000000000092 /* LumaRetailUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
@@ -242,7 +242,7 @@
 					B20000000000000000000005 = {
 						CreatedOnToolsVersion = 16.0;
 					};
-					B20000000000000000000075 = {
+					B20000000000000000000093 = {
 						CreatedOnToolsVersion = 16.0;
 						TestTargetID = B20000000000000000000005;
 					};
@@ -267,7 +267,7 @@
 			projectRoot = "";
 			targets = (
 				B20000000000000000000005 /* LumaRetailApp */,
-				B20000000000000000000075 /* LumaRetailUITests */,
+				B20000000000000000000093 /* LumaRetailUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -284,7 +284,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B20000000000000000000072 /* LumaRetailE2ETests.swift in Sources */,
+				B20000000000000000000090 /* LumaRetailE2ETests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -466,7 +466,7 @@
 			};
 			name = Release;
 		};
-		B20000000000000000000077 /* Debug */ = {
+		B20000000000000000000095 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
@@ -529,10 +529,10 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		B20000000000000000000076 /* Build configuration list for PBXNativeTarget "LumaRetailUITests" */ = {
+		B20000000000000000000094 /* Build configuration list for PBXNativeTarget "LumaRetailUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				B20000000000000000000077 /* Debug */,
+				B20000000000000000000095 /* Debug */,
 				B20000000000000000000078 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
