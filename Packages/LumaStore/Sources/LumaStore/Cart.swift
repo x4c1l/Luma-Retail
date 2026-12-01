@@ -19,6 +19,9 @@ public struct CartLine: Equatable, Sendable, Identifiable {
     public var increment: Quantity
     /// Unit price × quantity, rounded half-up (Technical Requirements §3).
     public var lineGross: Money
+    /// This line's share of the transaction discount, from the largest
+    /// remainder allocation over the saved line order (SAL-02).
+    public var allocatedDiscount: Money
     /// Current recorded balance. Informational only; the cart never blocks on it.
     public var balance: Quantity
     /// The product was archived after this line was added.
@@ -36,6 +39,7 @@ public struct CartLine: Equatable, Sendable, Identifiable {
         quantity: Quantity,
         increment: Quantity,
         lineGross: Money,
+        allocatedDiscount: Money = .zero,
         balance: Quantity,
         isProductArchived: Bool,
         position: Int
@@ -49,9 +53,45 @@ public struct CartLine: Equatable, Sendable, Identifiable {
         self.quantity = quantity
         self.increment = increment
         self.lineGross = lineGross
+        self.allocatedDiscount = allocatedDiscount
         self.balance = balance
         self.isProductArchived = isProductArchived
         self.position = position
+    }
+}
+
+/// Why an open cart needs the owner to look again before paying (LR-3.1).
+///
+/// A product price or the shop PPN setting can change while a cart is open.
+/// The cart keeps the totals the cashier already saw and reports the change
+/// here instead of silently repricing a sale mid-review.
+public struct CartReview: Equatable, Sendable {
+    /// Names of the lines whose catalog price no longer matches the snapshot.
+    public var repricedLineNames: [String]
+    /// The shop PPN setting differs from the one this cart was priced with.
+    public var taxChanged: Bool
+
+    public init(repricedLineNames: [String] = [], taxChanged: Bool = false) {
+        self.repricedLineNames = repricedLineNames
+        self.taxChanged = taxChanged
+    }
+
+    public var needsReview: Bool {
+        !repricedLineNames.isEmpty || taxChanged
+    }
+
+    /// Indonesian one-liner for D14, or `nil` when nothing changed.
+    public var message: String? {
+        guard needsReview else { return nil }
+        var parts: [String] = []
+        if !repricedLineNames.isEmpty {
+            parts.append("Harga berubah untuk \(repricedLineNames.joined(separator: ", ")).")
+        }
+        if taxChanged {
+            parts.append("Setelan PPN berubah.")
+        }
+        parts.append("Periksa ulang lalu konfirmasi total sebelum dibayar.")
+        return parts.joined(separator: " ")
     }
 }
 
@@ -62,25 +102,51 @@ public struct CartDraft: Equatable, Sendable, Identifiable {
     public var id: UUID
     public var updatedAt: Date
     public var lines: [CartLine]
-    /// Sum of the line gross values.
+    /// Sum of the line gross values, before discount.
     public var subtotal: Money
-    /// Amount due. Equals the subtotal in this story: discount and tax arrive
-    /// in later stories (3.1 and 4.x).
+    /// The transaction discount selected on D15.
+    public var discount: Discount
+    /// Rupiah removed by `discount`.
+    public var discountAmount: Money
+    /// PPN rate this cart is priced with. Zero means PPN is off.
+    public var taxRateBasisPoints: Int
+    /// `subtotal - discountAmount`.
+    public var taxBase: Money
+    /// PPN on `taxBase`.
+    public var taxAmount: Money
+    /// `taxBase + taxAmount`.
     public var total: Money
+    /// What changed since this cart was priced, if anything.
+    public var review: CartReview
 
     public init(
         id: UUID,
         updatedAt: Date,
         lines: [CartLine],
         subtotal: Money,
-        total: Money
+        discount: Discount = .none,
+        discountAmount: Money = .zero,
+        taxRateBasisPoints: Int = 0,
+        taxBase: Money? = nil,
+        taxAmount: Money = .zero,
+        total: Money,
+        review: CartReview = CartReview()
     ) {
         self.id = id
         self.updatedAt = updatedAt
         self.lines = lines
         self.subtotal = subtotal
+        self.discount = discount
+        self.discountAmount = discountAmount
+        self.taxRateBasisPoints = taxRateBasisPoints
+        self.taxBase = taxBase ?? subtotal
+        self.taxAmount = taxAmount
         self.total = total
+        self.review = review
     }
+
+    /// True when PPN is part of this cart's total.
+    public var isTaxed: Bool { taxRateBasisPoints > 0 }
 
     public var isEmpty: Bool { lines.isEmpty }
     public var itemCount: Int { lines.count }

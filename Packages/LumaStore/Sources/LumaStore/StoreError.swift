@@ -28,4 +28,7 @@ public enum StoreError: Error, Equatable, Sendable {
     case manualConfirmationRequired
     /// The base increment cannot change while the product has cart lines.
     case incrementLockedByCart
+    /// A price or the PPN setting changed while the cart was open. The owner
+    /// confirms the recalculated total before it is paid (LR-3.1).
+    case pricingReviewPending
 }

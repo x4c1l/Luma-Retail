@@ -5,8 +5,8 @@ import LumaStore
 /// D17 Struk: a saved sale rendered from its snapshots only.
 ///
 /// Printing is not wired yet; the button is present but disabled and says so.
-/// Closing returns to the selling screen, and the next-sale shortcut is offered
-/// when the caller has one.
+/// Closing hands control back to the caller: from D16 it ends the sale, from
+/// D20 it returns to the list. There is no next-sale shortcut.
 struct ReceiptView: View {
     @StateObject private var model: ReceiptModel
 
@@ -116,6 +116,15 @@ struct ReceiptView: View {
     private func totals(_ sale: Sale) -> some View {
         VStack(spacing: 8) {
             amountRow("Subtotal", value: sale.subtotal)
+            if sale.hasDiscount {
+                amountRow(discountLabel(sale), value: Money(rupiah: -sale.discountAmount.rupiah))
+            }
+            if sale.hasTax {
+                amountRow(
+                    "PPN (\(PercentText.text(basisPoints: sale.taxRateBasisPoints))%)",
+                    value: sale.taxAmount
+                )
+            }
             amountRow("Total", value: sale.total, emphasized: true)
             HStack {
                 Text("Metode pembayaran")
@@ -126,6 +135,18 @@ struct ReceiptView: View {
                     .font(LumaTheme.body.weight(.semibold))
                     .foregroundStyle(LumaTheme.ink)
             }
+        }
+    }
+
+    /// `Diskon` for a nominal choice, `Diskon 10%` for a percentage.
+    private func discountLabel(_ sale: Sale) -> String {
+        switch sale.discount {
+        case .none:
+            return "Diskon"
+        case .amount:
+            return "Diskon"
+        case .percent(let basisPoints):
+            return "Diskon \(PercentText.text(basisPoints: basisPoints))%"
         }
     }
 

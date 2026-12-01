@@ -100,6 +100,44 @@ so a receipt can be reopened after a relaunch. Printing is still a disabled
 action; it belongs to 4.5. Discount, tax and the full receipt template belong to
 3.1 and 4.4.
 
+## Discount and PPN
+
+D15 Diskon opens from D14 and offers one choice at a time: **Rp** or **%**.
+A nominal discount is whole rupiah, a percentage is stored as basis points so
+`12,5%` is 1250 and `100%` is 10000. One field, a live preview of the rupiah
+removed and the resulting total, and `Hapus diskon` to clear it. An empty field
+means no discount, and picking the other type replaces the first instead of
+adding to it. Negative values, a nominal above the subtotal, a percentage above
+100 and a percentage with more than two decimals are rejected with an Indonesian
+message and never touch the total.
+
+D14 shows a discount row only when a discount stands and a PPN row only while
+PPN is on, and the large total is the final amount. The discount is allocated to
+the lines proportionally to their gross by the largest-remainder method, with the
+stored line order as the stable tie-breaker, so the shares always add up to the
+discount exactly. PPN is charged on the subtotal **after** the discount.
+
+The owner can change a product price or the PPN setting while a cart is open.
+The cart keeps the totals already on screen and D14 reports the change with
+`Konfirmasi total baru`; `Lanjut bayar` stays locked and the store refuses a
+checkout with `StoreError.pricingReviewPending` until that confirmation is
+pressed. Confirming takes the current prices and setting, drops a fixed discount
+that no longer fits, and never discards the cart.
+
+`Pricing` and `PercentText` in `Packages/LumaDomain` own every rule as pure
+integer functions with Linux tests, including the fixture subtotal Rp10.000,
+discount 10%, base Rp9.000, PPN 11%, total Rp9.990. A 100% discount stores a
+zero-total sale with no method, exactly like the zero-total rule from LR-2.3.
+Schema version 6 stores the sale's `discount_type`, `discount_value`,
+`discount_amount_rupiah`, `tax_rate_basis_points`, `tax_base_rupiah`,
+`tax_amount_rupiah` and each line's `allocated_discount_rupiah`, so D17 renders
+discount and tax from stored rows only. Existing sales migrate with zero discount
+and PPN off.
+
+D03 and D22 share the PPN toggle and rate field, off by default, stored in the
+shop row. Saving a new setting changes the next sale only: every sale keeps its
+own stored rate, base and tax, so an old receipt never changes.
+
 ## Barcode scanning
 
 D12 opens from Beranda, D14 Keranjang, D06 Produk and the D07 barcode field.
@@ -143,6 +181,9 @@ lists the steps.
   and the Penjualan list.
 - `foundation/lr-2-5`: camera boundary, D12 scan, barcode text rules, repeat
   detection and the post-checkout refresh fix.
+- `foundation/lr-3-1`: discount and PPN math, schema v6, D15, the D14 discount
+  and tax rows with the repricing review, D16 amount due, D17 discount and tax
+  rows, and the D22 PPN setting.
 
 ## Portable checks
 

@@ -58,6 +58,10 @@ struct PaymentView: View {
             VStack(alignment: .leading, spacing: 16) {
                 totalCard
 
+                if model.isReviewPending {
+                    pendingReviewNotice
+                }
+
                 if model.isZeroDue {
                     Text("Total nol disimpan tanpa metode pembayaran dan tanpa uang diterima.")
                         .font(LumaTheme.helper)
@@ -102,6 +106,15 @@ struct PaymentView: View {
             Text("Total dibayar")
                 .font(LumaTheme.helper)
                 .foregroundStyle(LumaTheme.ink.opacity(0.7))
+            if model.discountAmount.rupiah > 0 {
+                amountRow("Diskon", value: Money(rupiah: -model.discountAmount.rupiah))
+            }
+            if model.isTaxed {
+                amountRow(
+                    "PPN (\(PercentText.text(basisPoints: model.taxRateBasisPoints))%)",
+                    value: model.taxAmount
+                )
+            }
             Text(MoneyDisplay.rupiah(model.total))
                 .font(.largeTitle.weight(.semibold).monospacedDigit())
                 .foregroundStyle(LumaTheme.ink)
@@ -113,6 +126,36 @@ struct PaymentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+    }
+
+    private var pendingReviewNotice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Harga atau setelan PPN berubah.", systemImage: "exclamationmark.triangle")
+                .font(LumaTheme.helper.weight(.semibold))
+                .foregroundStyle(LumaTheme.ink)
+            Text("Tutup layar ini dan konfirmasi total baru di keranjang sebelum dibayar.")
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.ink.opacity(0.75))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(LumaTheme.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
+                .stroke(LumaTheme.amber.opacity(0.35))
+        )
+    }
+
+    private func amountRow(_ label: String, value: Money) -> some View {
+        HStack {
+            Text(label)
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.ink.opacity(0.7))
+            Spacer(minLength: 8)
+            Text(MoneyDisplay.rupiah(value))
+                .font(LumaTheme.helper.monospacedDigit())
+                .foregroundStyle(LumaTheme.ink)
+        }
     }
 
     private var methodSection: some View {

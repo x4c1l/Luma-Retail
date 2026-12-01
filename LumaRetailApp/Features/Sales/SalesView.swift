@@ -33,7 +33,9 @@ struct SalesView: View {
             .onAppear {
                 Task { await sales.load() }
             }
-            .sheet(isPresented: $showCart) {
+            .sheet(isPresented: $showCart, onDismiss: {
+                Task { await sales.load() }
+            }) {
                 CartView(model: cart, catalog: catalog, scanner: scanner)
             }
             .sheet(item: $selected) { summary in

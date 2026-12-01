@@ -9,6 +9,7 @@ struct RootTabView: View {
     let cart: CartModel
     let salesHistory: SalesHistoryModel
     let scanner: any BarcodeStore
+    let shopSettings: ShopSettingsModel
 
     var body: some View {
         TabView {
@@ -21,7 +22,7 @@ struct RootTabView: View {
             SalesView(cart: cart, sales: salesHistory, catalog: catalog, scanner: scanner)
                 .tabItem { Label("Penjualan", systemImage: "chart.bar") }
 
-            SettingsView(storeName: storeName)
+            SettingsView(storeName: storeName, shopSettings: shopSettings)
                 .tabItem { Label("Pengaturan", systemImage: "gearshape") }
         }
         .tint(LumaTheme.forest)

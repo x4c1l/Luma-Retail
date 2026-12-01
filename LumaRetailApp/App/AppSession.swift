@@ -34,6 +34,8 @@ final class AppSession: ObservableObject {
     let salesHistory: SalesHistoryModel?
     /// Barcode lookup for D12 (LR-2.5).
     let scanner: (any BarcodeStore)?
+    /// PPN setting for D22 (LR-3.1).
+    let shopSettings: ShopSettingsModel?
 
     init(store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore) {
         self.store = store
@@ -42,6 +44,7 @@ final class AppSession: ObservableObject {
         self.cart = CartModel(store: store)
         self.salesHistory = SalesHistoryModel(store: store)
         self.scanner = store
+        self.shopSettings = ShopSettingsModel(store: store)
     }
 
     init(startupError: String) {
@@ -51,6 +54,7 @@ final class AppSession: ObservableObject {
         self.cart = nil
         self.salesHistory = nil
         self.scanner = nil
+        self.shopSettings = nil
     }
 
     /// Creates the session with the production store, or a failure session when

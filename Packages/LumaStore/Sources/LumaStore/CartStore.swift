@@ -1,4 +1,5 @@
 import Foundation
+import LumaDomain
 
 /// The cart surface the product screens depend on.
 ///
@@ -22,4 +23,14 @@ public protocol CartStore: Sendable {
 
     /// Removes every line and keeps the draft row, so the draft id stays stable.
     func clearCart() async throws -> CartDraft
+
+    /// Selects the transaction discount, or clears it with `.none`. The choice
+    /// is validated against the current subtotal before it is stored, and a new
+    /// type replaces the previous one (SAL-02).
+    func setCartDiscount(_ discount: Discount) async throws -> CartDraft
+
+    /// Recalculates the cart with the current catalog prices and shop PPN
+    /// setting after the owner confirmed the new total. Lines and the draft are
+    /// kept; only the snapshots move (LR-3.1).
+    func confirmCartPricing() async throws -> CartDraft
 }

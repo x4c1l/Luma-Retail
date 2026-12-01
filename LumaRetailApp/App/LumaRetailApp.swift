@@ -42,13 +42,15 @@ struct RootView: View {
                 if let catalog = session.catalog,
                    let cart = session.cart,
                    let salesHistory = session.salesHistory,
-                   let scanner = session.scanner {
+                   let scanner = session.scanner,
+                   let shopSettings = session.shopSettings {
                     RootTabView(
                         storeName: session.storeName,
                         catalog: catalog,
                         cart: cart,
                         salesHistory: salesHistory,
-                        scanner: scanner
+                        scanner: scanner,
+                        shopSettings: shopSettings
                     )
                 } else {
                     StorageFailureView(message: "Penyimpanan lokal tidak tersedia.")

@@ -37,9 +37,17 @@ final class PaymentModel: ObservableObject {
         self.checkoutID = checkoutID
     }
 
+    /// The final amount due: subtotal minus discount plus PPN (D16).
     var total: Money { cart.total }
     var lineCount: Int { cart.lines.count }
     var isZeroDue: Bool { cart.total.isZero }
+    var discountAmount: Money { cart.discountAmount }
+    var isTaxed: Bool { cart.isTaxed }
+    var taxRateBasisPoints: Int { cart.taxRateBasisPoints }
+    var taxAmount: Money { cart.taxAmount }
+    /// A pending repricing blocks payment: the cashier must confirm the new
+    /// total on D14 first (LR-3.1).
+    var isReviewPending: Bool { cart.isReviewPending }
 
     var savedSale: Sale? {
         if case .saved(let sale) = phase {
@@ -59,7 +67,7 @@ final class PaymentModel: ObservableObject {
     /// QRIS above zero only settles after the owner confirms receipt. A zero
     /// total needs no method at all.
     var canSave: Bool {
-        guard !isBusy, savedSale == nil else { return false }
+        guard !isBusy, savedSale == nil, !isReviewPending else { return false }
         if isZeroDue { return true }
         return method == .cash || qrisConfirmed
     }

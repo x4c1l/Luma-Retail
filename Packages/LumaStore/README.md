@@ -46,6 +46,16 @@ it uses only the SQLite3 C API and Foundation.
   4.4. A receipt is built from stored rows only. Sales written before v5 take
   the current shop name once, during the migration; that backfill is recorded
   here because it is the only write a receipt migration makes.
+- Schema version 6 adds the transaction discount and PPN to `sale`
+  (`discount_type`, `discount_value`, `discount_amount_rupiah`,
+  `tax_rate_basis_points`, `tax_base_rupiah`, `tax_amount_rupiah`),
+  `allocated_discount_rupiah` to `sale_line`, and the pending selection plus the
+  PPN snapshot to `cart_draft`. Sales written before v6 migrate with zero
+  discount, PPN off and `tax_base_rupiah = subtotal_rupiah`. Two triggers abort
+  any write where `payment.amount_rupiah` differs from `sale.total_rupiah`, so a
+  direct writer or a later import cannot settle a sale with another amount.
+  `confirmCartPricing` is the only path that moves an open cart onto new prices
+  or a new setting, and only after the owner asked for it.
 - `BarcodeStore.matchBarcode` resolves a scanned or typed code to an active
   product, an archived product or `unknown` in one read. The comparison is on
   the stored text, so leading zeros are preserved, an active product wins over

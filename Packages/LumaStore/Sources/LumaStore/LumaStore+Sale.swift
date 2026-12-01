@@ -60,6 +60,11 @@ extension LumaStore {
             guard !cart.isEmpty else {
                 throw StoreError.cartEmpty
             }
+            // The cashier saw a total; a price or PPN change since then is
+            // confirmed on D14, never applied under their hands (LR-3.1).
+            guard !cart.review.needsReview else {
+                throw StoreError.pricingReviewPending
+            }
 
             let zeroDue = cart.total.isZero
             if zeroDue {
@@ -138,8 +143,10 @@ extension LumaStore {
             INSERT INTO sale (
                 id, shop_id, reference, checkout_uuid, occurred_at_ms,
                 business_date, subtotal_rupiah, total_rupiah, status,
-                shop_name, receipt_header, receipt_footer
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, '', '')
+                shop_name, receipt_header, receipt_footer,
+                discount_type, discount_value, discount_amount_rupiah,
+                tax_rate_basis_points, tax_base_rupiah, tax_amount_rupiah
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, '', '', ?, ?, ?, ?, ?, ?)
             """)
         try statement.bindText(id.uuidString, at: 1)
         try statement.bindText(shopID.uuidString, at: 2)
@@ -150,6 +157,12 @@ extension LumaStore {
         try statement.bindInt64(cart.subtotal.rupiah, at: 7)
         try statement.bindInt64(cart.total.rupiah, at: 8)
         try statement.bindText(shopName, at: 9)
+        try statement.bindText(cart.discount.kind.rawValue, at: 10)
+        try statement.bindInt64(cart.discount.storedValue, at: 11)
+        try statement.bindInt64(cart.discountAmount.rupiah, at: 12)
+        try statement.bindInt64(Int64(cart.taxRateBasisPoints), at: 13)
+        try statement.bindInt64(cart.taxBase.rupiah, at: 14)
+        try statement.bindInt64(cart.taxAmount.rupiah, at: 15)
         try statement.run()
     }
 
@@ -159,8 +172,9 @@ extension LumaStore {
                 INSERT INTO sale_line (
                     id, sale_id, product_id, product_unit_id, product_name,
                     unit_label, quantity_thousandths, unit_price_rupiah,
-                    line_gross_rupiah, unit_cost_rupiah, position, created_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    line_gross_rupiah, allocated_discount_rupiah,
+                    unit_cost_rupiah, position, created_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)
             try statement.bindText(UUID().uuidString, at: 1)
             try statement.bindText(saleID.uuidString, at: 2)
@@ -171,12 +185,13 @@ extension LumaStore {
             try statement.bindInt64(line.quantity.thousandths, at: 7)
             try statement.bindInt64(line.unitPrice.rupiah, at: 8)
             try statement.bindInt64(line.lineGross.rupiah, at: 9)
+            try statement.bindInt64(line.allocatedDiscount.rupiah, at: 10)
             try statement.bindOptionalInt64(
                 try lastCostRupiah(productID: line.productID).map(Int64.init),
-                at: 10
+                at: 11
             )
-            try statement.bindInt64(Int64(position), at: 11)
-            try statement.bindInt64(now.epochMilliseconds, at: 12)
+            try statement.bindInt64(Int64(position), at: 12)
+            try statement.bindInt64(now.epochMilliseconds, at: 13)
             try statement.run()
         }
     }
@@ -270,6 +285,9 @@ extension LumaStore {
         try touch.bindInt64(now.epochMilliseconds, at: 1)
         try touch.bindText(cart.id.uuidString, at: 2)
         try touch.run()
+        // The paid transaction takes its discount with it; the next cart starts
+        // from today's PPN setting.
+        try Self.resetPricing(cartID: cart.id, now: now, connection: connection)
     }
 
     // MARK: - Reference counter
@@ -309,7 +327,9 @@ extension LumaStore {
             SELECT s.id, s.reference, s.checkout_uuid, s.occurred_at_ms,
                    s.business_date, s.subtotal_rupiah, s.total_rupiah, s.status,
                    s.shop_name, s.receipt_header, s.receipt_footer,
-                   p.id, p.method, p.amount_rupiah, p.occurred_at_ms, p.confirmed_at_ms
+                   p.id, p.method, p.amount_rupiah, p.occurred_at_ms, p.confirmed_at_ms,
+                   s.discount_type, s.discount_value, s.discount_amount_rupiah,
+                   s.tax_rate_basis_points, s.tax_base_rupiah, s.tax_amount_rupiah
             FROM sale s
             JOIN payment p ON p.sale_id = s.id
             WHERE s.id = ?
@@ -369,6 +389,14 @@ extension LumaStore {
             occurredAt: Date(epochMilliseconds: head.columnInt64(3)),
             businessDate: head.columnText(4) ?? "",
             subtotal: Money(rupiah: head.columnInt64(5)),
+            discount: try Self.storedDiscount(
+                kind: head.columnText(16) ?? "none",
+                value: head.columnInt64(17)
+            ),
+            discountAmount: Money(rupiah: head.columnInt64(18)),
+            taxRateBasisPoints: Int(head.columnInt64(19)),
+            taxBase: Money(rupiah: head.columnInt64(20)),
+            taxAmount: Money(rupiah: head.columnInt64(21)),
             total: Money(rupiah: head.columnInt64(6)),
             status: SaleStatus(rawValue: head.columnText(7) ?? "") ?? .paid,
             shopName: head.columnText(8) ?? "",
@@ -386,7 +414,7 @@ extension LumaStore {
         let statement = try connection.prepare("""
             SELECT id, product_id, product_unit_id, product_name, unit_label,
                    quantity_thousandths, unit_price_rupiah, line_gross_rupiah,
-                   unit_cost_rupiah, position
+                   unit_cost_rupiah, position, allocated_discount_rupiah
             FROM sale_line
             WHERE sale_id = ?
             ORDER BY position, id
@@ -411,6 +439,7 @@ extension LumaStore {
                 quantity: Quantity(thousandths: statement.columnInt64(5)),
                 unitPrice: Money(rupiah: statement.columnInt64(6)),
                 lineGross: Money(rupiah: statement.columnInt64(7)),
+                allocatedDiscount: Money(rupiah: statement.columnInt64(10)),
                 unitCost: cost,
                 position: Int(statement.columnInt64(9))
             ))

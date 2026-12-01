@@ -1,8 +1,10 @@
 import SwiftUI
+import LumaDomain
 import LumaStore
 
-/// D14 Keranjang: search, add, edit quantity, remove, subtotal, total and the
-/// disabled-when-empty Lanjut bayar action.
+/// D14 Keranjang: search, add, edit quantity, remove, the D15 discount sheet,
+/// subtotal, discount and PPN rows, the final total and the disabled-when-empty
+/// Lanjut bayar action.
 struct CartView: View {
     @ObservedObject var model: CartModel
     let catalog: ProductCatalogModel
@@ -13,6 +15,7 @@ struct CartView: View {
     @State private var showPayment = false
     @State private var showScan = false
     @State private var showCreateProduct = false
+    @State private var showDiscount = false
     /// Barcode scanned for a product that does not exist yet.
     @State private var pendingBarcode: String?
 
@@ -30,6 +33,10 @@ struct CartView: View {
 
                     if model.needsCartReload {
                         reloadBanner
+                    }
+
+                    if model.isReviewPending {
+                        reviewBanner
                     }
 
                     if model.isQuerying {
@@ -52,6 +59,15 @@ struct CartView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Tutup") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showDiscount = true
+                    } label: {
+                        Label("Diskon", systemImage: "tag")
+                    }
+                    .disabled(model.isEmpty || model.isBusy || model.isReviewPending)
+                    .accessibilityIdentifier("cart-discount-open")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button(role: .destructive) {
@@ -84,6 +100,9 @@ struct CartView: View {
         }
         .sheet(isPresented: $showPayment) {
             PaymentView(cart: model)
+        }
+        .sheet(isPresented: $showDiscount) {
+            DiscountSheetView(model: DiscountSheetModel(cart: model))
         }
         .sheet(isPresented: $showScan, onDismiss: openPendingProductForm) {
             ScanView(
@@ -137,6 +156,37 @@ struct CartView: View {
         }
         .buttonStyle(.bordered)
         .tint(LumaTheme.amber)
+    }
+
+    /// A price or the PPN setting changed while this cart was open. The totals
+    /// on screen are the ones the cashier already saw; one tap recalculates.
+    private var reviewBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(
+                model.review.message ?? "Harga atau setelan PPN berubah.",
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(LumaTheme.helper)
+            .foregroundStyle(LumaTheme.ink)
+
+            Button {
+                Task { await model.confirmPricing() }
+            } label: {
+                Text("Konfirmasi total baru")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(LumaTheme.amber)
+            .disabled(model.isBusy)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(LumaTheme.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
+                .stroke(LumaTheme.amber.opacity(0.35))
+        )
     }
 
     private func openPendingProductForm() {
@@ -237,6 +287,21 @@ struct CartView: View {
                     .foregroundStyle(LumaTheme.ink)
             }
 
+            discountRow
+
+            if model.isTaxed {
+                HStack {
+                    Text("PPN (\(PercentText.text(basisPoints: model.taxRateBasisPoints))%)")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                    Spacer()
+                    Text(MoneyDisplay.rupiah(model.taxAmount))
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.ink)
+                }
+                .accessibilityIdentifier("cart-tax")
+            }
+
             HStack(alignment: .firstTextBaseline) {
                 Text("Total")
                     .font(LumaTheme.body.weight(.semibold))
@@ -245,6 +310,7 @@ struct CartView: View {
                 Text(MoneyDisplay.rupiah(model.total))
                     .font(.title2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(LumaTheme.ink)
+                    .accessibilityIdentifier("cart-total")
             }
 
             Button {
@@ -256,10 +322,54 @@ struct CartView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(LumaTheme.forest)
-            .disabled(model.isEmpty || model.isBusy || model.isCheckingOut)
+            // The button locks the total on screen: an unconfirmed repricing or
+            // a running write must never open payment on a stale amount.
+            .disabled(isPaymentBlocked)
         }
         .padding(16)
         .background(.ultraThinMaterial)
+    }
+
+    private var isPaymentBlocked: Bool {
+        model.isEmpty || model.isBusy || model.isCheckingOut || model.isReviewPending
+    }
+
+    /// The discount row exists only while a discount stands, exactly like the
+    /// PPN row. The toolbar `Diskon` item is the entry point, and tapping the
+    /// row reopens D15 to change or clear it.
+    @ViewBuilder
+    private var discountRow: some View {
+        if model.discount != .none {
+            Button {
+                showDiscount = true
+            } label: {
+                HStack {
+                    Text(discountLabel)
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                    Spacer()
+                    Text(MoneyDisplay.rupiah(Money(rupiah: -model.discountAmount.rupiah)))
+                        .font(LumaTheme.helper.monospacedDigit())
+                        .foregroundStyle(LumaTheme.ink)
+                }
+                .frame(minHeight: LumaTheme.minimumHitTarget)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isBusy || model.isReviewPending)
+            .accessibilityIdentifier("cart-discount")
+        }
+    }
+
+    private var discountLabel: String {
+        switch model.discount {
+        case .none:
+            return ""
+        case .amount:
+            return "Nominal"
+        case .percent(let basisPoints):
+            return "Diskon \(PercentText.text(basisPoints: basisPoints))%"
+        }
     }
 }
 

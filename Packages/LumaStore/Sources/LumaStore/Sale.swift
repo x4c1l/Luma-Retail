@@ -35,6 +35,9 @@ public struct SaleLine: Equatable, Sendable, Identifiable {
     public var unitPrice: Money
     /// Unit price × quantity, rounded half-up.
     public var lineGross: Money
+    /// This line's share of the transaction discount, allocated by gross with
+    /// the largest remainder and the stored line order (SAL-02).
+    public var allocatedDiscount: Money
     /// Last recorded cost at commit, when one was known.
     public var unitCost: Money?
     /// Display order, oldest first.
@@ -49,6 +52,7 @@ public struct SaleLine: Equatable, Sendable, Identifiable {
         quantity: Quantity,
         unitPrice: Money,
         lineGross: Money,
+        allocatedDiscount: Money = .zero,
         unitCost: Money?,
         position: Int
     ) {
@@ -60,6 +64,7 @@ public struct SaleLine: Equatable, Sendable, Identifiable {
         self.quantity = quantity
         self.unitPrice = unitPrice
         self.lineGross = lineGross
+        self.allocatedDiscount = allocatedDiscount
         self.unitCost = unitCost
         self.position = position
     }
@@ -104,7 +109,19 @@ public struct Sale: Equatable, Sendable, Identifiable {
     public var occurredAt: Date
     /// Store-local business date, `yyyy-MM-dd`.
     public var businessDate: String
+    /// Sum of the line gross values, before any discount.
     public var subtotal: Money
+    /// The discount selection applied, kept so a reprint can label it.
+    public var discount: Discount
+    /// Rupiah removed by `discount`.
+    public var discountAmount: Money
+    /// PPN rate used at commit; zero means the sale was recorded without PPN.
+    public var taxRateBasisPoints: Int
+    /// `subtotal - discountAmount`.
+    public var taxBase: Money
+    /// PPN on `taxBase`.
+    public var taxAmount: Money
+    /// `taxBase + taxAmount`. Always equals `payment.amount`.
     public var total: Money
     public var status: SaleStatus
     /// Shop name captured at checkout. A later rename never rewrites it.
@@ -123,6 +140,11 @@ public struct Sale: Equatable, Sendable, Identifiable {
         occurredAt: Date,
         businessDate: String,
         subtotal: Money,
+        discount: Discount,
+        discountAmount: Money,
+        taxRateBasisPoints: Int,
+        taxBase: Money,
+        taxAmount: Money,
         total: Money,
         status: SaleStatus,
         shopName: String,
@@ -137,6 +159,11 @@ public struct Sale: Equatable, Sendable, Identifiable {
         self.occurredAt = occurredAt
         self.businessDate = businessDate
         self.subtotal = subtotal
+        self.discount = discount
+        self.discountAmount = discountAmount
+        self.taxRateBasisPoints = taxRateBasisPoints
+        self.taxBase = taxBase
+        self.taxAmount = taxAmount
         self.total = total
         self.status = status
         self.shopName = shopName
@@ -144,6 +171,18 @@ public struct Sale: Equatable, Sendable, Identifiable {
         self.receiptFooter = receiptFooter
         self.lines = lines
         self.payment = payment
+    }
+}
+
+extension Sale {
+    /// True only when a discount stood on this sale (D17 shows the row then).
+    public var hasDiscount: Bool {
+        discountAmount.rupiah > 0
+    }
+
+    /// True only when PPN stood on this sale (D17 shows the row then).
+    public var hasTax: Bool {
+        taxAmount.rupiah > 0
     }
 }
 

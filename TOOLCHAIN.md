@@ -295,3 +295,32 @@ increment lock 3, barcode lookup 8, checkout recovery 3. `LumaDomain` holds the
 money text tests. The camera itself is not exercised anywhere on Linux: the
 AVFoundation file only passes `swiftc -parse`, and the `#if os(iOS)` branch is
 first compiled in Xcode. Steps are in `XCODE-VERIFICATION.md` §11.
+
+### LR-3.1, 1 Dec 2026, branch `foundation/lr-3-1`
+
+Run from a scratch copy of the candidate with no `.git`, `.build` or `.swiftpm`,
+using `./scripts/linux-checks.sh`. One heavy job at a time. Timings vary per run;
+rerun the script for fresh numbers.
+
+| Step | Exit status | Key output |
+| --- | --- | --- |
+| `swift --version` | 0 | `Swift version 6.4.3 (swift-6.4.3-RELEASE)`, `Target: x86_64-unknown-linux-gnu` |
+| `swiftc -parse` (32 `LumaRetailApp` sources) | 0 | `parse ok` per file, 32 of 32 |
+| `LumaStore`: `swift build` | 0 | `Build complete!` |
+| `LumaStore`: `swift test` | 0 | `Executed 115 tests, with 0 failures (0 unexpected)` |
+| `LumaDomain`: `swift build` | 0 | `Build complete!` |
+| `LumaDomain`: `swift test` | 0 | `Executed 50 tests, with 0 failures (0 unexpected)` |
+| `scripts/linux-checks.sh` overall | 0 | `all Linux checks passed` |
+
+`LumaStore` test groups: migrations 4, shop repository 11, onboarding draft 6,
+concurrency 3, quantity parsing 4, product catalog 19, catalog migration 2,
+cart 15, checkout 13, catalog reopen 1, extended result code 1, receipt 6,
+increment lock 3, barcode lookup 8, checkout recovery 3, discount and PPN 16.
+`LumaDomain` holds 2 money tests, 7 cart tests, 24 discount and PPN tests, 5
+percentage text tests, 3 barcode text tests, 6 scan dedupe tests and 3 money
+text tests. The 24 discount tests include the story fixture (Rp10.000, 10%,
+base Rp9.000, 11% PPN, total Rp9.990), the largest-remainder allocation and the
+zero-subtotal case.
+
+The app target is still parsed only: SwiftUI type-checks, the Xcode build, the
+simulator and every screen remain device steps in `XCODE-VERIFICATION.md` §12.

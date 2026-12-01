@@ -1,33 +1,34 @@
-# Xcode and iPhone verification (LR-1.4 to LR-2.5)
+# Xcode and iPhone verification (LR-1.4 to LR-3.1)
 
 The candidate was built, parsed and tested on Linux only. Nothing in this
 document has been executed on Apple hardware yet. Patra runs these steps on the
 Mac and sends the evidence back. Sections 2 to 7 cover the onboarding flow from
 LR-1.4, section 8 covers the product catalog from LR-2.1, section 9 covers the
 local cart from LR-2.2, section 10 covers payment and checkout from LR-2.3,
-section 11 covers the saved receipt from LR-2.4, and section 12 covers barcode
-scanning from LR-2.5.
+section 10 covers the saved receipt from LR-2.4, section 11 covers barcode
+scanning from LR-2.5, and section 12 covers the discount and PPN flow from
+LR-3.1.
 
 Record the result of every numbered step, including failures. A failed step is
 useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-2-5` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-3-1` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of an earlier branch: LR-2.5 commits on top of LR-2.4 at
-`3b5c11dee79907e10f361a65ad24ebd4c674e786`.
+of an earlier branch: LR-3.1 commits on top of LR-2.5 at
+`77d3061dae6158dbd8d113ceae07da097f9b5838`.
 
 Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-2-5.bundle HEAD foundation/lr-2-5
+git bundle create /tmp/luma-lr-3-1.bundle HEAD foundation/lr-3-1
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-2-5.bundle Luma-Retail
+git clone /path/to/luma-lr-3-1.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-2-5
+git switch foundation/lr-3-1
 ```
 
 Route B, after an approved push:
@@ -35,7 +36,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-2-5
+git switch foundation/lr-3-1
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -333,7 +334,68 @@ show the manual field only.
     and whether UPC-A arrived as EAN-13 with a leading zero. `Packages/LumaStore`
     proves the lookup; only the device proves the symbology.
 
-## 12. Evidence to return
+## 12. Discount and PPN on the iPhone (LR-3.1)
+
+Run this on the same install, after at least two active products with known
+prices. These steps carry the money risk of the story: every number below is
+also covered by Linux tests, but only the device proves the screens.
+
+1. At D03 Pengaturan awal, leave `Tambahkan PPN` off and finish setup. Beranda
+   opens with no tax anywhere. Capture D03.
+2. Pengaturan > `Penjualan dan struk`. The toggle is off and no rate field is
+   shown. Turn it on, type `11`, tap `Simpan setelan`, and expect
+   `PPN 11% berlaku untuk penjualan berikutnya.` Capture both states.
+3. Type `100,5` and then `11,555`. Both must show
+   `Masukkan tarif antara 0 dan 100, maksimal dua angka desimal.` and leave the
+   save button disabled. Type `11` again and confirm the button re-enables.
+4. Build the worked fixture: add one product priced Rp10.000. Open `Diskon`,
+   keep `%`, type `10`. The preview must read `Diskon Rp1.000` and
+   `Total setelah diskon Rp9.990`, because the 11% PPN is charged on the
+   discounted base. Tap `Simpan`.
+5. Back on D14 the discount row shows `-Rp1.000` with `Diskon 10%`, the PPN row
+   shows `PPN (11%) Rp990`, and `Total` reads `Rp9.990`. Capture it; this is the
+   acceptance fixture of the story.
+6. Tap `Ubah diskon`, switch the segment to `Rp`, and type `1.000`. The preview
+   and the saved total must both stay `Rp9.990`. Confirm the first choice is
+   replaced, not added.
+7. Tap `Ubah diskon` and clear the field. Saving removes the discount row and the
+   total returns to `Rp11.100`. Then reopen it, type `10.001` in `Rp`: expect
+   `Diskon tidak boleh melebihi subtotal.` and a disabled `Simpan`. Type `101` in
+   `%` for `Diskon persen harus antara 0 dan 100.`. Both must leave the total
+   unchanged. Capture both messages.
+8. Empty the cart, then add one product priced Rp6.000 and one priced Rp4.000
+   and apply `10%`. The discount is Rp1.000 and the two line shares add up to it
+   exactly. Pay by Tunai and capture D16 before saving: the total is `Rp9.990`,
+   with `Diskon -Rp1.000` and `PPN (11%) Rp990` above it.
+9. Save, then open the receipt from D16 and again from Penjualan. Both must show
+   `Diskon 10%` and `PPN (11%)` rows and the same total. Capture it.
+10. 100% discount: add Rp10.000, tap `Ubah diskon`, `%`, type `100`. The total
+    becomes `Rp0` and D16 shows no method choice with `Simpan transaksi Rp0`.
+    Save and open the receipt: discount `-Rp10.000`, total `Rp0`, method
+    `Tanpa pembayaran`. Capture both.
+11. Old receipt check: reopen the receipt from step 9 after step 10. It must be
+    unchanged. Then set PPN to off in Pengaturan and reopen it again: still
+    unchanged, with its stored rate and tax. Capture it.
+12. Repricing review: add a product to the cart, go to Produk and change that
+    product's price, then reopen D14. The row keeps the old price, the total is
+    unchanged and an amber banner says
+    `Harga berubah untuk … Periksa ulang lalu konfirmasi total sebelum dibayar.`
+    with `Konfirmasi total baru`. `Lanjut bayar` must be disabled. Capture it.
+13. Tap `Konfirmasi total baru`. The line takes the new price, the total
+    recalculates with the discount and PPN, and `Lanjut bayar` re-enables. The
+    cart still holds the same lines.
+14. Tax review: with a cart open, change the PPN setting in Pengaturan and reopen
+    D14. The banner must say `Setelan PPN berubah.`, the total must not move, and
+    `Lanjut bayar` must stay disabled until `Konfirmasi total baru` is pressed.
+    Capture both states.
+15. Confirm `StoreError.pricingReviewPending` never reaches the screen as a bare
+    error: with the banner showing, the pay button is disabled, so D16 cannot be
+    opened on a stale total.
+16. Set Larger Text to a large size and capture D15 opened from D14, plus D14
+    with the discount and PPN rows. The preview, the segment control, the fields
+    and the rows must stay readable with 44 pt targets and nothing clipped.
+
+## 13. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -365,6 +427,14 @@ show the manual field only.
   the Penjualan list, the receipt after a relaunch, the old shop name after a
   rename, the old line price after a reprice, a zero-total receipt, the refused
   increment change with a cart line, and the large-text receipt.
+- Screenshots for LR-3.1: D03 with PPN off, D22 `Penjualan dan struk` off and
+  on, the invalid PPN rate message, D15 with the `%` preview of the fixture, D14
+  with the discount and PPN rows and the total, D15 with the `Rp` preview of the
+  same value, both invalid-discount messages, D16 with discount and tax and the
+  saved receipt, the zero-total sale with no method, the old receipt after a
+  setting change, the repricing banner with `Lanjut bayar` disabled, the cart
+  after `Konfirmasi total baru`, the tax review banner, and the large-text D15
+  and D14.
 - Any manual fix applied, as a diff, plus the reason.
 
 Send the evidence to Miles for a fresh handoff. Do not push, merge or deploy.

@@ -27,6 +27,11 @@ extension LumaStore {
             )
             let now = Date()
             let cartID = try ensureCartDraft(shopID: shopID, now: now)
+            if try Self.cartLineCount(cartID: cartID, connection: connection) == 0 {
+                // A draft that survived an empty cart prices the new
+                // transaction with today's setting, not the old one.
+                try Self.resetPricing(cartID: cartID, now: now, connection: connection)
+            }
 
             if let existing = try Self.findLine(
                 cartID: cartID,
@@ -109,7 +114,100 @@ extension LumaStore {
             guard delete.changes == 1 else {
                 throw StoreError.cartLineNotFound
             }
-            try touchCartDraft(context.cartID, now: Date())
+            let now = Date()
+            try touchCartDraft(context.cartID, now: now)
+            if try Self.cartLineCount(cartID: context.cartID, connection: connection) == 0 {
+                try Self.resetPricing(cartID: context.cartID, now: now, connection: connection)
+            } else {
+                try Self.sanitizeDiscount(cartID: context.cartID, now: now, connection: connection)
+            }
+        }
+        return try Self.readCart(connection)
+    }
+
+    /// Selects the transaction discount (D15) or clears it with `.none`.
+    ///
+    /// The selection is validated against the current subtotal before it is
+    /// stored, so an impossible amount never reaches the total. Choosing a new
+    /// type replaces the previous one; discounts never add up.
+    public func setCartDiscount(_ discount: Discount) async throws -> CartDraft {
+        try connection.withWriteTransaction {
+            guard let cartID = try Self.currentCartIdentifier(connection) else {
+                return
+            }
+            let cart = try Self.readCart(connection)
+            guard !cart.isEmpty else {
+                return
+            }
+            do {
+                _ = try Pricing.discountAmount(discount, subtotal: cart.subtotal)
+            } catch {
+                throw Self.storeError(for: error)
+            }
+            try Self.writeDiscount(
+                discount,
+                cartID: cartID,
+                now: Date(),
+                connection: connection
+            )
+        }
+        return try Self.readCart(connection)
+    }
+
+    /// The owner confirmed the recalculated cart after a price or PPN change.
+    ///
+    /// Every line takes the product's current price, the draft takes the
+    /// current PPN setting, and a fixed discount that no longer fits is
+    /// cleared rather than left impossible. The cart is never thrown away.
+    public func confirmCartPricing() async throws -> CartDraft {
+        try connection.withWriteTransaction {
+            guard let cartID = try Self.currentCartIdentifier(connection) else {
+                return
+            }
+            let now = Date()
+            let lines = try connection.prepare("""
+                SELECT cl.id, u.selling_price_rupiah
+                FROM cart_line cl
+                JOIN product p ON p.id = cl.product_id
+                JOIN product_unit u ON u.id = cl.product_unit_id
+                WHERE cl.cart_id = ?
+                """)
+            try lines.bindText(cartID.uuidString, at: 1)
+            var refreshes: [(String, Int64)] = []
+            while try lines.step() {
+                if let rawLine = lines.columnText(0) {
+                    refreshes.append((rawLine, lines.columnInt64(1)))
+                }
+            }
+            for (rawLine, price) in refreshes {
+                let update = try connection.prepare(
+                    "UPDATE cart_line SET unit_price_rupiah = ?, updated_at_ms = ? WHERE id = ?"
+                )
+                try update.bindInt64(price, at: 1)
+                try update.bindInt64(now.epochMilliseconds, at: 2)
+                try update.bindText(rawLine, at: 3)
+                try update.run()
+            }
+
+            let tax = try Self.shopTaxSnapshot(connection)
+            let taxUpdate = try connection.prepare("""
+                UPDATE cart_draft
+                SET tax_enabled = ?, tax_rate_basis_points = ?, updated_at_ms = ?
+                WHERE id = ?
+                """)
+            try taxUpdate.bindInt64(tax.isEnabled ? 1 : 0, at: 1)
+            try taxUpdate.bindInt64(Int64(tax.rateBasisPoints), at: 2)
+            try taxUpdate.bindInt64(now.epochMilliseconds, at: 3)
+            try taxUpdate.bindText(cartID.uuidString, at: 4)
+            try taxUpdate.run()
+
+            // A fixed discount above the new subtotal cannot survive the
+            // repricing; drop it instead of storing an impossible total.
+            try Self.sanitizeDiscount(
+                cartID: cartID,
+                now: now,
+                connection: connection
+            )
         }
         return try Self.readCart(connection)
     }
@@ -124,7 +222,9 @@ extension LumaStore {
             try delete.bindText(draft.columnText(0) ?? "", at: 1)
             try delete.run()
             if let raw = draft.columnText(0), let cartID = UUID(uuidString: raw) {
-                try touchCartDraft(cartID, now: Date())
+                let now = Date()
+                try touchCartDraft(cartID, now: now)
+                try Self.resetPricing(cartID: cartID, now: now, connection: connection)
             }
         }
         return try Self.readCart(connection)
@@ -139,14 +239,19 @@ extension LumaStore {
             return id
         }
         let id = UUID()
+        let tax = try Self.shopTaxSnapshot(connection)
         let insert = try connection.prepare("""
-            INSERT INTO cart_draft (id, shop_id, created_at_ms, updated_at_ms)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO cart_draft (
+                id, shop_id, discount_type, discount_value,
+                tax_enabled, tax_rate_basis_points, created_at_ms, updated_at_ms
+            ) VALUES (?, ?, 'none', 0, ?, ?, ?, ?)
             """)
         try insert.bindText(id.uuidString, at: 1)
         try insert.bindText(shopID.uuidString, at: 2)
-        try insert.bindInt64(now.epochMilliseconds, at: 3)
-        try insert.bindInt64(now.epochMilliseconds, at: 4)
+        try insert.bindInt64(tax.isEnabled ? 1 : 0, at: 3)
+        try insert.bindInt64(Int64(tax.rateBasisPoints), at: 4)
+        try insert.bindInt64(now.epochMilliseconds, at: 5)
+        try insert.bindInt64(now.epochMilliseconds, at: 6)
         try insert.run()
         return id
     }
@@ -162,41 +267,110 @@ extension LumaStore {
 
     // MARK: - Query helpers
 
-    /// The draft with render-ready lines, or an empty draft when no row exists.
+    /// The draft with render-ready lines and priced totals, or an empty draft
+    /// when no row exists.
+    ///
+    /// Totals come from `Pricing` in `LumaDomain`, using the draft's own
+    /// discount selection and the PPN snapshot it was priced with. A price or
+    /// shop-tax change since then is reported as a review instead of silently
+    /// rewriting the total the cashier already saw.
     static func readCart(_ connection: SQLiteConnection) throws -> CartDraft {
-        let head = try connection.prepare("SELECT id, updated_at_ms FROM cart_draft")
+        let head = try connection.prepare("""
+            SELECT d.id, d.updated_at_ms, d.discount_type, d.discount_value,
+                   d.tax_enabled, d.tax_rate_basis_points,
+                   s.ppn_enabled, s.ppn_rate_basis_points
+            FROM cart_draft d
+            JOIN shop s ON s.id = d.shop_id
+            """)
         guard try head.step(),
               let raw = head.columnText(0),
               let cartID = UUID(uuidString: raw) else {
-            return CartDraft(
-                id: UUID(),
-                updatedAt: Date(),
-                lines: [],
-                subtotal: .zero,
-                total: .zero
-            )
+            return emptyDraft()
         }
 
-        let lines = try readLines(cartID: cartID, connection: connection)
-        let totals = try cartTotals(for: lines)
+        let discount = try storedDiscount(
+            kind: head.columnText(2) ?? "none",
+            value: head.columnInt64(3)
+        )
+        let taxSnapshot = TaxSnapshot(
+            isEnabled: head.columnInt64(4) == 1,
+            rateBasisPoints: Int(head.columnInt64(5))
+        )
+        let shopTax = TaxSnapshot(
+            isEnabled: head.columnInt64(6) == 1,
+            rateBasisPoints: Int(head.columnInt64(7))
+        )
+
+        let rows = try readLines(cartID: cartID, connection: connection)
+        let priced = try price(
+            rows: rows,
+            discount: discount,
+            taxSnapshot: taxSnapshot
+        )
+
+        let lines = priced.lines
+        let review = CartReview(
+            repricedLineNames: rows.filter(\.priceChanged).map(\.line.productName),
+            taxChanged: taxSnapshot != shopTax
+        )
+        // A closed-over write is impossible here: `readCart` only reads.
         return CartDraft(
             id: cartID,
             updatedAt: Date(epochMilliseconds: head.columnInt64(1)),
             lines: lines,
-            subtotal: totals.subtotal,
-            total: totals.subtotal
+            subtotal: priced.subtotal,
+            discount: discount,
+            discountAmount: priced.discount,
+            taxRateBasisPoints: taxSnapshot.isEnabled ? taxSnapshot.rateBasisPoints : 0,
+            taxBase: priced.taxBase,
+            taxAmount: priced.tax,
+            total: priced.total,
+            review: review
         )
+    }
+
+    static func emptyDraft() -> CartDraft {
+        CartDraft(
+            id: UUID(),
+            updatedAt: Date(),
+            lines: [],
+            subtotal: .zero,
+            total: .zero
+        )
+    }
+
+    /// One cart line plus the catalog facts the pricing review needs.
+    struct CartLineRow {
+        var line: CartLine
+        /// The product's current catalog price; differs from the snapshot when
+        /// the product was repriced after the line was added.
+        var catalogPrice: Money
+
+        var priceChanged: Bool {
+            catalogPrice != line.unitPrice
+        }
+    }
+
+    /// Result of pricing the lines: the lines carry their gross and their
+    /// discount share, and the totals match `Pricing.price`.
+    struct PricedLines {
+        var lines: [CartLine]
+        var subtotal: Money
+        var discount: Money
+        var taxBase: Money
+        var tax: Money
+        var total: Money
     }
 
     private static func readLines(
         cartID: UUID,
         connection: SQLiteConnection
-    ) throws -> [CartLine] {
+    ) throws -> [CartLineRow] {
         let statement = try connection.prepare("""
             SELECT cl.id, cl.product_id, cl.product_unit_id,
                    cl.quantity_thousandths, cl.unit_price_rupiah, cl.position,
                    p.name, p.is_active, u.label, p.base_increment_thousandths,
-                   COALESCE(sb.quantity_thousandths, 0)
+                   COALESCE(sb.quantity_thousandths, 0), u.selling_price_rupiah
             FROM cart_line cl
             JOIN product p ON p.id = cl.product_id
             JOIN product_unit u ON u.id = cl.product_unit_id
@@ -206,7 +380,7 @@ extension LumaStore {
             """)
         try statement.bindText(cartID.uuidString, at: 1)
 
-        var lines: [CartLine] = []
+        var rows: [CartLineRow] = []
         while try statement.step() {
             guard let rawLineID = statement.columnText(0),
                   let lineID = UUID(uuidString: rawLineID),
@@ -216,42 +390,97 @@ extension LumaStore {
                   let unitID = UUID(uuidString: rawUnitID) else {
                 continue
             }
-            lines.append(CartLine(
+            let unitPrice = Money(rupiah: statement.columnInt64(4))
+            let quantity = Quantity(thousandths: statement.columnInt64(3))
+            let line = CartLine(
                 id: lineID,
                 productID: productID,
                 productUnitID: unitID,
                 productName: statement.columnText(6) ?? "",
                 unitLabel: statement.columnText(8) ?? "",
-                unitPrice: Money(rupiah: statement.columnInt64(4)),
-                quantity: Quantity(thousandths: statement.columnInt64(3)),
+                unitPrice: unitPrice,
+                quantity: quantity,
                 increment: Quantity(thousandths: statement.columnInt64(9)),
-                lineGross: .zero,
+                lineGross: try lineGross(unitPrice: unitPrice, quantity: quantity),
                 balance: Quantity(thousandths: statement.columnInt64(10)),
                 isProductArchived: statement.columnInt64(7) == 0,
                 position: Int(statement.columnInt64(5))
+            )
+            rows.append(CartLineRow(
+                line: line,
+                catalogPrice: Money(rupiah: statement.columnInt64(11))
             ))
         }
-
-        let totals = try cartTotals(for: lines)
-        return zip(lines, totals.lineGross).map { line, gross in
-            var copy = line
-            copy.lineGross = gross
-            return copy
-        }
+        return rows
     }
 
-    private static func cartTotals(for lines: [CartLine]) throws -> CartTotals {
+    /// Prices the lines from the draft's stored selection and tax snapshot.
+    private static func price(
+        rows: [CartLineRow],
+        discount: Discount,
+        taxSnapshot: TaxSnapshot
+    ) throws -> PricedLines {
+        let gross = rows.map { $0.line.lineGross }
+        let priced: PricedCart
         do {
-            return try CartMath.totals(
-                for: lines.map {
-                    CartLineInput(
-                        unitPriceRupiah: $0.unitPrice.rupiah,
-                        quantityThousandths: $0.quantity.thousandths
-                    )
-                }
+            priced = try Pricing.price(
+                lineGross: gross,
+                discount: discount,
+                taxRateBasisPoints: taxSnapshot.isEnabled ? taxSnapshot.rateBasisPoints : 0
+            )
+        } catch {
+            throw storeError(for: error)
+        }
+        let lines = zip(rows, priced.allocatedDiscount).map { row, allocated in
+            var copy = row.line
+            copy.allocatedDiscount = allocated
+            return copy
+        }
+        return PricedLines(
+            lines: lines,
+            subtotal: priced.subtotal,
+            discount: priced.discount,
+            taxBase: priced.taxBase,
+            tax: priced.tax,
+            total: priced.total
+        )
+    }
+
+    private static func lineGross(unitPrice: Money, quantity: Quantity) throws -> Money {
+        do {
+            return try CartMath.lineGross(
+                unitPriceRupiah: unitPrice.rupiah,
+                quantityThousandths: quantity.thousandths
             )
         } catch {
             throw StoreError.invalidValue("Total keranjang melebihi batas.")
+        }
+    }
+
+    /// The shop PPN setting, as the cart snapshot compares against.
+    struct TaxSnapshot: Equatable {
+        var isEnabled: Bool
+        var rateBasisPoints: Int
+    }
+
+    static func storedDiscount(kind: String, value: Int64) throws -> Discount {
+        do {
+            return try Discount.stored(kind: kind, value: value)
+        } catch {
+            throw storeError(for: error)
+        }
+    }
+
+    static func storeError(for error: Error) -> StoreError {
+        switch error {
+        case PricingError.negativeDiscount, PricingError.discountAboveSubtotal:
+            return .invalidValue("Diskon tidak boleh melebihi subtotal.")
+        case PricingError.percentOutOfRange, PricingError.rateOutOfRange:
+            return .invalidValue("Diskon persen harus antara 0 dan 100.")
+        case PricingError.negativeTaxBase, PricingError.invalidSelection:
+            return .invalidValue("Setelan diskon tidak dikenal.")
+        default:
+            return .invalidValue("Total melebihi batas angka.")
         }
     }
 
@@ -351,6 +580,114 @@ extension LumaStore {
             priceRupiah: unit.columnInt64(2),
             increment: Quantity(thousandths: unit.columnInt64(3))
         )
+    }
+
+    // MARK: - Pricing state
+
+    /// The single draft id, or `nil` before the first line was ever added.
+    static func currentCartIdentifier(_ connection: SQLiteConnection) throws -> UUID? {
+        let statement = try connection.prepare("SELECT id FROM cart_draft LIMIT 1")
+        guard try statement.step(), let raw = statement.columnText(0) else {
+            return nil
+        }
+        return UUID(uuidString: raw)
+    }
+
+    static func cartLineCount(cartID: UUID, connection: SQLiteConnection) throws -> Int64 {
+        let statement = try connection.prepare(
+            "SELECT count(*) FROM cart_line WHERE cart_id = ?"
+        )
+        try statement.bindText(cartID.uuidString, at: 1)
+        guard try statement.step() else { return 0 }
+        return statement.columnInt64(0)
+    }
+
+    /// The shop PPN setting as it stands now. The draft stores a copy so a
+    /// mid-cart change becomes a review step instead of a silent new total.
+    static func shopTaxSnapshot(_ connection: SQLiteConnection) throws -> TaxSnapshot {
+        let statement = try connection.prepare(
+            "SELECT ppn_enabled, ppn_rate_basis_points FROM shop LIMIT 1"
+        )
+        guard try statement.step() else {
+            return TaxSnapshot(isEnabled: false, rateBasisPoints: 0)
+        }
+        return TaxSnapshot(
+            isEnabled: statement.columnInt64(0) == 1,
+            rateBasisPoints: Int(statement.columnInt64(1))
+        )
+    }
+
+    static func readStoredDiscount(
+        cartID: UUID,
+        connection: SQLiteConnection
+    ) throws -> Discount {
+        let statement = try connection.prepare(
+            "SELECT discount_type, discount_value FROM cart_draft WHERE id = ?"
+        )
+        try statement.bindText(cartID.uuidString, at: 1)
+        guard try statement.step() else { return .none }
+        return try storedDiscount(
+            kind: statement.columnText(0) ?? "none",
+            value: statement.columnInt64(1)
+        )
+    }
+
+    /// Persists a validated selection. One type at a time: the write replaces
+    /// both columns, so an amount never survives next to a percentage.
+    static func writeDiscount(
+        _ discount: Discount,
+        cartID: UUID,
+        now: Date,
+        connection: SQLiteConnection
+    ) throws {
+        let update = try connection.prepare("""
+            UPDATE cart_draft
+            SET discount_type = ?, discount_value = ?, updated_at_ms = ?
+            WHERE id = ?
+            """)
+        try update.bindText(discount.kind.rawValue, at: 1)
+        try update.bindInt64(discount.storedValue, at: 2)
+        try update.bindInt64(now.epochMilliseconds, at: 3)
+        try update.bindText(cartID.uuidString, at: 4)
+        try update.run()
+    }
+
+    /// Drops a fixed discount that no longer fits the current subtotal.
+    ///
+    /// A percentage always fits by construction, so this touches nothing else.
+    static func sanitizeDiscount(
+        cartID: UUID,
+        now: Date,
+        connection: SQLiteConnection
+    ) throws {
+        let rows = try readLines(cartID: cartID, connection: connection)
+        let subtotal = try Pricing.sum(rows.map { $0.line.lineGross })
+        let selection = try readStoredDiscount(cartID: cartID, connection: connection)
+        guard case .amount(let money) = selection, money.rupiah > subtotal.rupiah else {
+            return
+        }
+        try writeDiscount(.none, cartID: cartID, now: now, connection: connection)
+    }
+
+    /// Empty cart: no discount, and the PPN snapshot follows today's setting
+    /// so the next transaction starts clean.
+    static func resetPricing(
+        cartID: UUID,
+        now: Date,
+        connection: SQLiteConnection
+    ) throws {
+        let tax = try shopTaxSnapshot(connection)
+        let update = try connection.prepare("""
+            UPDATE cart_draft
+            SET discount_type = 'none', discount_value = 0,
+                tax_enabled = ?, tax_rate_basis_points = ?, updated_at_ms = ?
+            WHERE id = ?
+            """)
+        try update.bindInt64(tax.isEnabled ? 1 : 0, at: 1)
+        try update.bindInt64(Int64(tax.rateBasisPoints), at: 2)
+        try update.bindInt64(now.epochMilliseconds, at: 3)
+        try update.bindText(cartID.uuidString, at: 4)
+        try update.run()
     }
 
     /// Quantity rules for this story: base unit only, positive, at least one

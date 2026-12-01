@@ -46,6 +46,18 @@ final class CartModel: ObservableObject {
     var total: Money { draft.total }
     var subtotal: Money { draft.subtotal }
     var isEmpty: Bool { draft.isEmpty }
+    /// Selection shown on D14 and D15; `.none` when nothing is applied.
+    var discount: Discount { draft.discount }
+    /// Rupiah removed by `discount`.
+    var discountAmount: Money { draft.discountAmount }
+    /// PPN rate this cart is priced with; zero means PPN is off.
+    var taxRateBasisPoints: Int { draft.taxRateBasisPoints }
+    var taxBase: Money { draft.taxBase }
+    var taxAmount: Money { draft.taxAmount }
+    var isTaxed: Bool { draft.isTaxed }
+    /// What changed since the cart was priced, if anything.
+    var review: CartReview { draft.review }
+    var isReviewPending: Bool { draft.review.needsReview }
 
     var isQuerying: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -182,6 +194,46 @@ final class CartModel: ObservableObject {
             errorMessage = StoreErrorMessage.text(
                 for: error,
                 fallback: "Baris gagal dihapus. Coba lagi."
+            )
+        }
+    }
+
+    /// Applies a validated discount selection and returns the row message, or
+    /// nil. The store recomputes the total; the screen never does.
+    func applyDiscount(_ discount: Discount) async -> String? {
+        guard !isBusy else { return "Tunggu sebentar." }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            draft = try await store.setCartDiscount(discount)
+            errorMessage = nil
+            return nil
+        } catch {
+            return StoreErrorMessage.text(
+                for: error,
+                fallback: "Diskon gagal disimpan. Coba lagi."
+            )
+        }
+    }
+
+    /// Removes the discount. A zero discount is stored as no selection.
+    func clearDiscount() async -> String? {
+        await applyDiscount(.none)
+    }
+
+    /// The owner confirmed the recalculated total after a price or PPN change.
+    func confirmPricing() async -> String? {
+        guard !isBusy else { return "Tunggu sebentar." }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            draft = try await store.confirmCartPricing()
+            errorMessage = nil
+            return nil
+        } catch {
+            return StoreErrorMessage.text(
+                for: error,
+                fallback: "Total baru gagal dihitung. Coba lagi."
             )
         }
     }
