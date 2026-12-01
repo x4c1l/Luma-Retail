@@ -45,6 +45,16 @@ final class PercentTextTests: XCTestCase {
         }
     }
 
+    /// LR-3.1 QA F3: a 23-digit number is an input error, not a silent zero.
+    func testNumberTooLongForAnIntegerIsRefused() {
+        XCTAssertThrowsError(try PercentText.basisPoints(from: "11111111111111111111111")) {
+            XCTAssertEqual($0 as? PricingError, .invalidNumber)
+        }
+        XCTAssertThrowsError(try PercentText.basisPoints(from: "99999999999999999999,5")) {
+            XCTAssertEqual($0 as? PricingError, .invalidNumber)
+        }
+    }
+
     func testFieldTextRoundTrips() throws {
         for basisPoints in [0, 5, 50, 1_100, 1_150, 1_105, 10_000] {
             let text = PercentText.text(basisPoints: basisPoints)

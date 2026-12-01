@@ -36,14 +36,18 @@ public enum PercentText {
             throw PricingError.tooManyDecimals
         }
 
-        let whole = Int(wholePart.isEmpty ? "0" : wholePart) ?? 0
+        // A number too long for Int64 is not a percentage the owner meant;
+        // `?? 0` would turn it into a valid zero and price the sale wrong.
+        guard let whole = Int64(wholePart.isEmpty ? "0" : wholePart) else {
+            throw PricingError.invalidNumber
+        }
         guard whole <= 100 else {
             throw PricingError.percentOutOfRange
         }
         let paddedFraction = fractionPart.padding(toLength: 2, withPad: "0", startingAt: 0)
         let fraction = fractionPart.isEmpty ? 0 : (Int(paddedFraction) ?? 0)
 
-        let basisPoints = whole * 100 + fraction
+        let basisPoints = Int(whole) * 100 + fraction
         guard (0...Discount.maximumBasisPoints).contains(basisPoints) else {
             throw PricingError.percentOutOfRange
         }

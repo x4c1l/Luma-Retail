@@ -101,6 +101,15 @@ extension LumaStore {
                 throw StoreError.cartLineNotFound
             }
             try touchCartDraft(context.cartID, now: now)
+            // A fixed discount above the new subtotal can no longer be paid.
+            // Drop it in the same transaction, exactly like a removed line, so
+            // the cart stays readable and checkout never fails on a dead
+            // selection (LR-3.1 QA D1).
+            try Self.sanitizeDiscount(
+                cartID: context.cartID,
+                now: now,
+                connection: connection
+            )
         }
         return try Self.readCart(connection)
     }

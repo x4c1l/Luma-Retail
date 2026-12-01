@@ -383,6 +383,94 @@ final class DiscountStoreTests: XCTestCase {
         _ = database
     }
 
+    // MARK: - QA D1 and F2
+
+    func testShrinkingTheCartDropsAnAmountDiscountThatNoLongerFits() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 2_000)
+        let discounted = try await store.setCartDiscount(.amount(money(19_000)))
+        // Rp20.000 − Rp19.000 base, plus 11% PPN on the base.
+        XCTAssertEqual(discounted.total, money(1_110))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+
+        // One step down leaves a Rp10.000 subtotal; the Rp19.000 discount can
+        // no longer be paid. The line change must stay readable, so the
+        // selection is dropped in the same transaction instead of leaving the
+        // whole cart throwing on every read.
+        let cart = try await store.setCartLineQuantity(
+            lineID: lineID,
+            quantityThousandths: 1_000
+        )
+        XCTAssertEqual(cart.subtotal, money(10_000))
+        XCTAssertEqual(cart.discount, .none)
+        XCTAssertEqual(cart.discountAmount, .zero)
+        XCTAssertEqual(cart.total, money(11_100))
+
+        // The cart is payable again, and a new discount can be set.
+        _ = try await store.setCartDiscount(.percent(basisPoints: 1_000))
+        let sale = try await store.checkout(
+            CheckoutRequest(checkoutID: UUID(), method: .cash)
+        )
+        XCTAssertEqual(sale.total, money(9_990))
+        await store.close()
+        _ = database
+    }
+
+    func testAPercentageDiscountSurvivesAShrinkingCart() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 2_000)
+        let discounted = try await store.setCartDiscount(.percent(basisPoints: 1_000))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+
+        let cart = try await store.setCartLineQuantity(
+            lineID: lineID,
+            quantityThousandths: 1_000
+        )
+        XCTAssertEqual(cart.discount, .percent(basisPoints: 1_000))
+        XCTAssertEqual(cart.discountAmount, money(1_000))
+        XCTAssertEqual(cart.total, money(9_990))
+        await store.close()
+        _ = database
+    }
+
+    /// LR-3.1 QA F2: the sale side of the total guard, not only the payment.
+    func testSaleTotalUpdateCannotDisagreeWithTheSettledAmount() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 1_000)
+        _ = try await store.setCartDiscount(.percent(basisPoints: 1_000))
+        let sale = try await store.checkout(
+            CheckoutRequest(checkoutID: UUID(), method: .cash)
+        )
+        await store.close()
+
+        let connection = try database.rawConnection()
+        defer { connection.close() }
+        try LumaStore.configure(connection)
+
+        do {
+            try connection.execute(
+                "UPDATE sale SET total_rupiah = 12345 WHERE id = '\(sale.id.uuidString)'"
+            )
+            XCTFail("a sale total other than the settled amount must be rejected")
+        } catch let error as StoreError {
+            guard case .sqlite(_, let message) = error else {
+                return XCTFail("unexpected error \(error)")
+            }
+            XCTAssertTrue(
+                message.contains("sale total must equal payment amount"),
+                "unexpected message \(message)"
+            )
+        }
+
+        // The stored pair still agrees, and a matching rewrite is accepted.
+        let total = try connection.scalarInt("SELECT total_rupiah FROM sale")
+        let amount = try connection.scalarInt("SELECT amount_rupiah FROM payment")
+        XCTAssertEqual(total, amount)
+        try connection.execute(
+            "UPDATE sale SET total_rupiah = total_rupiah WHERE id = '\(sale.id.uuidString)'"
+        )
+    }
+
     // MARK: - Migration v6
 
     func testUpgradeFromVersionFiveAddsZeroDiscountAndTaxOff() async throws {
@@ -392,7 +480,7 @@ final class DiscountStoreTests: XCTestCase {
         let store = try database.open()
         let version = try await store.currentSchemaVersion()
         XCTAssertEqual(version, Migration.latestVersion)
-        XCTAssertEqual(version, 6)
+        XCTAssertEqual(version, 7)
 
         let storedSale = try await store.sale(id: saleID)
         let migrated = try XCTUnwrap(storedSale)
