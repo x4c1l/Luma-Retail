@@ -549,6 +549,13 @@ run as Linux tests; the device proves the two screens and the sheet.
     and the original total must survive. Capture it.
 11. Set Larger Text to a large size and capture D18 and the confirmation sheet.
     Nothing may clip and the confirm button must stay reachable.
+12. Last cost locked by a receipt (carried from the LR-3.3 audit): open D07 for
+    `Kopi Bubuk` after step 2 of section 14 and confirm `Biaya terakhir` is
+    shown but cannot be typed into, with the helper that says the number
+    follows the last receipt and is corrected by recording a new one. Edit the
+    price and save: the cost must stay the receipt's number. Then open a product
+    whose cost was typed by hand and confirm the field is still editable.
+    Capture both.
 
 ## 16. Evidence to return
 

@@ -69,6 +69,14 @@ struct ProductFormView: View {
         product?.hasMovements == true
     }
 
+    /// The last cost of a product fed by goods receipts comes from the stock
+    /// movement, not from the owner's free text: editing it here would desync
+    /// D07 from the history and from the next costless receipt (LR-3.3 audit).
+    /// A cost entered by hand or as opening stock stays editable.
+    private var locksLastCost: Bool {
+        product?.costSource == .receipt
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -156,10 +164,13 @@ struct ProductFormView: View {
                         if isEditing {
                             labeledField(
                                 "Biaya terakhir per \(unitLabel.isEmpty ? "satuan" : unitLabel)",
-                                helper: "Opsional. Kosongkan bila belum diketahui."
+                                helper: locksLastCost
+                                    ? "Mengikuti penerimaan stok terakhir. Untuk mengubahnya, catat penerimaan baru."
+                                    : "Opsional. Kosongkan bila belum diketahui."
                             ) {
                                 TextField("Belum dicatat", text: $lastCostText)
                                     .keyboardType(.numberPad)
+                                    .disabled(locksLastCost)
                             }
                         } else {
                             labeledField(

@@ -95,10 +95,11 @@ public protocol StockStore: Sendable {
 
 /// The only writer of `stock_balance` and `stock_movement` (STK-01..STK-03).
 ///
-/// Every stock change calls this: opening balance, receipt, count correction
-/// and sale. The caller owns the `BEGIN IMMEDIATE`, so the balance update and
-/// the movement row commit together or not at all. No other code inserts into
-/// either table.
+/// Every stock change in the app calls this: opening balance, receipt, count
+/// correction, sale and void. The caller owns the `BEGIN IMMEDIATE`, so the
+/// balance update and the movement row commit together or not at all. The one
+/// write outside this type is the zero balance row a fresh product gets at
+/// creation, which records no movement because nothing moved.
 enum StockWriter {
     /// Posts one movement and moves the balance by the same delta.
     ///
