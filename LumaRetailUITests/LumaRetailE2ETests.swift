@@ -1,0 +1,196 @@
+import XCTest
+
+/// One straight V1 flow, driven through the real app on a simulator.
+///
+/// The gallery in `scripts/ci-capture-screens.sh` opens each screen on its own.
+/// This test walks the flow a cashier walks, asserts the screen it lands on and
+/// attaches a screenshot per step, so a CI run proves the journey end to end
+/// instead of proving that fifteen screens can be opened.
+///
+/// Steps and attachment names (12, matching the screen codes in
+/// `docs/v1/planning/screenshot-reference-map.md`):
+///
+/// 1. `01-welcome`             D01 welcome
+/// 2. `02-profil-toko`         D02 profil toko, nama toko terisi
+/// 3. `03-pengaturan-awal`     D03 pengaturan awal
+/// 4. `04-produk-baru`         D07 tambah produk, nama dan harga terisi
+/// 5. `05-katalog`             D06 produk, satu baris
+/// 6. `06-terima-stok`         D10 terima stok 10 satuan dasar
+/// 7. `07-koreksi-hitung`      D11 koreksi hitung 8 dari 10, selisih -2
+/// 8. `08-keranjang`           D14 keranjang, satu baris
+/// 9. `09-diskon`              D15 diskon nominal Rp1.000
+/// 10. `10-pembayaran`         D16 pembayaran tunai
+/// 11. `11-struk`              D17 struk penjualan tersimpan
+/// 12. `12-penjualan`          D20 penjualan memuat transaksi baru
+///
+/// Determinism: `-lumaResetStore` (DEBUG only) removes the owner database
+/// before the store opens, so the run always starts at D01. Sample numbers are
+/// fixed, no network is used, no camera is opened, and the only typing is a
+/// short store name plus one product name and one price.
+final class LumaRetailE2ETests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = [
+            "-lumaResetStore",
+            "-AppleLocale", "id_ID",
+            "-AppleLanguages", "(id)",
+        ]
+        app.launch()
+    }
+
+    override func tearDownWithError() throws {
+        app = nil
+    }
+
+    func testV1FlowFromWelcomeToSalesList() throws {
+        // 1 · D01 Welcome.
+        let start = waitFor("welcome-start", "D01 welcome tidak muncul")
+        capture("01-welcome")
+        start.tap()
+
+        // 2 · D02 Profil toko. Satu field pendek, tanpa spasi.
+        let shopName = waitFor("shop-name", "D02 kolom nama toko tidak muncul")
+        shopName.tap()
+        shopName.typeText("WarungE2E")
+        dismissKeyboard()
+        capture("02-profil-toko")
+        tap("shop-next", "D02 tombol Lanjut tidak muncul")
+
+        // 3 · D03 Pengaturan awal. PPN dibiarkan mati.
+        waitFor("onboarding-finish", "D03 tombol Mulai jualan tidak muncul")
+        capture("03-pengaturan-awal")
+        element("onboarding-finish").tap()
+
+        // 4 · D06 kosong ke D07. Tab shell harus muncul dulu.
+        let tabBar = app.tabBars.firstMatch
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 30), "Tab shell tidak muncul setelah onboarding")
+        tabBar.buttons["Produk"].tap()
+        tap("products-add-empty", "D06 Tambah produk tidak muncul di daftar kosong")
+
+        let nameField = waitFor("product-form-name", "D07 kolom nama produk tidak muncul")
+        nameField.tap()
+        nameField.typeText("Kopi")
+        let priceField = waitFor("product-form-price", "D07 kolom harga jual tidak muncul")
+        priceField.tap()
+        priceField.typeText("10000")
+        dismissKeyboard()
+        capture("04-produk-baru")
+        tap("product-form-save", "D07 tombol Simpan tidak muncul")
+
+        // 5 · D06 with one row.
+        let productRow = waitFor("product-row-Kopi", "D06 baris Kopi tidak muncul setelah disimpan")
+        capture("05-katalog")
+        productRow.tap()
+
+        // 6 · D08 ke D10. Terima 10 satuan dasar.
+        waitFor("product-detail-name", "D08 detail produk tidak muncul")
+        tap("product-receive-stock", "D08 tombol Terima stok tidak muncul")
+        let received = waitFor("stock-receipt-quantity", "D10 kolom jumlah tidak muncul")
+        received.tap()
+        received.typeText("10")
+        dismissKeyboard()
+        capture("06-terima-stok")
+        tap("stock-receipt-save", "D10 tombol Simpan tidak muncul")
+
+        // 7 · D08 ke D11. Hitung 8 dari saldo sistem 10, selisih -2.
+        tap("product-correct-stock", "D08 tombol Koreksi stok tidak muncul")
+        let counted = waitFor("stock-count-field", "D11 kolom hasil hitung tidak muncul")
+        counted.tap()
+        counted.typeText("8")
+        let reason = waitFor("stock-count-reason", "D11 kolom alasan tidak muncul")
+        reason.tap()
+        reason.typeText("Rusak")
+        dismissKeyboard()
+        waitFor("stock-count-difference", "D11 baris selisih tidak muncul")
+        capture("07-koreksi-hitung")
+        tap("stock-count-save", "D11 tombol Simpan tidak muncul")
+
+        // 8 · D20 ke D14. Satu baris Kopi.
+        waitFor("product-detail-name", "D08 tidak kembali setelah koreksi stok")
+        app.tabBars.buttons["Penjualan"].tap()
+        tap("sales-quick-sale", "D20 tombol Jual Cepat tidak muncul")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 30), "D14 kolom cari tidak muncul")
+        search.tap()
+        search.typeText("Kopi")
+        dismissKeyboard()
+        tap("cart-add-Kopi", "D14 tombol Tambah untuk Kopi tidak muncul")
+        waitFor("cart-total", "D14 total keranjang tidak muncul")
+        capture("08-keranjang")
+
+        // 9 · D15. Diskon nominal Rp1.000.
+        tap("cart-discount-open", "D14 tombol Diskon tidak muncul")
+        let amount = waitFor("discount-amount", "D15 kolom diskon tidak muncul")
+        amount.tap()
+        amount.typeText("1000")
+        dismissKeyboard()
+        waitFor("discount-preview", "D15 pratinjau total tidak muncul")
+        capture("09-diskon")
+        tap("discount-save", "D15 tombol Simpan tidak muncul")
+
+        // 10 · D16. Tunai, metode bawaan.
+        tap("cart-pay", "D14 tombol Lanjut bayar tidak muncul")
+        waitFor("payment-total", "D16 total dibayar tidak muncul")
+        capture("10-pembayaran")
+        tap("payment-save", "D16 tombol Simpan penjualan tunai tidak muncul")
+        waitFor("payment-reference", "D16 penjualan tidak tersimpan")
+        tap("payment-open-receipt", "D16 tombol Lihat struk tidak muncul")
+
+        // 11 · D17. Struk penjualan yang baru disimpan.
+        waitFor("receipt-reference", "D17 struk tidak muncul")
+        capture("11-struk")
+        tap("receipt-close", "D17 tombol Tutup tidak muncul")
+
+        // 12 · D20. Struk menutup D16, keranjang ditutup, daftar memuat penjualan.
+        tap("cart-close", "D14 tombol Tutup keranjang tidak muncul")
+        let saved = waitFor("sales-row", "D20 daftar penjualan tidak memuat penjualan baru")
+        XCTAssertTrue(saved.isHittable, "D20 baris penjualan tidak bisa diketuk")
+        capture("12-penjualan")
+    }
+
+    // MARK: - Helpers
+
+    /// Any element with this identifier, whichever accessibility type it lands
+    /// on (button, cell, static text).
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    private func waitFor(
+        _ identifier: String,
+        _ message: String,
+        timeout: TimeInterval = 30
+    ) -> XCUIElement {
+        let found = element(identifier)
+        XCTAssertTrue(found.waitForExistence(timeout: timeout), message)
+        return found
+    }
+
+    private func tap(_ identifier: String, _ message: String) {
+        let target = waitFor(identifier, message)
+        if !target.isHittable {
+            app.swipeUp()
+        }
+        target.tap()
+    }
+
+    /// The software keyboard covers the lower half on an iPhone and hides
+    /// buttons below it. Keyboard toolbars in this app always carry `Selesai`.
+    private func dismissKeyboard() {
+        let done = app.toolbars.buttons["Selesai"]
+        if done.exists, done.isHittable {
+            done.tap()
+        }
+    }
+
+    /// One PNG per step. The name is the artifact file name after export.
+    private func capture(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}

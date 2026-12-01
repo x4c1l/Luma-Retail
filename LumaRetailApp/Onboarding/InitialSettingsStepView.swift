@@ -75,6 +75,7 @@ struct InitialSettingsStepView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(LumaTheme.forest)
+            .accessibilityIdentifier("onboarding-finish")
             .disabled(session.isSaving)
             .padding(24)
             .background(LumaTheme.paper)

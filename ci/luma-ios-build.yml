@@ -1,0 +1,192 @@
+# Dipasang di main (4166f91) dan di tiap branch overlay ci/<story>.
+# Tujuan: mengganti smoke workflow lama (cuma boot simulator) dengan build + test nyata
+# plus screenshot tiap layar untuk dibandingkan dengan reference Khazana.
+#
+# ci/e2e menambah dua langkah: alur V1 end to end lewat target LumaRetailUITests
+# (12 langkah, satu PNG per langkah) dan ekspor attachment ke screens-e2e/.
+# Galeri 15 layar di bawah tetap jalan dan tetap jadi bukti per halaman.
+name: Luma Retail Xcode build and tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: Build app, run package tests, launch simulator
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Xcode and project info
+        shell: bash
+        run: |
+          xcodebuild -version
+          echo "Commit: ${GITHUB_SHA}"
+          xcodebuild -list -project LumaRetail.xcodeproj
+
+      - name: Package tests (LumaStore, LumaDomain)
+        shell: bash
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/LumaDomain 2>&1 | tee domain-tests.log
+          swift test --package-path Packages/LumaStore 2>&1 | tee store-tests.log
+
+      - name: Build app for iPhone Simulator
+        shell: bash
+        run: |
+          set -o pipefail
+          device="$(
+            xcrun simctl list --json devices available | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
+          runtimes = sorted((r for r in devices if r.startswith(prefix)),
+                            key=lambda r: tuple(int(p) for p in r[len(prefix):].split("-")),
+                            reverse=True)
+          # The Khazana references are 1179x2556 (iPhone 15 Pro). Prefer that
+          # size when the runner has it, so a screenshot can sit beside the
+          # reference without rescaling.
+          preferred = ("iPhone 15 Pro", "iPhone 15", "iPhone 14 Pro")
+          available = []
+          for runtime in runtimes:
+              for device in devices[runtime]:
+                  if device.get("isAvailable") and device["name"].startswith("iPhone"):
+                      available.append(device)
+          if not available:
+              sys.exit("No available iPhone Simulator on this runner.")
+          chosen = available[0]
+          for want in preferred:
+              for device in available:
+                  if device["name"] == want:
+                      chosen = device
+                      break
+              else:
+                  continue
+              break
+          print(chosen["name"] + "|" + chosen["udid"])
+          ')"
+          name="${device%%|*}"
+          udid="${device##*|}"
+          echo "SIM_NAME=$name" >> "$GITHUB_ENV"
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          echo "Selected $name ($udid)"
+          xcodebuild build \
+            -project LumaRetail.xcodeproj \
+            -scheme LumaRetail \
+            -configuration Debug \
+            -destination "id=$udid" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build.log
+
+      - name: Boot simulator, install and launch
+        shell: bash
+        run: |
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl install "$SIM_UDID" build/Build/Products/Debug-iphonesimulator/LumaRetailApp.app
+          xcrun simctl launch "$SIM_UDID" com.lumaretail.local
+          sleep 8
+          xcrun simctl io "$SIM_UDID" screenshot launch.png
+          printf '%s\n' "$SIM_NAME" "$SIM_UDID" > device.txt
+          python3 -c "import struct; d=open('launch.png','rb').read(24); assert d[:4]==bytes.fromhex('89504e47'), 'launch.png is not a PNG'; w,h=struct.unpack('>II', d[16:24]); print('launch.png %dx%d' % (w,h))"
+          ls -l launch.png
+
+      # Captures every screen in docs/v1/planning/screenshot-reference-map.md so
+      # each screenshot can sit beside its Khazana reference.
+      #
+      # continue-on-error: the hook is new code. If a screen fails to open, the
+      # run must still prove the app builds and the tests pass, and the failure
+      # must be reported as a screenshot failure, not folded into a build
+      # failure. index.txt records which screens failed.
+      - name: Capture reference screens
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [ ! -f scripts/ci-capture-screens.sh ]; then
+            echo "candidate has no screenshot hook yet: skipping screen capture" | tee screens-skipped.txt
+            exit 0
+          fi
+          bash scripts/ci-capture-screens.sh "$SIM_UDID" \
+            build/Build/Products/Debug-iphonesimulator/LumaRetailApp.app screens
+
+      # Alur V1 end to end, bukan galeri. Satu tes, 12 langkah, satu attachment
+      # PNG per langkah (01-welcome ... 12-penjualan). Tidak continue-on-error:
+      # kalau alurnya patah, run harus gagal. Langkah ekspor dan unggah di bawah
+      # memakai if: always() supaya build, tes paket, dan galeri tetap terunggah.
+      - name: UI end-to-end test (alur V1)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf e2e.xcresult
+          xcodebuild test \
+            -project LumaRetail.xcodeproj \
+            -scheme LumaRetail \
+            -configuration Debug \
+            -destination "id=$SIM_UDID" \
+            -derivedDataPath build \
+            -only-testing:LumaRetailUITests \
+            -resultBundlePath e2e.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee e2e.log
+
+      - name: Export UI test screenshots
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p screens-e2e
+          if [ ! -d e2e.xcresult ]; then
+            echo "tidak ada e2e.xcresult: langkah UI test tidak menghasilkan result bundle" | tee screens-e2e/index.txt
+            exit 0
+          fi
+          rm -rf screens-e2e-raw
+          xcrun xcresulttool export attachments --path e2e.xcresult --output-path screens-e2e-raw
+          python3 - <<'PY'
+          import json, pathlib, shutil
+          raw = pathlib.Path("screens-e2e-raw")
+          out = pathlib.Path("screens-e2e")
+          out.mkdir(parents=True, exist_ok=True)
+          manifest = raw / "manifest.json"
+          if not manifest.exists():
+              (out / "index.txt").write_text("manifest.json tidak ada di result bundle\n")
+              raise SystemExit(0)
+          rows = []
+          for test in json.loads(manifest.read_text()):
+              for attachment in test.get("attachments", []):
+                  exported = attachment.get("exportedFileName")
+                  name = attachment.get("suggestedHumanReadableName") or exported
+                  if not exported or not exported.lower().endswith(".png"):
+                      continue
+                  source = raw / exported
+                  if not source.exists():
+                      continue
+                  shutil.copyfile(source, out / f"{name}.png")
+                  rows.append(f"{name}\t{test.get('testIdentifier', '')}")
+          (out / "index.txt").write_text("\n".join(sorted(rows)) + "\n")
+          print(f"{len(rows)} screenshot langkah diekspor")
+          PY
+          ls -l screens-e2e
+
+      - name: Upload logs and screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: luma-xcode-evidence
+          path: |
+            domain-tests.log
+            store-tests.log
+            build.log
+            launch.png
+            device.txt
+            screens
+            screens-skipped.txt
+            screens-e2e
+            screens-e2e-raw
+            e2e.xcresult
+            e2e.log
+          if-no-files-found: warn

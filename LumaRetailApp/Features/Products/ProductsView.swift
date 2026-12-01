@@ -50,6 +50,7 @@ struct ProductsView: View {
                         Label("Tambah produk", systemImage: "plus")
                     }
                     .accessibilityLabel("Tambah produk")
+                    .accessibilityIdentifier("products-add")
                 }
             }
             .searchable(
@@ -127,6 +128,7 @@ struct ProductsView: View {
                 NavigationLink(value: product.id) {
                     ProductRow(summary: product)
                 }
+                .accessibilityIdentifier("product-row-\(product.name)")
                 .listRowBackground(LumaTheme.paper)
             }
         }
@@ -177,6 +179,7 @@ struct ProductsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(LumaTheme.forest)
+                    .accessibilityIdentifier("products-add-empty")
                     .padding(.top, 4)
                 }
             }

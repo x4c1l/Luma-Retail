@@ -37,6 +37,7 @@ struct ReceiptView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Tutup", action: onDone)
+                        .accessibilityIdentifier("receipt-close")
                 }
             }
         }

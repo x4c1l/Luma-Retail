@@ -37,3 +37,17 @@ targets:
         product: LumaDomain
       - package: LumaStore
         product: LumaStore
+  # UI test target for the ci/e2e flow. XCUITest only, no product code.
+  LumaRetailUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: LumaRetailUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lumaretail.local.uitests
+        TEST_TARGET_NAME: LumaRetailApp
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - target: LumaRetailApp

@@ -50,6 +50,7 @@ struct StockReceiptView: View {
                         }
                     }
                     .pickerStyle(.menu)
+                    .accessibilityIdentifier("stock-receipt-unit")
 
                     labeledField(
                         "Jumlah \(selectedUnit?.label ?? "satuan")",
@@ -59,6 +60,7 @@ struct StockReceiptView: View {
                     ) {
                         TextField("Contoh: 1", text: $quantityText)
                             .keyboardType(.decimalPad)
+                            .accessibilityIdentifier("stock-receipt-quantity")
                     }
 
                     conversionRow
@@ -73,6 +75,7 @@ struct StockReceiptView: View {
                     ) {
                         TextField("Contoh: 120000", text: $costText)
                             .keyboardType(.numberPad)
+                            .accessibilityIdentifier("stock-receipt-cost")
                     }
 
                     labeledField("Supplier", helper: "Opsional.") {
@@ -103,6 +106,7 @@ struct StockReceiptView: View {
                         ProgressView()
                     } else {
                         Button("Simpan") { save() }
+                            .accessibilityIdentifier("stock-receipt-save")
                     }
                 }
             }
@@ -128,6 +132,7 @@ struct StockReceiptView: View {
                         .foregroundStyle(LumaTheme.forest)
                 }
                 .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("stock-receipt-preview")
             } else if quantityText.trimmingCharacters(in: .whitespaces).isEmpty {
                 EmptyView()
             } else {

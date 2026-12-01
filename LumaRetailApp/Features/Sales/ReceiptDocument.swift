@@ -38,6 +38,7 @@ struct ReceiptDocument: View {
                 .font(.headline.monospacedDigit())
                 .foregroundStyle(LumaTheme.ink)
                 .textSelection(.enabled)
+                .accessibilityIdentifier("receipt-reference")
 
             Text(ProductFormat.date(sale.occurredAt))
                 .font(LumaTheme.helper)

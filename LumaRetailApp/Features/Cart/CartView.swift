@@ -79,6 +79,7 @@ struct CartView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Tutup") { dismiss() }
+                        .accessibilityIdentifier("cart-close")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -353,6 +354,7 @@ struct CartView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(LumaTheme.forest)
+            .accessibilityIdentifier("cart-pay")
             // The button locks the total on screen: an unconfirmed repricing or
             // a running write must never open payment on a stale amount.
             .disabled(isPaymentBlocked)
@@ -436,6 +438,7 @@ private struct SearchResultRow: View {
             .buttonStyle(.bordered)
             .tint(LumaTheme.forest)
             .disabled(isBusy)
+            .accessibilityIdentifier("cart-add-\(product.name)")
         }
         .padding(12)
     }

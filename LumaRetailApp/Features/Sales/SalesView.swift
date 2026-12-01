@@ -30,6 +30,7 @@ struct SalesView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Jual Cepat", systemImage: "cart") { showCart = true }
+                        .accessibilityIdentifier("sales-quick-sale")
                 }
             }
             .onAppear {
@@ -68,6 +69,7 @@ struct SalesView: View {
                         SaleRow(summary: summary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("sales-row")
                 }
             }
             .padding(16)
@@ -106,6 +108,7 @@ struct SalesView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(LumaTheme.forest)
+                .accessibilityIdentifier("sales-quick-sale")
             }
         }
         .padding(24)
