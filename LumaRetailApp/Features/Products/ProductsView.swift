@@ -69,7 +69,9 @@ struct ProductsView: View {
             }
             await catalog.refresh()
         }
-        .sheet(isPresented: $showCreate) {
+        // Same lifecycle as D04 and D14: the catalogue's own "Tambah produk"
+        // buttons must never inherit the code from a cancelled scan form.
+        .sheet(isPresented: $showCreate, onDismiss: { scanPrefill = nil }) {
             ProductFormView(
                 catalog: catalog,
                 product: nil,

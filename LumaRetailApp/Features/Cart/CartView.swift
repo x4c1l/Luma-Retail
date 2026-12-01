@@ -149,7 +149,9 @@ struct CartView: View {
                 onCaptured: { _ in }
             )
         }
-        .sheet(isPresented: $showCreateProduct) {
+        // Batal and Buang close D07 without onSaved, so the scanned code is
+        // cleared here or it reopens the form on the next scan.
+        .sheet(isPresented: $showCreateProduct, onDismiss: { pendingBarcode = nil }) {
             ProductFormView(
                 catalog: catalog,
                 product: nil,

@@ -114,7 +114,10 @@ struct RootTabView: View {
                 onCaptured: { _ in }
             )
         }
-        .sheet(isPresented: $showCreateProduct) {
+        // The scanned code is spent on the form this dismissal asked for.
+        // Batal and Buang close D07 without calling onSaved, so clearing it
+        // there alone left a stale code that reopened D07 on the next scan.
+        .sheet(isPresented: $showCreateProduct, onDismiss: { pendingBarcode = nil }) {
             ProductFormView(
                 catalog: catalog,
                 product: nil,
