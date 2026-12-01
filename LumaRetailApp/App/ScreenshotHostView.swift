@@ -49,7 +49,7 @@ struct ScreenshotHostView: View {
             InitialSettingsStepView(session: session)
 
         case .d04:
-            tabShell(session, tab: 0)
+            tabShell(session, tab: .home)
 
         case .d05:
             unavailable(
@@ -58,7 +58,7 @@ struct ScreenshotHostView: View {
             )
 
         case .d06:
-            tabShell(session, tab: 1)
+            tabShell(session, tab: .products)
 
         case .d07:
             if let catalog = session.catalog, let scanner = session.scanner {
@@ -95,10 +95,10 @@ struct ScreenshotHostView: View {
             }
 
         case .d20:
-            tabShell(session, tab: 2)
+            tabShell(session, tab: .sales)
 
         case .d22:
-            tabShell(session, tab: 3)
+            tabShell(session, tab: .settings)
         }
     }
 
@@ -110,7 +110,7 @@ struct ScreenshotHostView: View {
     }
 
     @ViewBuilder
-    private func tabShell(_ session: AppSession, tab: Int) -> some View {
+    private func tabShell(_ session: AppSession, tab: RootTab) -> some View {
         if let catalog = session.catalog,
            let cart = session.cart,
            let salesHistory = session.salesHistory,

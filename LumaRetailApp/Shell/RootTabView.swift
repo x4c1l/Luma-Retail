@@ -1,8 +1,30 @@
 import SwiftUI
 import LumaStore
 
-/// Bottom tab shell per the UI/UX Design Brief §3:
-/// Beranda, Produk, Penjualan, Pengaturan.
+/// The four destinations behind the global tab bar, plus the Scan action that
+/// sits in the middle of it.
+///
+/// `scan` is not a destination: selecting it opens the camera and returns to
+/// the tab the owner came from, so the tab order is Beranda, Produk, Scan,
+/// Penjualan, Pengaturan (Patra, 2026-12-02, replacing Design Brief §3).
+enum RootTab: Hashable, CaseIterable {
+    case home
+    case products
+    case scan
+    case sales
+    case settings
+
+    /// Destination for a tab tap, `nil` for the Scan action.
+    var destination: RootTab? {
+        self == .scan ? nil : self
+    }
+}
+
+/// Bottom shell: Beranda, Produk, Scan, Penjualan, Pengaturan.
+///
+/// Scan opens the same D12 camera in `.sale` mode from every tab, bound to the
+/// one active `CartModel`, so a barcode adds a unit no matter where the owner
+/// starts. Closing the camera leaves the owner on the tab they opened it from.
 struct RootTabView: View {
     let storeName: String
     let catalog: ProductCatalogModel
@@ -11,7 +33,13 @@ struct RootTabView: View {
     let scanner: any BarcodeStore
     let shopSettings: ShopSettingsModel
 
-    @State private var selection: Int
+    @State private var selection: RootTab
+    /// The last real destination. Scan returns here, never to the empty tab.
+    @State private var destination: RootTab
+    @State private var showScan = false
+    @State private var showCreateProduct = false
+    /// Barcode scanned for a product that does not exist yet.
+    @State private var pendingBarcode: String?
 
     /// `initialTab` exists only for the DEBUG screenshot harness, which needs
     /// another tab selected on launch. The app itself always opens on Beranda.
@@ -22,7 +50,7 @@ struct RootTabView: View {
         salesHistory: SalesHistoryModel,
         scanner: any BarcodeStore,
         shopSettings: ShopSettingsModel,
-        initialTab: Int = 0
+        initialTab: RootTab = .home
     ) {
         self.storeName = storeName
         self.catalog = catalog
@@ -31,26 +59,78 @@ struct RootTabView: View {
         self.scanner = scanner
         self.shopSettings = shopSettings
         _selection = State(initialValue: initialTab)
+        _destination = State(initialValue: initialTab)
     }
 
     var body: some View {
         TabView(selection: $selection) {
             HomeView(storeName: storeName, cart: cart, catalog: catalog, scanner: scanner)
                 .tabItem { Label("Beranda", systemImage: "house") }
-                .tag(0)
+                .tag(RootTab.home)
 
             ProductsView(catalog: catalog, scanner: scanner)
                 .tabItem { Label("Produk", systemImage: "shippingbox") }
-                .tag(1)
+                .tag(RootTab.products)
+
+            // The Scan tab is an action, not a destination: the placeholder is
+            // never shown because selecting it opens the camera and puts the
+            // selection back on the tab the owner came from.
+            Color.clear
+                .tabItem { Label("Scan", systemImage: "barcode.viewfinder") }
+                .tag(RootTab.scan)
 
             SalesView(cart: cart, sales: salesHistory, catalog: catalog, scanner: scanner)
                 .tabItem { Label("Penjualan", systemImage: "chart.bar") }
-                .tag(2)
+                .tag(RootTab.sales)
 
             SettingsView(storeName: storeName, shopSettings: shopSettings)
                 .tabItem { Label("Pengaturan", systemImage: "gearshape") }
-                .tag(3)
+                .tag(RootTab.settings)
         }
         .tint(LumaTheme.forest)
+        .onChange(of: selection) { _, selected in
+            guard let next = selected.destination else {
+                // Scan: go back to the tab the owner came from and open the
+                // camera over it. The tab bar never keeps Scan selected, so a
+                // cancel needs no state repair.
+                selection = destination
+                if !showScan {
+                    showScan = true
+                }
+                return
+            }
+            destination = next
+        }
+        .fullScreenCover(isPresented: $showScan, onDismiss: openPendingProductForm) {
+            ScanView(
+                store: scanner,
+                mode: .sale,
+                cart: cart,
+                onAddProduct: { code in
+                    pendingBarcode = code
+                    showScan = false
+                },
+                onOpenProduct: { _ in },
+                onCaptured: { _ in }
+            )
+        }
+        .sheet(isPresented: $showCreateProduct) {
+            ProductFormView(
+                catalog: catalog,
+                product: nil,
+                scanner: scanner,
+                prefillBarcode: pendingBarcode
+            ) { _ in
+                pendingBarcode = nil
+                Task { await cart.load() }
+            }
+        }
+    }
+
+    /// After the camera closes, a code that matched no product opens D07 with
+    /// the barcode already filled in, the same hand-off D04 and D06 use.
+    private func openPendingProductForm() {
+        guard pendingBarcode != nil else { return }
+        showCreateProduct = true
     }
 }
