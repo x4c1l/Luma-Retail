@@ -31,6 +31,8 @@ enum StoreErrorMessage {
             return "Pilih metode pembayaran dulu."
         case .manualConfirmationRequired:
             return "Konfirmasi dulu bahwa pembayaran QRIS sudah diterima."
+        case .incrementLockedByCart:
+            return "Increment tidak bisa diubah selama produk ada di keranjang. Kosongkan barisnya dulu."
         case .shopAlreadyExists:
             return "Toko sudah tersimpan di perangkat ini."
         case .shopNotConfigured:

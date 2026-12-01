@@ -30,12 +30,15 @@ final class AppSession: ObservableObject {
     let catalog: ProductCatalogModel?
     /// Cart state shared by Beranda and Penjualan (LR-2.2).
     let cart: CartModel?
+    /// Newest sales for the Penjualan tab (LR-2.4).
+    let salesHistory: SalesHistoryModel?
 
     init(store: any OnboardingStore & ProductStore & CartStore & SaleStore) {
         self.store = store
         self.startupError = nil
         self.catalog = ProductCatalogModel(store: store)
         self.cart = CartModel(store: store)
+        self.salesHistory = SalesHistoryModel(store: store)
     }
 
     init(startupError: String) {
@@ -43,6 +46,7 @@ final class AppSession: ObservableObject {
         self.startupError = startupError
         self.catalog = nil
         self.cart = nil
+        self.salesHistory = nil
     }
 
     /// Creates the session with the production store, or a failure session when

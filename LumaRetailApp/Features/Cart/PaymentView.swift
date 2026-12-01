@@ -9,9 +9,13 @@ import LumaStore
 /// taps, so no total or payment rule is computed here.
 struct PaymentView: View {
     @StateObject private var model: PaymentModel
+
+    private let cart: CartModel
     @Environment(\.dismiss) private var dismiss
+    @State private var showReceipt = false
 
     init(cart: CartModel) {
+        self.cart = cart
         _model = StateObject(wrappedValue: PaymentModel(cart: cart))
     }
 
@@ -31,6 +35,17 @@ struct PaymentView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Batal") { dismiss() }
                         .disabled(model.isBusy)
+                }
+            }
+            .sheet(isPresented: $showReceipt) {
+                if let sale = model.savedSale {
+                    ReceiptView(
+                        model: cart.receiptModel(for: sale),
+                        onDone: {
+                            showReceipt = false
+                            dismiss()
+                        }
+                    )
                 }
             }
         }
@@ -172,15 +187,21 @@ struct PaymentView: View {
                 .font(LumaTheme.body.weight(.semibold).monospacedDigit())
                 .foregroundStyle(LumaTheme.ink.opacity(0.8))
 
-            Text("Keranjang sudah dikosongkan. Struk lengkap dan cetak masuk story berikutnya.")
+            Text("Keranjang sudah dikosongkan. Struk bisa dibuka sekarang; cetak masuk tahap berikutnya.")
                 .font(LumaTheme.helper)
                 .foregroundStyle(LumaTheme.ink.opacity(0.7))
                 .multilineTextAlignment(.center)
 
-            Button("Selesai") { dismiss() }
+            Button("Lihat struk") { showReceipt = true }
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget + 4)
                 .buttonStyle(.borderedProminent)
+                .tint(LumaTheme.forest)
+
+            Button("Selesai") { dismiss() }
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget + 4)
+                .buttonStyle(.bordered)
                 .tint(LumaTheme.forest)
         }
         .padding(24)

@@ -12,6 +12,36 @@ extension LumaStore {
         try Self.readSale(id: id, connection: connection)
     }
 
+    public func recentSales(limit: Int) async throws -> [SaleSummary] {
+        let bounded = min(max(limit, 1), 200)
+        let statement = try connection.prepare("""
+            SELECT s.id, s.reference, s.occurred_at_ms, s.total_rupiah,
+                   p.method, s.status
+            FROM sale s
+            JOIN payment p ON p.sale_id = s.id
+            ORDER BY s.occurred_at_ms DESC, s.rowid DESC
+            LIMIT ?
+            """)
+        try statement.bindInt64(Int64(bounded), at: 1)
+
+        var summaries: [SaleSummary] = []
+        while try statement.step() {
+            guard let rawID = statement.columnText(0),
+                  let id = UUID(uuidString: rawID) else {
+                continue
+            }
+            summaries.append(SaleSummary(
+                id: id,
+                reference: statement.columnText(1) ?? "",
+                occurredAt: Date(epochMilliseconds: statement.columnInt64(2)),
+                total: Money(rupiah: statement.columnInt64(3)),
+                method: statement.columnText(4).flatMap(PaymentMethod.init(rawValue:)),
+                status: SaleStatus(rawValue: statement.columnText(5) ?? "") ?? .paid
+            ))
+        }
+        return summaries
+    }
+
     public func checkout(_ request: CheckoutRequest) async throws -> Sale {
         try connection.withWriteTransaction {
             let shopID = try currentShopIdentifier()
@@ -52,6 +82,7 @@ extension LumaStore {
                 for: now,
                 timeZoneIdentifier: try shopTimeZoneIdentifier(shopID: shopID)
             )
+            let shopName = try shopName(shopID: shopID)
             let reference = try nextSaleReference(
                 shopID: shopID,
                 businessDate: businessDate
@@ -66,6 +97,7 @@ extension LumaStore {
                 request: request,
                 cart: cart,
                 businessDate: businessDate,
+                shopName: shopName,
                 now: now
             )
             try insertSaleLines(saleID: saleID, cart: cart, now: now)
@@ -99,13 +131,15 @@ extension LumaStore {
         request: CheckoutRequest,
         cart: CartDraft,
         businessDate: String,
+        shopName: String,
         now: Date
     ) throws {
         let statement = try connection.prepare("""
             INSERT INTO sale (
                 id, shop_id, reference, checkout_uuid, occurred_at_ms,
-                business_date, subtotal_rupiah, total_rupiah, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid')
+                business_date, subtotal_rupiah, total_rupiah, status,
+                shop_name, receipt_header, receipt_footer
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, '', '')
             """)
         try statement.bindText(id.uuidString, at: 1)
         try statement.bindText(shopID.uuidString, at: 2)
@@ -115,6 +149,7 @@ extension LumaStore {
         try statement.bindText(businessDate, at: 6)
         try statement.bindInt64(cart.subtotal.rupiah, at: 7)
         try statement.bindInt64(cart.total.rupiah, at: 8)
+        try statement.bindText(shopName, at: 9)
         try statement.run()
     }
 
@@ -273,6 +308,7 @@ extension LumaStore {
         let head = try connection.prepare("""
             SELECT s.id, s.reference, s.checkout_uuid, s.occurred_at_ms,
                    s.business_date, s.subtotal_rupiah, s.total_rupiah, s.status,
+                   s.shop_name, s.receipt_header, s.receipt_footer,
                    p.id, p.method, p.amount_rupiah, p.occurred_at_ms, p.confirmed_at_ms
             FROM sale s
             JOIN payment p ON p.sale_id = s.id
@@ -307,23 +343,23 @@ extension LumaStore {
               let saleID = UUID(uuidString: rawSaleID),
               let rawCheckout = head.columnText(2),
               let checkoutID = UUID(uuidString: rawCheckout),
-              let rawPaymentID = head.columnText(8),
+              let rawPaymentID = head.columnText(11),
               let paymentID = UUID(uuidString: rawPaymentID)
         else {
             return nil
         }
 
-        let method = head.columnText(9).flatMap(PaymentMethod.init(rawValue:))
-        let confirmedAt: Date? = head.isNull(12)
+        let method = head.columnText(12).flatMap(PaymentMethod.init(rawValue:))
+        let confirmedAt: Date? = head.isNull(15)
             ? nil
-            : Date(epochMilliseconds: head.columnInt64(12))
+            : Date(epochMilliseconds: head.columnInt64(15))
 
         let payment = Payment(
             id: paymentID,
             saleID: saleID,
             method: method,
-            amount: Money(rupiah: head.columnInt64(10)),
-            occurredAt: Date(epochMilliseconds: head.columnInt64(11)),
+            amount: Money(rupiah: head.columnInt64(13)),
+            occurredAt: Date(epochMilliseconds: head.columnInt64(14)),
             confirmedAt: confirmedAt
         )
         return Sale(
@@ -335,6 +371,9 @@ extension LumaStore {
             subtotal: Money(rupiah: head.columnInt64(5)),
             total: Money(rupiah: head.columnInt64(6)),
             status: SaleStatus(rawValue: head.columnText(7) ?? "") ?? .paid,
+            shopName: head.columnText(8) ?? "",
+            receiptHeader: head.columnText(9) ?? "",
+            receiptFooter: head.columnText(10) ?? "",
             lines: try readSaleLines(saleID: saleID, connection: connection),
             payment: payment
         )
@@ -390,6 +429,15 @@ extension LumaStore {
             return nil
         }
         return Int(statement.columnInt64(0))
+    }
+
+    private func shopName(shopID: UUID) throws -> String {
+        let statement = try connection.prepare("SELECT name FROM shop WHERE id = ?")
+        try statement.bindText(shopID.uuidString, at: 1)
+        guard try statement.step(), let name = statement.columnText(0) else {
+            throw StoreError.shopNotConfigured
+        }
+        return name
     }
 
     private func shopTimeZoneIdentifier(shopID: UUID) throws -> String {

@@ -15,6 +15,9 @@
 		B20000000000000000000034 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000024 /* HomeView.swift */; };
 		B20000000000000000000035 /* ProductsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000025 /* ProductsView.swift */; };
 		B20000000000000000000036 /* SalesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000026 /* SalesView.swift */; };
+		B20000000000000000000050 /* SalesHistoryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000051 /* SalesHistoryModel.swift */; };
+		B20000000000000000000052 /* ReceiptModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000053 /* ReceiptModel.swift */; };
+		B20000000000000000000054 /* ReceiptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000055 /* ReceiptView.swift */; };
 		B20000000000000000000037 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000027 /* SettingsView.swift */; };
 		B20000000000000000000038 /* MoneyDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000028 /* MoneyDisplay.swift */; };
 		B20000000000000000000039 /* AppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000029 /* AppSession.swift */; };
@@ -43,6 +46,9 @@
 		B20000000000000000000024 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Home/HomeView.swift; sourceTree = "<group>"; };
 		B20000000000000000000025 /* ProductsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductsView.swift; sourceTree = "<group>"; };
 		B20000000000000000000026 /* SalesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SalesView.swift; sourceTree = "<group>"; };
+		B20000000000000000000051 /* SalesHistoryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SalesHistoryModel.swift; sourceTree = "<group>"; };
+		B20000000000000000000053 /* ReceiptModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/ReceiptModel.swift; sourceTree = "<group>"; };
+		B20000000000000000000055 /* ReceiptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/ReceiptView.swift; sourceTree = "<group>"; };
 		B20000000000000000000027 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/SettingsView.swift; sourceTree = "<group>"; };
 		B20000000000000000000028 /* MoneyDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/MoneyDisplay.swift; sourceTree = "<group>"; };
 		B20000000000000000000029 /* AppSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AppSession.swift; sourceTree = "<group>"; };
@@ -100,6 +106,9 @@
 				B20000000000000000000024 /* HomeView.swift */,
 				B20000000000000000000025 /* ProductsView.swift */,
 				B20000000000000000000026 /* SalesView.swift */,
+				B20000000000000000000051 /* SalesHistoryModel.swift */,
+				B20000000000000000000053 /* ReceiptModel.swift */,
+				B20000000000000000000055 /* ReceiptView.swift */,
 				B20000000000000000000027 /* SettingsView.swift */,
 				B20000000000000000000028 /* MoneyDisplay.swift */,
 				B20000000000000000000029 /* AppSession.swift */,
@@ -204,6 +213,9 @@
 				B20000000000000000000034 /* HomeView.swift in Sources */,
 				B20000000000000000000035 /* ProductsView.swift in Sources */,
 				B20000000000000000000036 /* SalesView.swift in Sources */,
+				B20000000000000000000050 /* SalesHistoryModel.swift in Sources */,
+				B20000000000000000000052 /* ReceiptModel.swift in Sources */,
+				B20000000000000000000054 /* ReceiptView.swift in Sources */,
 				B20000000000000000000037 /* SettingsView.swift in Sources */,
 				B20000000000000000000038 /* MoneyDisplay.swift in Sources */,
 				B20000000000000000000039 /* AppSession.swift in Sources */,

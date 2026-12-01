@@ -1,23 +1,93 @@
 import SwiftUI
+import LumaStore
 
-/// D20 Penjualan placeholder with the required Jual Cepat primary action.
-/// Report totals, period filter and history arrive in later stories.
+/// D20 Penjualan: the newest saved sales, each opening its D17 receipt.
+///
+/// This is the entry point that proves a receipt survives a relaunch. Period
+/// filters, summaries and day grouping arrive in 4.1.
 struct SalesView: View {
     let cart: CartModel
+    @ObservedObject var sales: SalesHistoryModel
 
     @State private var showCart = false
+    @State private var selected: SaleSummary?
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
+            Group {
+                if sales.summaries.isEmpty {
+                    emptyState
+                } else {
+                    list
+                }
+            }
+            .background(LumaTheme.paper.ignoresSafeArea())
+            .navigationTitle("Penjualan")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Jual Cepat", systemImage: "cart") { showCart = true }
+                }
+            }
+            .onAppear {
+                Task { await sales.load() }
+            }
+            .sheet(isPresented: $showCart) {
+                CartView(model: cart)
+            }
+            .sheet(item: $selected) { summary in
+                ReceiptView(
+                    model: sales.receiptModel(for: summary),
+                    onDone: { selected = nil }
+                )
+            }
+        }
+    }
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(spacing: 8) {
+                if let errorMessage = sales.errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.amber)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                ForEach(sales.summaries) { summary in
+                    Button { selected = summary } label: {
+                        SaleRow(summary: summary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+        }
+        .refreshable { await sales.load() }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 16) {
+            if sales.isLoading {
+                ProgressView("Memuat penjualan…")
+            } else {
+                Image(systemName: "receipt")
+                    .font(.system(size: 40))
+                    .foregroundStyle(LumaTheme.ink.opacity(0.35))
+
                 Text("Belum ada penjualan")
                     .font(LumaTheme.sectionTitle)
                     .foregroundStyle(LumaTheme.ink)
 
-                Text("Transaksi yang tersimpan akan muncul di sini.")
+                Text("Transaksi yang tersimpan akan muncul di sini dan bisa dibuka lagi sebagai struk.")
                     .font(LumaTheme.helper)
                     .foregroundStyle(LumaTheme.ink.opacity(0.7))
                     .multilineTextAlignment(.center)
+
+                if let errorMessage = sales.errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.amber)
+                }
 
                 Button(action: { showCart = true }) {
                     Label("Jual Cepat", systemImage: "cart")
@@ -27,13 +97,55 @@ struct SalesView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(LumaTheme.forest)
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Penjualan")
-            .sheet(isPresented: $showCart) {
-                CartView(model: cart)
-            }
         }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// One row of the Penjualan list: reference, time, total and tender.
+private struct SaleRow: View {
+    let summary: SaleSummary
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(summary.reference)
+                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(LumaTheme.ink)
+                Text("\(ProductFormat.date(summary.occurredAt)) · \(methodText)")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(MoneyDisplay.rupiah(summary.total))
+                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(LumaTheme.ink)
+                if summary.status == .voided {
+                    Text("Dibatalkan")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(LumaTheme.amber)
+                }
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(LumaTheme.ink.opacity(0.4))
+        }
+        .padding(12)
+        .frame(minHeight: LumaTheme.minimumHitTarget + 12)
+        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
+                .stroke(LumaTheme.ink.opacity(0.1))
+        )
+        .contentShape(Rectangle())
+    }
+
+    private var methodText: String {
+        summary.method?.displayName ?? "Tanpa pembayaran"
     }
 }

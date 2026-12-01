@@ -6,6 +6,7 @@ struct RootTabView: View {
     let storeName: String
     let catalog: ProductCatalogModel
     let cart: CartModel
+    let salesHistory: SalesHistoryModel
 
     var body: some View {
         TabView {
@@ -15,7 +16,7 @@ struct RootTabView: View {
             ProductsView(catalog: catalog)
                 .tabItem { Label("Produk", systemImage: "shippingbox") }
 
-            SalesView(cart: cart)
+            SalesView(cart: cart, sales: salesHistory)
                 .tabItem { Label("Penjualan", systemImage: "chart.bar") }
 
             SettingsView(storeName: storeName)

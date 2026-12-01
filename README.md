@@ -94,7 +94,12 @@ negative: selling above the recorded balance still saves.
 `checkout_uuid` is unique per shop. Reusing the key returns the recorded sale
 with the same reference and never adds a row, movement or stock change, including
 after relaunch. `SaleStore` is the seam; `LumaStore` stays the only writer.
-Discount, tax, the full receipt and printing belong to 3.1, 2.4 and 4.5.
+D17 Struk is rendered only from the stored sale: shop name, reference, time,
+line snapshots, subtotal, total and tender. Renaming the shop or repricing a
+product never rewrites an old receipt. The Penjualan tab lists the newest sales
+so a receipt can be reopened after a relaunch. Printing is still a disabled
+action; it belongs to 4.5. Discount, tax and the full receipt template belong to
+3.1 and 4.4.
 
 ## Working branches
 
@@ -108,6 +113,8 @@ Discount, tax, the full receipt and printing belong to 3.1, 2.4 and 4.5.
   and D14 Jual Cepat flow.
 - `foundation/lr-2-3`: sale, line, payment and counter schema, `SaleStore`, and
   the D16 payment flow.
+- `foundation/lr-2-4`: receipt snapshot schema v5, `SaleSummary`, the D17 receipt
+  and the Penjualan list.
 
 ## Portable checks
 

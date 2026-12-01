@@ -153,6 +153,12 @@ extension LumaStore {
                 )
             }
 
+            if values.baseIncrement != existing.baseIncrement {
+                // An open cart line keeps the old step. Changing the increment
+                // would leave that line off-step until the owner retypes it, so
+                // the edit is refused while a line exists.
+                try Self.requireNoCartLines(productID: productID, connection: connection)
+            }
             if values.baseUnitLabel != existing.baseUnitLabel
                 || values.baseIncrement != existing.baseIncrement {
                 try Self.requireNoMovements(productID: productID, connection: connection)
@@ -272,6 +278,19 @@ extension LumaStore {
             throw StoreError.invalidValue("Toko tersimpan tidak memiliki UUID yang valid.")
         }
         return id
+    }
+
+    private static func requireNoCartLines(
+        productID: UUID,
+        connection: SQLiteConnection
+    ) throws {
+        let statement = try connection.prepare(
+            "SELECT count(*) FROM cart_line WHERE product_id = ?"
+        )
+        try statement.bindText(productID.uuidString, at: 1)
+        guard try statement.step(), statement.columnInt64(0) == 0 else {
+            throw StoreError.incrementLockedByCart
+        }
     }
 
     private func bindProductValues(

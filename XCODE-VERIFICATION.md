@@ -1,31 +1,32 @@
-# Xcode and iPhone verification (LR-1.4 to LR-2.3)
+# Xcode and iPhone verification (LR-1.4 to LR-2.4)
 
 The candidate was built, parsed and tested on Linux only. Nothing in this
 document has been executed on Apple hardware yet. Patra runs these steps on the
 Mac and sends the evidence back. Sections 2 to 7 cover the onboarding flow from
 LR-1.4, section 8 covers the product catalog from LR-2.1, section 9 covers the
-local cart from LR-2.2, and section 10 covers payment and checkout from LR-2.3.
+local cart from LR-2.2, section 10 covers payment and checkout from LR-2.3, and
+section 11 covers the saved receipt from LR-2.4.
 
 Record the result of every numbered step, including failures. A failed step is
 useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-2-3` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-2-4` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of an earlier branch: LR-2.3 commits on top of LR-2.2 at
-`eaae32caa6a8cda934e120f9925e45b23c42947a`.
+of an earlier branch: LR-2.4 commits on top of LR-2.3 at
+`1cbe2d1620afcec1c081334fcd20d1a49609c49b`.
 
 Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-2-3.bundle HEAD foundation/lr-2-3
+git bundle create /tmp/luma-lr-2-4.bundle HEAD foundation/lr-2-4
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-2-3.bundle Luma-Retail
+git clone /path/to/luma-lr-2-4.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-2-3
+git switch foundation/lr-2-4
 ```
 
 Route B, after an approved push:
@@ -33,7 +34,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-2-3
+git switch foundation/lr-2-4
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -254,7 +255,35 @@ product with a balance. No discount, tax, receipt or printing is in scope.
    method control, the QRIS toggle and the save button must stay readable with
    44 pt targets.
 
-## 10. Evidence to return
+## 10. Saved receipt on the iPhone (LR-2.4)
+
+Run this on the same install, after at least one paid sale. The receipt must be
+readable without a printer.
+
+1. Finish a cash sale from D14. On the saved screen tap `Lihat struk`. D17 must
+   show the shop name, reference, transaction time, each line with quantity and
+   unit, prices, subtotal, total and `Tunai`. Capture it.
+2. Tap `Cetak struk`. It must stay disabled and the note must say printing comes
+   later. No print dialog may appear. Capture the disabled state.
+3. Tap `Selesai`. Expect D14 with an empty cart and `Lanjut bayar` disabled.
+4. Open the Penjualan tab. The sale must appear with reference, time, total and
+   method. Capture the list. Tap the row and capture the receipt.
+5. Force quit the app, reopen it, and open Penjualan and then the same receipt.
+   Reference, lines and totals must be identical. Capture it.
+6. Rename the shop in Pengaturan, then reopen the old receipt. The shop name on
+   the receipt must stay the old one. Capture both screens.
+7. Change a product price in Produk, then reopen an old receipt. Line prices and
+   totals must stay the saved values. Capture it.
+8. Create a zero-total sale (price 0) and open its receipt. The method row must
+   read `Tanpa pembayaran`, not a blank or a wrong method.
+9. Add a product to the cart, then try to change its increment in the product
+   form. The change must be refused with the Indonesian message and the cart
+   line must stay unchanged. Empty the cart and confirm the increment can then
+   be changed. Capture both outcomes.
+10. Set Larger Text to a large size, reopen D17, and capture it. The total,
+    lines and buttons must stay readable with 44 pt targets.
+
+## 11. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -276,6 +305,10 @@ product with a balance. No discount, tax, receipt or printing is in scope.
   D14 empty after checkout, the `Penjualan` movement in D08, the disabled QRIS
   save, the negative balance after selling above stock, a zero-total sale, and
   the large-text payment screen.
+- Screenshots for LR-2.4: D17 with a saved receipt, the disabled `Cetak struk`,
+  the Penjualan list, the receipt after a relaunch, the old shop name after a
+  rename, the old line price after a reprice, a zero-total receipt, the refused
+  increment change with a cart line, and the large-text receipt.
 - Any manual fix applied, as a diff, plus the reason.
 
 Send the evidence to Miles for a fresh handoff. Do not push, merge or deploy.

@@ -5,7 +5,12 @@ import LumaDomain
 /// thousands separators, for example Rp10.000.
 enum MoneyDisplay {
     static func rupiah(_ money: Money) -> String {
-        "Rp" + grouped(Int(money.rupiah))
+        let text = grouped(Int(money.rupiah))
+        if text.hasPrefix("-") {
+            // Indonesian writing puts the sign before the currency symbol.
+            return "-Rp" + text.dropFirst()
+        }
+        return "Rp" + text
     }
 
     static func grouped(_ value: Int) -> String {

@@ -169,6 +169,12 @@ final class CartModel: ObservableObject {
         }
     }
 
+    /// Receipt screen state for a committed sale. The view gets a model, never
+    /// the store.
+    func receiptModel(for sale: Sale) -> ReceiptModel {
+        ReceiptModel(store: store, saleID: sale.id, initial: sale)
+    }
+
     /// Commits the cart as one sale. A retry must reuse the same checkout key;
     /// a saved sale empties the draft in local state too.
     func checkout(_ request: CheckoutRequest) async -> CheckoutResult {

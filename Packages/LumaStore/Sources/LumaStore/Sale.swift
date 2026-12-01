@@ -107,6 +107,12 @@ public struct Sale: Equatable, Sendable, Identifiable {
     public var subtotal: Money
     public var total: Money
     public var status: SaleStatus
+    /// Shop name captured at checkout. A later rename never rewrites it.
+    public var shopName: String
+    /// Receipt header captured at checkout; empty until the 4.4 template.
+    public var receiptHeader: String
+    /// Receipt footer captured at checkout; empty until the 4.4 template.
+    public var receiptFooter: String
     public var lines: [SaleLine]
     public var payment: Payment
 
@@ -119,6 +125,9 @@ public struct Sale: Equatable, Sendable, Identifiable {
         subtotal: Money,
         total: Money,
         status: SaleStatus,
+        shopName: String,
+        receiptHeader: String,
+        receiptFooter: String,
         lines: [SaleLine],
         payment: Payment
     ) {
@@ -130,8 +139,39 @@ public struct Sale: Equatable, Sendable, Identifiable {
         self.subtotal = subtotal
         self.total = total
         self.status = status
+        self.shopName = shopName
+        self.receiptHeader = receiptHeader
+        self.receiptFooter = receiptFooter
         self.lines = lines
         self.payment = payment
+    }
+}
+
+/// One row of the Penjualan list (D20): enough to identify and open a receipt,
+/// without loading every line.
+public struct SaleSummary: Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var reference: String
+    public var occurredAt: Date
+    public var total: Money
+    /// `nil` only for a zero-total sale.
+    public var method: PaymentMethod?
+    public var status: SaleStatus
+
+    public init(
+        id: UUID,
+        reference: String,
+        occurredAt: Date,
+        total: Money,
+        method: PaymentMethod?,
+        status: SaleStatus
+    ) {
+        self.id = id
+        self.reference = reference
+        self.occurredAt = occurredAt
+        self.total = total
+        self.method = method
+        self.status = status
     }
 }
 

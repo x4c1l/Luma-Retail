@@ -41,6 +41,11 @@ it uses only the SQLite3 C API and Foundation.
   reference are unique. Checkout writes the sale, settlement, stock movements
   and balances, then clears the cart lines inside one transaction; a repeated
   checkout key returns the recorded sale without touching stock.
+- Schema version 5 adds the receipt snapshot to `sale`: `shop_name` captured at
+  checkout, plus `receipt_header` and `receipt_footer` which stay empty until
+  4.4. A receipt is built from stored rows only. Sales written before v5 take
+  the current shop name once, during the migration; that backfill is recorded
+  here because it is the only write a receipt migration makes.
 
 ## SQLite header provenance
 

@@ -26,4 +26,6 @@ public enum StoreError: Error, Equatable, Sendable {
     case paymentMethodRequired
     /// QRIS only settles after the owner confirms receipt.
     case manualConfirmationRequired
+    /// The base increment cannot change while the product has cart lines.
+    case incrementLockedByCart
 }

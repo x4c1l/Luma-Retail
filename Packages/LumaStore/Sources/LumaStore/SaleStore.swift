@@ -10,6 +10,11 @@ public protocol SaleStore: Sendable {
     /// `checkoutID` returns the recorded sale without writing anything.
     func checkout(_ request: CheckoutRequest) async throws -> Sale
 
-    /// Reads one committed sale, for the receipt and for recovery.
+    /// Reads one committed sale with its lines and settlement. A receipt is
+    /// rendered only from this; nothing is written.
     func sale(id: UUID) async throws -> Sale?
+
+    /// Newest first, for the Penjualan list that opens a receipt. Period
+    /// filters and summaries arrive in 4.1.
+    func recentSales(limit: Int) async throws -> [SaleSummary]
 }
