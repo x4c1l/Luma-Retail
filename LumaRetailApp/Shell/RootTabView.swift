@@ -64,7 +64,13 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            HomeView(storeName: storeName, cart: cart, catalog: catalog, scanner: scanner)
+            HomeView(
+                storeName: storeName,
+                cart: cart,
+                sales: salesHistory,
+                catalog: catalog,
+                scanner: scanner
+            )
                 .tabItem { Label("Beranda", systemImage: "house") }
                 .tag(RootTab.home)
 

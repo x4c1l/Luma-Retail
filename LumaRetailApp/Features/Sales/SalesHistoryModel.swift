@@ -2,12 +2,15 @@ import Combine
 import Foundation
 import LumaStore
 
-/// The Penjualan tab: newest committed sales, each row opening its D18 detail.
-/// Period filters, totals and day grouping arrive in 4.1; this list only proves
-/// that a receipt can be reopened after a relaunch and a paid sale cancelled.
+/// The Penjualan tab: newest committed sales, each row opening its D18 detail,
+/// plus the day's figures that Beranda (D04) and Penjualan (D20) share.
+/// Period filters arrive in a later step of story 4.1.
 @MainActor
 final class SalesHistoryModel: ObservableObject {
     @Published private(set) var summaries: [SaleSummary] = []
+    /// Today in the shop's time zone, read once for both screens (RPT-01), so
+    /// the same fixture cannot show two different totals.
+    @Published private(set) var today: SalesDay?
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
 
@@ -32,8 +35,10 @@ final class SalesHistoryModel: ObservableObject {
         }
         do {
             let found = try await store.recentSales(limit: pageSize)
+            let day = try await store.todaysSalesDay()
             guard token == generation else { return }
             summaries = found
+            today = day
             errorMessage = nil
         } catch {
             guard token == generation else { return }

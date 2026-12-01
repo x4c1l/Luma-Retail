@@ -23,4 +23,12 @@ public protocol SaleStore: Sendable {
     /// Newest first, for the Penjualan list that opens a receipt. Period
     /// filters and summaries arrive in 4.1.
     func recentSales(limit: Int) async throws -> [SaleSummary]
+
+    /// One business day of recorded sales and the voids posted on it, for the
+    /// Beranda summary and Penjualan (RPT-01, story 4.1). Read-only.
+    func salesDay(_ businessDate: String) async throws -> SalesDay
+
+    /// The same figures for today in the shop's time zone, so Beranda and
+    /// Penjualan cannot disagree about the day. Read-only.
+    func todaysSalesDay() async throws -> SalesDay
 }

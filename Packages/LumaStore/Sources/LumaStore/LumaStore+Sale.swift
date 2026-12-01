@@ -616,7 +616,7 @@ extension LumaStore {
         return name
     }
 
-    private func shopTimeZoneIdentifier(shopID: UUID) throws -> String {
+    func shopTimeZoneIdentifier(shopID: UUID) throws -> String {
         let statement = try connection.prepare("SELECT time_zone FROM shop WHERE id = ?")
         try statement.bindText(shopID.uuidString, at: 1)
         guard try statement.step(), let zone = statement.columnText(0) else {
@@ -626,7 +626,7 @@ extension LumaStore {
     }
 
     /// Store-local posting date, from the time zone persisted at setup.
-    private static func businessDate(
+    static func businessDate(
         for date: Date,
         timeZoneIdentifier: String
     ) -> String {
