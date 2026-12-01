@@ -1,4 +1,5 @@
 import SwiftUI
+import LumaDomain
 import LumaStore
 
 /// D08 Detail produk: summary, balance, price, cost, stock history and the
@@ -13,10 +14,14 @@ struct ProductDetailView: View {
 
     @State private var product: Product?
     @State private var movements: [StockMovement] = []
+    @State private var units: [ProductUnit] = []
     @State private var isLoading = true
     @State private var isWorking = false
     @State private var showEdit = false
     @State private var showArchiveConfirm = false
+    @State private var showUnitForm = false
+    @State private var editingUnit: ProductUnit?
+    @State private var archiveUnitTarget: ProductUnit?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -32,11 +37,8 @@ struct ProductDetailView: View {
                     summaryCard(product)
                     if !product.isActive {
                         archivedNotice
-                    } else if product.hasMovements {
-                        Text("Satuan dasar tidak bisa diubah karena produk sudah punya riwayat stok.")
-                            .font(.caption)
-                            .foregroundStyle(LumaTheme.ink.opacity(0.6))
                     }
+                    unitSection(product)
                     movementSection
                 } else if isLoading {
                     ProgressView("Memuat produk…")
@@ -79,6 +81,36 @@ struct ProductDetailView: View {
             }
         }
         .task { await load() }
+        .sheet(isPresented: $showUnitForm) {
+            if let product {
+                UnitFormView(
+                    catalog: catalog,
+                    product: product,
+                    unit: editingUnit
+                ) { _ in
+                    Task { await load() }
+                    onChanged()
+                }
+            }
+        }
+        .confirmationDialog(
+            "Arsipkan satuan ini?",
+            isPresented: Binding(
+                get: { archiveUnitTarget != nil },
+                set: { if !$0 { archiveUnitTarget = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Arsipkan", role: .destructive) {
+                if let target = archiveUnitTarget {
+                    archiveUnitTarget = nil
+                    Task { await archiveUnit(target) }
+                }
+            }
+            Button("Batal", role: .cancel) { archiveUnitTarget = nil }
+        } message: {
+            Text("Satuan ini tidak bisa dipakai untuk penjualan baru. Riwayat dan struk lama tetap menampilkan namanya.")
+        }
         .sheet(isPresented: $showEdit) {
             ProductFormView(catalog: catalog, product: product, scanner: scanner) { _ in
                 Task { await load() }
@@ -161,6 +193,61 @@ struct ProductDetailView: View {
         .background(LumaTheme.sage.opacity(0.5), in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
     }
 
+    /// D08 unit list: the base unit first, then every alternative unit with its
+    /// base-equivalent, its price and how the current balance reads in it.
+    private func unitSection(_ product: Product) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Satuan")
+                    .font(LumaTheme.sectionTitle)
+                    .foregroundStyle(LumaTheme.ink)
+                Spacer()
+                if product.isActive {
+                    Button {
+                        editingUnit = nil
+                        showUnitForm = true
+                    } label: {
+                        Label("Tambah satuan", systemImage: "plus")
+                            .font(LumaTheme.helper)
+                            .frame(minHeight: LumaTheme.minimumHitTarget)
+                    }
+                    .disabled(isWorking)
+                    .accessibilityIdentifier("product-add-unit")
+                }
+            }
+
+            VStack(spacing: 0) {
+                ForEach(units) { unit in
+                    UnitRow(
+                        unit: unit,
+                        baseUnitLabel: product.baseUnitLabel,
+                        balance: product.balance,
+                        canEdit: product.isActive && unit.isActive,
+                        onEdit: {
+                            editingUnit = unit
+                            showUnitForm = true
+                        },
+                        onArchive: { archiveUnitTarget = unit }
+                    )
+                    if unit.id != units.last?.id {
+                        Divider()
+                    }
+                }
+            }
+            .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
+                    .stroke(LumaTheme.ink.opacity(0.1))
+            )
+
+            if product.hasMovements {
+                Text("Satuan dasar terkunci karena produk sudah punya riwayat stok.")
+                    .font(.caption)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+            }
+        }
+    }
+
     private var archivedNotice: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Produk diarsipkan")
@@ -226,8 +313,10 @@ struct ProductDetailView: View {
             product = try await catalog.product(id: productID)
             if let product {
                 movements = try await catalog.stockMovements(productID: product.id)
+                units = try await catalog.units(productID: product.id)
             } else {
                 movements = []
+                units = []
             }
             errorMessage = nil
         } catch {
@@ -254,6 +343,22 @@ struct ProductDetailView: View {
         }
     }
 
+    private func archiveUnit(_ unit: ProductUnit) async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await catalog.archiveUnit(id: unit.id)
+            await load()
+            onChanged()
+        } catch {
+            errorMessage = StoreErrorMessage.text(
+                for: error,
+                fallback: "Satuan gagal diarsipkan. Coba lagi."
+            )
+        }
+    }
+
     private func restore() async {
         guard !isWorking else { return }
         isWorking = true
@@ -268,6 +373,95 @@ struct ProductDetailView: View {
                 fallback: "Produk gagal dipulihkan. Coba lagi."
             )
         }
+    }
+}
+
+/// One unit of D08: its base-equivalent, its price, and how the recorded
+/// balance reads in that unit when the conversion is exact.
+private struct UnitRow: View {
+    let unit: ProductUnit
+    let baseUnitLabel: String
+    let balance: Quantity
+    let canEdit: Bool
+    let onEdit: () -> Void
+    let onArchive: () -> Void
+
+    private var balanceInUnit: String? {
+        guard !unit.isBase,
+              let converted = try? UnitMath.unitQuantity(
+                baseThousandths: balance.thousandths,
+                factorThousandths: unit.factor.thousandths
+              ) else {
+            return nil
+        }
+        return ProductFormat.stock(Quantity(thousandths: converted), unit: unit.label)
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(unit.label)
+                        .font(LumaTheme.body.weight(.semibold))
+                        .foregroundStyle(LumaTheme.ink)
+                    if unit.isBase {
+                        Text("Dasar")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(LumaTheme.sage, in: Capsule())
+                            .foregroundStyle(LumaTheme.forest)
+                    }
+                    if !unit.isActive {
+                        Text("Diarsipkan")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(LumaTheme.amber)
+                    }
+                }
+                if let equivalence = unit.equivalenceText(baseUnitLabel: baseUnitLabel) {
+                    Text(equivalence)
+                        .font(.caption)
+                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                }
+                Text(
+                    unit.sellingPrice.map { MoneyDisplay.rupiah($0) + " per " + unit.label }
+                        ?? "Tidak dijual, hanya untuk hitung stok"
+                )
+                .font(.caption)
+                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                if let balanceInUnit {
+                    Text("Stok setara \(balanceInUnit)")
+                        .font(.caption)
+                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                }
+                if let barcode = unit.barcode {
+                    Text("Barcode \(barcode)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if canEdit && !unit.isBase {
+                Menu {
+                    Button {
+                        onEdit()
+                    } label: {
+                        Label("Edit satuan", systemImage: "pencil")
+                    }
+                    Button(role: .destructive) {
+                        onArchive()
+                    } label: {
+                        Label("Arsipkan satuan", systemImage: "archivebox")
+                    }
+                } label: {
+                    Label("Aksi satuan", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .padding(12)
+        .contentShape(Rectangle())
     }
 }
 

@@ -15,7 +15,7 @@ extension LumaStore {
 
         let statement = try connection.prepare("""
             SELECT p.id, p.name, u.selling_price_rupiah,
-                   COALESCE(b.quantity_thousandths, 0), u.label,
+                   COALESCE(b.quantity_thousandths, 0), u.label, u.id,
                    p.base_increment_thousandths, p.is_active, bc.text
             FROM barcode bc
             JOIN product p ON p.id = bc.product_id
@@ -39,10 +39,11 @@ extension LumaStore {
             name: statement.columnText(1) ?? "",
             sellingPrice: Money(rupiah: statement.columnInt64(2)),
             balance: Quantity(thousandths: statement.columnInt64(3)),
+            baseUnitID: try LumaStore.requireUUID(statement.columnText(5)),
             baseUnitLabel: statement.columnText(4) ?? "",
-            baseIncrement: Quantity(thousandths: statement.columnInt64(5)),
-            isActive: statement.columnInt64(6) == 1,
-            barcode: statement.columnText(7)
+            baseIncrement: Quantity(thousandths: statement.columnInt64(6)),
+            isActive: statement.columnInt64(7) == 1,
+            barcode: statement.columnText(8)
         )
         return summary.isActive ? .active(summary) : .archived(summary)
     }

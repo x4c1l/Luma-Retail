@@ -20,4 +20,16 @@ public protocol ProductStore: Sendable {
     func restoreProduct(id: UUID) async throws
     /// Stock history of one product, oldest first.
     func stockMovements(productID: UUID) async throws -> [StockMovement]
+    /// Every unit of a product, base unit first, then by label.
+    func units(productID: UUID) async throws -> [ProductUnit]
+    /// One unit, or `nil` when it is unknown.
+    func unit(id: UUID) async throws -> ProductUnit?
+    /// Adds an alternative unit with its factor, optional price and barcode.
+    func createUnit(_ draft: UnitDraft) async throws -> ProductUnit
+    /// Edits label, factor, price and barcode of an alternative unit. The base
+    /// unit is edited through the product form instead.
+    func updateUnit(_ draft: UnitDraft) async throws -> ProductUnit
+    /// Hides an alternative unit from new sales. Refused while a cart line uses
+    /// it, so no open cart holds a unit it can no longer pay for.
+    func archiveUnit(id: UUID) async throws
 }

@@ -13,7 +13,7 @@ extension LumaStore {
         let search = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
         var sql = """
             SELECT p.id, p.name, u.selling_price_rupiah,
-                   COALESCE(b.quantity_thousandths, 0), u.label,
+                   COALESCE(b.quantity_thousandths, 0), u.label, u.id,
                    p.base_increment_thousandths, p.is_active,
                    (SELECT bc.text FROM barcode bc
                     WHERE bc.product_id = p.id AND bc.is_active = 1 LIMIT 1)
@@ -48,10 +48,11 @@ extension LumaStore {
                 name: statement.columnText(1) ?? "",
                 sellingPrice: Money(rupiah: statement.columnInt64(2)),
                 balance: Quantity(thousandths: statement.columnInt64(3)),
+                baseUnitID: try Self.requireUUID(statement.columnText(5)),
                 baseUnitLabel: statement.columnText(4) ?? "",
-                baseIncrement: Quantity(thousandths: statement.columnInt64(5)),
-                isActive: statement.columnInt64(6) == 1,
-                barcode: statement.columnText(7)
+                baseIncrement: Quantity(thousandths: statement.columnInt64(6)),
+                isActive: statement.columnInt64(7) == 1,
+                barcode: statement.columnText(8)
             ))
         }
         return result
@@ -451,6 +452,13 @@ extension LumaStore {
         return "%" + escaped + "%"
     }
 
+    static func requireUUID(_ raw: String?) throws -> UUID {
+        guard let raw, let id = UUID(uuidString: raw) else {
+            throw StoreError.invalidValue("Baris data tidak memiliki UUID yang valid.")
+        }
+        return id
+    }
+
     private static func readProduct(
         _ id: UUID,
         connection: SQLiteConnection
@@ -459,7 +467,7 @@ extension LumaStore {
             SELECT p.id, p.name, p.category, p.base_increment_thousandths,
                    p.last_cost_rupiah, p.cost_source, p.is_active,
                    COALESCE(b.quantity_thousandths, 0),
-                   u.label, u.selling_price_rupiah,
+                   u.label, u.selling_price_rupiah, u.id,
                    p.created_at_ms, p.updated_at_ms, p.archived_at_ms,
                    (SELECT bc.text FROM barcode bc
                     WHERE bc.product_id = p.id AND bc.is_active = 1 LIMIT 1),
@@ -485,20 +493,21 @@ extension LumaStore {
             id: id,
             name: statement.columnText(1) ?? "",
             category: statement.columnText(2),
+            baseUnitID: try requireUUID(statement.columnText(10)),
             baseUnitLabel: statement.columnText(8) ?? "",
             baseIncrement: Quantity(thousandths: increment),
             sellingPrice: Money(rupiah: statement.columnInt64(9)),
             lastCost: lastCost,
             costSource: costSource,
             balance: Quantity(thousandths: statement.columnInt64(7)),
-            barcode: statement.columnText(13),
+            barcode: statement.columnText(14),
             isActive: statement.columnInt64(6) == 1,
-            hasMovements: statement.columnInt64(14) == 1,
-            createdAt: Date(epochMilliseconds: statement.columnInt64(10)),
-            updatedAt: Date(epochMilliseconds: statement.columnInt64(11)),
-            archivedAt: statement.isNull(12)
+            hasMovements: statement.columnInt64(15) == 1,
+            createdAt: Date(epochMilliseconds: statement.columnInt64(11)),
+            updatedAt: Date(epochMilliseconds: statement.columnInt64(12)),
+            archivedAt: statement.isNull(13)
                 ? nil
-                : Date(epochMilliseconds: statement.columnInt64(12))
+                : Date(epochMilliseconds: statement.columnInt64(13))
         )
     }
 
@@ -512,7 +521,7 @@ extension LumaStore {
         return product
     }
 
-    private static func baseUnitIdentifier(
+    static func baseUnitIdentifier(
         productID: UUID,
         connection: SQLiteConnection
     ) throws -> UUID {
@@ -545,6 +554,15 @@ extension LumaStore {
 }
 
 // MARK: - Normalized draft
+
+/// Validated fields of an alternative unit (D09).
+public struct NormalizedUnit {
+    public var id: UUID
+    public var label: String
+    public var factor: Quantity
+    public var sellingPriceRupiah: Int64?
+    public var barcode: String?
+}
 
 /// Validated draft values shared by create and update.
 struct NormalizedProduct {

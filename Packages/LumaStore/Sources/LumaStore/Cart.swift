@@ -12,10 +12,17 @@ public struct CartLine: Equatable, Sendable, Identifiable {
     public var productUnitID: UUID
     public var productName: String
     public var unitLabel: String
-    /// Selling price per base unit, snapshotted when the line was added.
+    /// Selling price per one of `unitLabel`, snapshotted when the line was added.
     public var unitPrice: Money
+    /// Quantity in the selected unit, in thousandths of that unit.
     public var quantity: Quantity
-    /// Smallest sellable step of this product, live.
+    /// Base units per selected unit, in thousandths: 1000 for the base unit,
+    /// 40000 for `1 dus = 40 bungkus`.
+    public var factor: Quantity
+    /// Stock this line books: quantity × factor ÷ 1000, computed exactly.
+    public var baseQuantity: Quantity
+    /// Smallest sellable step in the selected unit, live. One whole unit for an
+    /// alternative unit, the product's base increment for the base unit.
     public var increment: Quantity
     /// Unit price × quantity, rounded half-up (Technical Requirements §3).
     public var lineGross: Money
@@ -26,6 +33,9 @@ public struct CartLine: Equatable, Sendable, Identifiable {
     public var balance: Quantity
     /// The product was archived after this line was added.
     public var isProductArchived: Bool
+    /// Units this product can be sold in, base first. Empty while the product
+    /// still has only its base unit, which is when D14 shows no picker.
+    public var availableUnits: [ProductUnit]
     /// Display order, oldest first.
     public var position: Int
 
@@ -37,11 +47,14 @@ public struct CartLine: Equatable, Sendable, Identifiable {
         unitLabel: String,
         unitPrice: Money,
         quantity: Quantity,
+        factor: Quantity,
+        baseQuantity: Quantity,
         increment: Quantity,
         lineGross: Money,
         allocatedDiscount: Money = .zero,
         balance: Quantity,
         isProductArchived: Bool,
+        availableUnits: [ProductUnit] = [],
         position: Int
     ) {
         self.id = id
@@ -51,11 +64,14 @@ public struct CartLine: Equatable, Sendable, Identifiable {
         self.unitLabel = unitLabel
         self.unitPrice = unitPrice
         self.quantity = quantity
+        self.factor = factor
+        self.baseQuantity = baseQuantity
         self.increment = increment
         self.lineGross = lineGross
         self.allocatedDiscount = allocatedDiscount
         self.balance = balance
         self.isProductArchived = isProductArchived
+        self.availableUnits = availableUnits
         self.position = position
     }
 }
@@ -150,9 +166,12 @@ public struct CartDraft: Equatable, Sendable, Identifiable {
 
     public var isEmpty: Bool { lines.isEmpty }
     public var itemCount: Int { lines.count }
-    /// Total base quantity across the lines, in thousandths.
+    /// Total stock the lines book, in base thousandths.
+    ///
+    /// Summing `quantity` would add bungkus to dus, so the sum is over the base
+    /// quantity each line reserves: `2 bungkus + 1 dus` is 42 000.
     public var totalQuantityThousandths: Int64 {
-        lines.reduce(0) { $0 + $1.quantity.thousandths }
+        lines.reduce(0) { $0 + $1.baseQuantity.thousandths }
     }
 
     /// The draft after a committed checkout: no lines, zero totals, same draft

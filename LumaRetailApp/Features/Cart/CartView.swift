@@ -440,8 +440,11 @@ private struct CartLineRow: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(LumaTheme.amber)
                     }
-                    if line.balance.isNegative {
-                        Text("Stok tercatat kurang. Penjualan tetap bisa dilanjutkan.")
+                    // The warning compares base quantities, so `1 dus` is
+                    // checked against the balance in bungkus.
+                    if line.balance.isNegative
+                        || line.baseQuantity.thousandths > line.balance.thousandths {
+                        Text("Stok tercatat kurang dari jumlah di keranjang. Penjualan tetap bisa dilanjutkan.")
                             .font(.caption)
                             .foregroundStyle(LumaTheme.amber)
                     }
@@ -485,9 +488,7 @@ private struct CartLineRow: View {
                 .disabled(model.isBusy)
                 .accessibilityLabel("Tambah jumlah")
 
-                Text(line.unitLabel)
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                unitPicker
 
                 Spacer(minLength: 8)
 
@@ -515,6 +516,47 @@ private struct CartLineRow: View {
         .onChange(of: isEditingQuantity) { _, editing in
             if !editing {
                 commitTyped()
+            }
+        }
+    }
+
+    /// D14: a picker only on rows where the product has more than one sellable
+    /// unit. The stepper, the price and the row total follow the chosen unit.
+    @ViewBuilder
+    private var unitPicker: some View {
+        if line.availableUnits.count > 1 {
+            Menu {
+                ForEach(line.availableUnits) { unit in
+                    Button {
+                        commitUnit(unit)
+                    } label: {
+                        if unit.id == line.productUnitID {
+                            Label(unit.label, systemImage: "checkmark")
+                        } else {
+                            Text(unit.label)
+                        }
+                    }
+                }
+            } label: {
+                Label(line.unitLabel, systemImage: "chevron.up.chevron.down")
+                    .font(LumaTheme.helper)
+                    .labelStyle(.titleAndIcon)
+            }
+            .disabled(model.isBusy)
+            .accessibilityLabel("Satuan \(line.productName)")
+        } else {
+            Text(line.unitLabel)
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.ink.opacity(0.7))
+        }
+    }
+
+    private func commitUnit(_ unit: ProductUnit) {
+        Task {
+            if let message = await model.setUnit(line, unitID: unit.id) {
+                rowError = message
+            } else {
+                rowError = nil
             }
         }
     }

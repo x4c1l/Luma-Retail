@@ -106,7 +106,7 @@ struct ReceiptView: View {
                     .foregroundStyle(LumaTheme.ink)
             }
 
-            Text("\(line.quantity.displayText) \(line.unitLabel) × \(MoneyDisplay.rupiah(line.unitPrice))")
+            Text("\(line.displayQuantity.displayText) \(line.unitLabel) × \(MoneyDisplay.rupiah(line.unitPrice))")
                 .font(LumaTheme.helper)
                 .foregroundStyle(LumaTheme.ink.opacity(0.7))
         }

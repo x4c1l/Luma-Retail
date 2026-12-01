@@ -35,6 +35,14 @@ enum StoreErrorMessage {
             return "Harga atau setelan PPN berubah. Periksa keranjang lalu konfirmasi total baru."
         case .incrementLockedByCart:
             return "Increment tidak bisa diubah selama produk ada di keranjang. Kosongkan barisnya dulu."
+        case .unitNotFound:
+            return "Satuan tidak ditemukan. Muat ulang detail produk."
+        case .duplicateUnitLabel(let label):
+            return "Satuan \(label) sudah ada di produk ini."
+        case .unitInUseByCart:
+            return "Satuan ini masih dipakai di keranjang. Kosongkan barisnya dulu."
+        case .unitNotSellable(let label):
+            return "Satuan \(label) diarsipkan atau tidak punya harga, jadi tidak bisa dijual."
         case .shopAlreadyExists:
             return "Toko sudah tersimpan di perangkat ini."
         case .shopNotConfigured:

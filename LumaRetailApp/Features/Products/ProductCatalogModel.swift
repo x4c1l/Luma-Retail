@@ -95,6 +95,22 @@ final class ProductCatalogModel: ObservableObject {
         try await store.stockMovements(productID: productID)
     }
 
+    func units(productID: UUID) async throws -> [ProductUnit] {
+        try await store.units(productID: productID)
+    }
+
+    func createUnit(_ draft: UnitDraft) async throws -> ProductUnit {
+        try await store.createUnit(draft)
+    }
+
+    func updateUnit(_ draft: UnitDraft) async throws -> ProductUnit {
+        try await store.updateUnit(draft)
+    }
+
+    func archiveUnit(id: UUID) async throws {
+        try await store.archiveUnit(id: id)
+    }
+
     func create(_ draft: ProductDraft) async throws -> Product {
         try await store.createProduct(draft)
     }

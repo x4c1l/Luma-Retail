@@ -1,4 +1,4 @@
-// swift-tools-version: 6.4
+// swift-tools-version: 6.3
 // LumaDomain: portable business domain for Luma Retail V1.
 // No Apple device frameworks (AVFoundation, Core Bluetooth, SwiftUI) are imported here.
 // Keep this package buildable and testable on Linux (see TOOLCHAIN.md at the repo root).

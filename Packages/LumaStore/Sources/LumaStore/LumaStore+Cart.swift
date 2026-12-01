@@ -16,14 +16,41 @@ extension LumaStore {
 
     // MARK: - Writes
 
+    /// Adds one base increment of the product's base unit.
+    ///
+    /// The scan flow and the one-tap add always sell the base unit; D14 passes
+    /// an explicit unit instead.
     public func addToCart(productID: UUID, quantityThousandths: Int64) async throws -> CartDraft {
+        // The shop check comes first, exactly like the other cart writes, so an
+        // unconfigured store reports that instead of a missing product.
+        _ = try currentShopIdentifier()
+        let baseUnitID = try Self.baseUnitIdentifier(
+            productID: productID,
+            connection: connection
+        )
+        return try await addToCart(
+            productID: productID,
+            unitID: baseUnitID,
+            quantityThousandths: quantityThousandths
+        )
+    }
+
+    public func addToCart(
+        productID: UUID,
+        unitID: UUID,
+        quantityThousandths: Int64
+    ) async throws -> CartDraft {
         try connection.withWriteTransaction {
             let shopID = try currentShopIdentifier()
-            let product = try Self.sellableProduct(productID, connection: connection)
-            let quantity = try Self.validatedQuantity(
+            let target = try Self.sellableLineUnit(
+                productID: productID,
+                unitID: unitID,
+                connection: connection
+            )
+            let quantity = try Self.validatedUnitQuantity(
                 quantityThousandths,
-                increment: product.increment,
-                unitLabel: product.unitLabel
+                rule: target.rule,
+                unitLabel: target.label
             )
             let now = Date()
             let cartID = try ensureCartDraft(shopID: shopID, now: now)
@@ -36,19 +63,25 @@ extension LumaStore {
             if let existing = try Self.findLine(
                 cartID: cartID,
                 productID: productID,
-                unitID: product.unitID,
+                unitID: unitID,
                 connection: connection
             ) {
                 let (sum, overflow) = existing.quantity.thousandths.addingReportingOverflow(
                     quantity.thousandths
                 )
-                guard !overflow, sum <= Quantity.maximumMagnitude else {
+                guard !overflow else {
                     throw StoreError.invalidValue("Kuantitas terlalu besar.")
                 }
+                // The merged total must satisfy the same unit rule as one add.
+                let merged = try Self.validatedUnitQuantity(
+                    sum,
+                    rule: target.rule,
+                    unitLabel: target.label
+                )
                 let update = try connection.prepare(
                     "UPDATE cart_line SET quantity_thousandths = ?, updated_at_ms = ? WHERE id = ?"
                 )
-                try update.bindInt64(sum, at: 1)
+                try update.bindInt64(merged.thousandths, at: 1)
                 try update.bindInt64(now.epochMilliseconds, at: 2)
                 try update.bindText(existing.lineID.uuidString, at: 3)
                 try update.run()
@@ -64,9 +97,9 @@ extension LumaStore {
                 try insert.bindText(UUID().uuidString, at: 1)
                 try insert.bindText(cartID.uuidString, at: 2)
                 try insert.bindText(productID.uuidString, at: 3)
-                try insert.bindText(product.unitID.uuidString, at: 4)
+                try insert.bindText(unitID.uuidString, at: 4)
                 try insert.bindInt64(quantity.thousandths, at: 5)
-                try insert.bindInt64(product.priceRupiah, at: 6)
+                try insert.bindInt64(target.priceRupiah, at: 6)
                 try insert.bindInt64(position, at: 7)
                 try insert.bindInt64(now.epochMilliseconds, at: 8)
                 try insert.bindInt64(now.epochMilliseconds, at: 9)
@@ -84,9 +117,9 @@ extension LumaStore {
     ) async throws -> CartDraft {
         try connection.withWriteTransaction {
             let context = try Self.lineContext(lineID, connection: connection)
-            let quantity = try Self.validatedQuantity(
+            let quantity = try Self.validatedUnitQuantity(
                 quantityThousandths,
-                increment: context.increment,
+                rule: context.rule,
                 unitLabel: context.unitLabel
             )
             let now = Date()
@@ -105,6 +138,57 @@ extension LumaStore {
             // Drop it in the same transaction, exactly like a removed line, so
             // the cart stays readable and checkout never fails on a dead
             // selection (LR-3.1 QA D1).
+            try Self.sanitizeDiscount(
+                cartID: context.cartID,
+                now: now,
+                connection: connection
+            )
+        }
+        return try Self.readCart(connection)
+    }
+
+    public func setCartLineUnit(lineID: UUID, unitID: UUID) async throws -> CartDraft {
+        try connection.withWriteTransaction {
+            let context = try Self.lineContext(lineID, connection: connection)
+            guard context.unitID != unitID else { return }
+            let target = try Self.sellableLineUnit(
+                productID: context.productID,
+                unitID: unitID,
+                connection: connection
+            )
+            let converted: Int64
+            do {
+                converted = try UnitMath.unitQuantity(
+                    baseThousandths: context.baseQuantity.thousandths,
+                    factorThousandths: target.factorThousandths
+                )
+            } catch {
+                throw StoreError.invalidValue(
+                    "Jumlah baris ini tidak bisa dinyatakan tepat dalam \(target.label). Hapus baris lalu tambahkan lagi dengan satuan itu."
+                )
+            }
+            let quantity = try Self.validatedUnitQuantity(
+                converted,
+                rule: target.rule,
+                unitLabel: target.label
+            )
+            let now = Date()
+            let update = try connection.prepare("""
+                UPDATE cart_line
+                SET product_unit_id = ?, quantity_thousandths = ?,
+                    unit_price_rupiah = ?, updated_at_ms = ?
+                WHERE id = ?
+                """)
+            try update.bindText(unitID.uuidString, at: 1)
+            try update.bindInt64(quantity.thousandths, at: 2)
+            try update.bindInt64(target.priceRupiah, at: 3)
+            try update.bindInt64(now.epochMilliseconds, at: 4)
+            try update.bindText(lineID.uuidString, at: 5)
+            try update.run()
+            guard update.changes == 1 else {
+                throw StoreError.cartLineNotFound
+            }
+            try touchCartDraft(context.cartID, now: now)
             try Self.sanitizeDiscount(
                 cartID: context.cartID,
                 now: now,
@@ -310,7 +394,10 @@ extension LumaStore {
             rateBasisPoints: Int(head.columnInt64(7))
         )
 
-        let rows = try readLines(cartID: cartID, connection: connection)
+        let rows = try withAvailableUnits(
+            try readLines(cartID: cartID, connection: connection),
+            connection: connection
+        )
         let priced = try price(
             rows: rows,
             discount: discount,
@@ -379,7 +466,8 @@ extension LumaStore {
             SELECT cl.id, cl.product_id, cl.product_unit_id,
                    cl.quantity_thousandths, cl.unit_price_rupiah, cl.position,
                    p.name, p.is_active, u.label, p.base_increment_thousandths,
-                   COALESCE(sb.quantity_thousandths, 0), u.selling_price_rupiah
+                   COALESCE(sb.quantity_thousandths, 0), u.selling_price_rupiah,
+                   u.factor_thousandths, u.is_base
             FROM cart_line cl
             JOIN product p ON p.id = cl.product_id
             JOIN product_unit u ON u.id = cl.product_unit_id
@@ -401,6 +489,20 @@ extension LumaStore {
             }
             let unitPrice = Money(rupiah: statement.columnInt64(4))
             let quantity = Quantity(thousandths: statement.columnInt64(3))
+            let factor = Quantity(thousandths: statement.columnInt64(12))
+            let isBase = statement.columnInt64(13) == 1
+            let base: Quantity
+            do {
+                base = Quantity(
+                    thousandths: try UnitMath.baseQuantity(
+                        quantityThousandths: quantity.thousandths,
+                        factorThousandths: factor.thousandths
+                    )
+                )
+            } catch {
+                // Stored lines are always exact; a broken row must not price.
+                throw StoreError.invalidValue("Baris keranjang tidak bisa dibaca.")
+            }
             let line = CartLine(
                 id: lineID,
                 productID: productID,
@@ -409,7 +511,13 @@ extension LumaStore {
                 unitLabel: statement.columnText(8) ?? "",
                 unitPrice: unitPrice,
                 quantity: quantity,
-                increment: Quantity(thousandths: statement.columnInt64(9)),
+                factor: factor,
+                baseQuantity: base,
+                // One whole alternative unit is the smallest step; the base unit
+                // follows the product's own increment, so 0,5 kg stays legal.
+                increment: Quantity(
+                    thousandths: isBase ? statement.columnInt64(9) : UnitMath.thousandthsPerUnit
+                ),
                 lineGross: try lineGross(unitPrice: unitPrice, quantity: quantity),
                 balance: Quantity(thousandths: statement.columnInt64(10)),
                 isProductArchived: statement.columnInt64(7) == 0,
@@ -523,12 +631,25 @@ extension LumaStore {
         return statement.columnInt64(0)
     }
 
+    /// One line plus the unit facts a quantity edit or a unit switch needs.
+    private struct LineContext {
+        var cartID: UUID
+        var productID: UUID
+        var unitID: UUID
+        var unitLabel: String
+        var rule: UnitMath.Rule
+        /// Base quantity the line currently books.
+        var baseQuantity: Quantity
+    }
+
     private static func lineContext(
         _ lineID: UUID,
         connection: SQLiteConnection
-    ) throws -> (cartID: UUID, increment: Quantity, unitLabel: String) {
+    ) throws -> LineContext {
         let statement = try connection.prepare("""
-            SELECT cl.cart_id, p.base_increment_thousandths, u.label
+            SELECT cl.cart_id, cl.product_id, cl.product_unit_id,
+                   p.base_increment_thousandths, u.label,
+                   u.factor_thousandths, u.is_base, cl.quantity_thousandths
             FROM cart_line cl
             JOIN product p ON p.id = cl.product_id
             JOIN product_unit u ON u.id = cl.product_unit_id
@@ -536,59 +657,92 @@ extension LumaStore {
             """)
         try statement.bindText(lineID.uuidString, at: 1)
         guard try statement.step(),
-              let rawCart = statement.columnText(0),
-              let cartID = UUID(uuidString: rawCart) else {
+              let cartID = UUID(uuidString: statement.columnText(0) ?? ""),
+              let productID = UUID(uuidString: statement.columnText(1) ?? ""),
+              let unitID = UUID(uuidString: statement.columnText(2) ?? "") else {
             throw StoreError.cartLineNotFound
         }
-        return (
-            cartID,
-            Quantity(thousandths: statement.columnInt64(1)),
-            statement.columnText(2) ?? ""
+        let factor = statement.columnInt64(5)
+        let base: Int64
+        do {
+            base = try UnitMath.baseQuantity(
+                quantityThousandths: statement.columnInt64(7),
+                factorThousandths: factor
+            )
+        } catch {
+            throw StoreError.invalidValue("Baris keranjang tidak bisa dibaca.")
+        }
+        return LineContext(
+            cartID: cartID,
+            productID: productID,
+            unitID: unitID,
+            unitLabel: statement.columnText(4) ?? "",
+            rule: UnitMath.Rule(
+                factorThousandths: factor,
+                isBase: statement.columnInt64(6) == 1,
+                baseIncrementThousandths: statement.columnInt64(3)
+            ),
+            baseQuantity: Quantity(thousandths: base)
         )
     }
 
     // MARK: - Product lookup and validation
 
-    private struct SellableProduct {
+    /// One unit a line can be added in, with the rules that apply to it.
+    private struct SellableLineUnit {
         var unitID: UUID
-        var unitLabel: String
+        var label: String
         var priceRupiah: Int64
-        var increment: Quantity
+        var factorThousandths: Int64
+        var rule: UnitMath.Rule
     }
 
-    private static func sellableProduct(
-        _ productID: UUID,
+    private static func sellableLineUnit(
+        productID: UUID,
+        unitID: UUID,
         connection: SQLiteConnection
-    ) throws -> SellableProduct {
-        let product = try connection.prepare(
-            "SELECT is_active FROM product WHERE id = ?"
+    ) throws -> SellableLineUnit {
+        guard let unit = try readUnit(id: unitID, connection: connection),
+              unit.productID == productID else {
+            throw StoreError.unitNotFound
+        }
+        guard unit.isActive else {
+            throw StoreError.unitNotSellable(unit.label)
+        }
+        guard let price = unit.sellingPrice else {
+            throw StoreError.unitNotSellable(unit.label)
+        }
+        let increment = try baseIncrement(productID: productID, connection: connection)
+        return SellableLineUnit(
+            unitID: unit.id,
+            label: unit.label,
+            priceRupiah: price.rupiah,
+            factorThousandths: unit.factor.thousandths,
+            rule: UnitMath.Rule(
+                factorThousandths: unit.factor.thousandths,
+                isBase: unit.isBase,
+                baseIncrementThousandths: increment
+            )
         )
-        try product.bindText(productID.uuidString, at: 1)
-        guard try product.step() else {
+    }
+
+    /// The product's base step, and the check that the product is sellable at
+    /// all: an archived product is not.
+    private static func baseIncrement(
+        productID: UUID,
+        connection: SQLiteConnection
+    ) throws -> Int64 {
+        let statement = try connection.prepare(
+            "SELECT is_active, base_increment_thousandths FROM product WHERE id = ?"
+        )
+        try statement.bindText(productID.uuidString, at: 1)
+        guard try statement.step() else {
             throw StoreError.productNotFound
         }
-        guard product.columnInt64(0) == 1 else {
+        guard statement.columnInt64(0) == 1 else {
             throw StoreError.productNotSellable
         }
-
-        let unit = try connection.prepare("""
-            SELECT u.id, u.label, u.selling_price_rupiah, p.base_increment_thousandths
-            FROM product p
-            JOIN product_unit u ON u.product_id = p.id AND u.is_base = 1
-            WHERE p.id = ? AND u.is_active = 1
-            """)
-        try unit.bindText(productID.uuidString, at: 1)
-        guard try unit.step(),
-              let rawUnit = unit.columnText(0),
-              let unitID = UUID(uuidString: rawUnit) else {
-            throw StoreError.productNotSellable
-        }
-        return SellableProduct(
-            unitID: unitID,
-            unitLabel: unit.columnText(1) ?? "",
-            priceRupiah: unit.columnInt64(2),
-            increment: Quantity(thousandths: unit.columnInt64(3))
-        )
+        return statement.columnInt64(1)
     }
 
     // MARK: - Pricing state
@@ -699,24 +853,75 @@ extension LumaStore {
         try update.run()
     }
 
-    /// Quantity rules for this story: base unit only, positive, at least one
-    /// increment and an exact multiple of it (Technical Requirements §3).
-    private static func validatedQuantity(
+    /// Unit quantity rules (Technical Requirements §3, CAT-03).
+    ///
+    /// The base unit accepts its own increment steps, so 0,5 kg is a legal line
+    /// on a product measured in kg. An alternative unit accepts whole units
+    /// only: a receipt and a stock count can express `1 dus`, never `0,5 dus`.
+    /// Either way the base quantity must stay an exact multiple of the base
+    /// increment and inside the accepted magnitude, and nothing is clamped.
+    private static func validatedUnitQuantity(
         _ thousandths: Int64,
-        increment: Quantity,
+        rule: UnitMath.Rule,
         unitLabel: String
     ) throws -> Quantity {
-        let label = unitLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let step = increment.displayText
-        guard thousandths > 0, thousandths >= increment.thousandths else {
-            throw StoreError.invalidValue("Kuantitas minimal \(step) \(label).")
+        let base: Int64
+        do {
+            base = try UnitMath.validatedQuantity(thousandths, rule: rule)
+        } catch let error as UnitError {
+            throw storeError(for: error, rule: rule, unitLabel: unitLabel)
         }
-        guard thousandths % increment.thousandths == 0 else {
-            throw StoreError.invalidValue("Kuantitas harus kelipatan \(step) \(label).")
-        }
-        guard thousandths <= Quantity.maximumMagnitude else {
+        guard base <= Quantity.maximumMagnitude else {
             throw StoreError.invalidValue("Kuantitas terlalu besar.")
         }
         return Quantity(thousandths: thousandths)
+    }
+
+    /// Indonesian message for each unit rule failure.
+    static func storeError(
+        for error: UnitError,
+        rule: UnitMath.Rule,
+        unitLabel: String
+    ) -> StoreError {
+        let step = rule.isBase
+            ? Quantity(thousandths: rule.baseIncrementThousandths).displayText
+            : "1"
+        switch error {
+        case .nonPositiveQuantity:
+            return .invalidValue("Kuantitas minimal \(step) \(unitLabel).")
+        case .incrementMismatch:
+            return .invalidValue("Kuantitas harus kelipatan \(step) \(unitLabel).")
+        case .quantityNotWholeUnit:
+            return .invalidValue("Satuan \(unitLabel) hanya bisa dijual dalam jumlah bulat.")
+        case .nonRepresentableConversion:
+            return .invalidValue("Kuantitas tidak bisa dinyatakan tepat di satuan itu.")
+        case .invalidFactor:
+            return .invalidValue("Faktor satuan harus lebih dari nol.")
+        case .overflow:
+            return .invalidValue("Kuantitas terlalu besar.")
+        }
+    }
+
+    /// The sellable units of each product in the cart, so D14 can show a picker
+    /// on the rows that have a choice. One unit means no picker.
+    private static func withAvailableUnits(
+        _ rows: [CartLineRow],
+        connection: SQLiteConnection
+    ) throws -> [CartLineRow] {
+        var cache: [UUID: [ProductUnit]] = [:]
+        return try rows.map { row in
+            let productID = row.line.productID
+            let units: [ProductUnit]
+            if let cached = cache[productID] {
+                units = cached
+            } else {
+                units = try readUnits(productID: productID, connection: connection)
+                    .filter(\.isSellable)
+                cache[productID] = units
+            }
+            var copy = row
+            copy.line.availableUnits = units.count > 1 ? units : []
+            return copy
+        }
     }
 }

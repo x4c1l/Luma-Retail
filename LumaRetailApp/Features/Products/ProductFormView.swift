@@ -27,6 +27,8 @@ struct ProductFormView: View {
 
     @State private var showDetails = false
     @State private var showScan = false
+    @State private var showUnitForm = false
+    @State private var units: [ProductUnit] = []
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var didSave = false
@@ -186,6 +188,10 @@ struct ProductFormView: View {
                         Text("Sumber biaya terakhir: \(source.displayName).")
                     }
                 }
+
+                if isEditing {
+                    alternativeUnitsSection
+                }
             }
             .scrollContentBackground(.hidden)
             .background(LumaTheme.paper.ignoresSafeArea())
@@ -226,7 +232,66 @@ struct ProductFormView: View {
                     onCaptured: { code in barcode = code }
                 )
             }
+            .sheet(isPresented: $showUnitForm) {
+                if let product {
+                    UnitFormView(catalog: catalog, product: product, unit: nil) { _ in
+                        Task { await loadUnits() }
+                    }
+                }
+            }
+            .task { await loadUnits() }
         }
+    }
+
+    /// D07: the alternative units of an existing product, with the same
+    /// `1 dus = 40 bungkus` preview D08 and D09 show.
+    @ViewBuilder
+    private var alternativeUnitsSection: some View {
+        Section {
+            if units.isEmpty {
+                Text("Belum ada satuan lain. Produk dijual dalam \(unitLabel.isEmpty ? "satuan dasar" : unitLabel).")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+            } else {
+                ForEach(units) { unit in
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(unit.label)
+                                .font(LumaTheme.body)
+                                .foregroundStyle(LumaTheme.ink)
+                            if let equivalence = unit.equivalenceText(baseUnitLabel: unitLabel) {
+                                Text(equivalence)
+                                    .font(.caption)
+                                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Text(unit.sellingPrice.map(MoneyDisplay.rupiah) ?? "Tidak dijual")
+                            .font(LumaTheme.helper)
+                            .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    }
+                }
+            }
+
+            Button {
+                showUnitForm = true
+            } label: {
+                Label("Tambah satuan", systemImage: "plus")
+            }
+            .disabled(product?.isActive != true)
+        } header: {
+            Text("Satuan lain")
+        } footer: {
+            Text("Satuan lain dijual dalam jumlah bulat, misalnya 1 dus = 40 bungkus. Satuan dasar tetap dipakai untuk stok.")
+        }
+    }
+
+    private func loadUnits() async {
+        guard let product else {
+            units = []
+            return
+        }
+        units = (try? await catalog.units(productID: product.id)) ?? []
     }
 
     // MARK: - Field helper

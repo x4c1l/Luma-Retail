@@ -480,7 +480,7 @@ final class DiscountStoreTests: XCTestCase {
         let store = try database.open()
         let version = try await store.currentSchemaVersion()
         XCTAssertEqual(version, Migration.latestVersion)
-        XCTAssertEqual(version, 7)
+        XCTAssertEqual(version, 8)
 
         let storedSale = try await store.sale(id: saleID)
         let migrated = try XCTUnwrap(storedSale)

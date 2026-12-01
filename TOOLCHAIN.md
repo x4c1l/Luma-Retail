@@ -30,8 +30,10 @@ export PATH=<project-local>/swift-6.4.3-ubuntu24.04/usr/bin:$PATH
 ## Portable package manifest
 
 - Package: `Packages/LumaDomain`
-- Tools version: `swift-tools-version: 6.4` (matches the pinned toolchain; lower
-  it only if the Xcode chosen for device verification is older)
+- Tools version: `swift-tools-version: 6.3`, deliberately below the pinned 6.4
+  toolchain. The GitHub runner's Xcode 26.6 ships Swift 6.3.3, and a 6.4
+  manifest stops package resolution before a single line compiles. 6.3 is
+  accepted by the 6.4 toolchain here, so the same manifest builds on both.
 - Dependencies: none
 - Platforms declared: iOS 18 (Technical Requirements proposal, still to be
   validated against the real SDK and device)
@@ -41,7 +43,8 @@ export PATH=<project-local>/swift-6.4.3-ubuntu24.04/usr/bin:$PATH
 ## Local storage package manifest
 
 - Package: `Packages/LumaStore`
-- Tools version: `swift-tools-version: 6.4`
+- Tools version: `swift-tools-version: 6.3` (same reason as LumaDomain: the CI
+  runner has Swift 6.3.3)
 - Dependencies: none outside Foundation and the SQLite3 C API
 - Platforms declared: iOS 18
 - Targets: `CSQLite` (system library), `LumaStore`, `LumaStoreTests`

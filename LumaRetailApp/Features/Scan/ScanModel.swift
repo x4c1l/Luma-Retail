@@ -13,6 +13,22 @@ enum ScanMode: Equatable {
     /// D07: a match fills the barcode field.
     case capture
 
+    /// The modes that read the catalog. A capture answers before any lookup,
+    /// so `apply` cannot be asked for one: the type says so instead of a dead
+    /// branch in the switch (LR-3.2 Bagian C).
+    enum CatalogMode: Equatable {
+        case sale
+        case lookup
+    }
+
+    var catalogMode: CatalogMode? {
+        switch self {
+        case .sale: return .sale
+        case .lookup: return .lookup
+        case .capture: return nil
+        }
+    }
+
     var title: String {
         switch self {
         case .sale: return "Scan untuk jual"
@@ -118,7 +134,7 @@ final class ScanModel: ObservableObject {
     private func resolve(_ code: String, fromCamera: Bool) async {
         guard !isWorking else { return }
 
-        if mode == .capture {
+        guard let catalogMode = mode.catalogMode else {
             // Capture returns the text to the form; no catalog read is needed.
             outcome = .captured(code: code)
             errorMessage = nil
@@ -132,7 +148,7 @@ final class ScanModel: ObservableObject {
             let match = try await store.matchBarcode(code)
             switch match {
             case .active(let product):
-                await apply(match: product, code: code)
+                await apply(match: product, mode: catalogMode)
             case .archived(let product):
                 outcome = .archived(name: product.name)
                 errorMessage = nil
@@ -151,7 +167,7 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    private func apply(match product: ProductSummary, code: String) async {
+    private func apply(match product: ProductSummary, mode: ScanMode.CatalogMode) async {
         switch mode {
         case .sale:
             guard let cart else {
@@ -172,8 +188,6 @@ final class ScanModel: ObservableObject {
         case .lookup:
             errorMessage = nil
             outcome = .matched(productID: product.id, name: product.name)
-        case .capture:
-            outcome = .captured(code: code)
         }
     }
 }

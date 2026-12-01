@@ -31,7 +31,10 @@ public struct SaleLine: Equatable, Sendable, Identifiable {
     public var unitLabel: String
     /// Sold base quantity in thousandths, always positive.
     public var quantity: Quantity
-    /// Snapshotted selling price per base unit.
+    /// Base units per sold unit, in thousandths: 1000 for the base unit. Stored
+    /// with the line so `2 dus` still reads as two boxes after the unit changes.
+    public var unitFactor: Quantity
+    /// Snapshotted selling price per one of `unitLabel`.
     public var unitPrice: Money
     /// Unit price × quantity, rounded half-up.
     public var lineGross: Money
@@ -50,6 +53,7 @@ public struct SaleLine: Equatable, Sendable, Identifiable {
         productName: String,
         unitLabel: String,
         quantity: Quantity,
+        unitFactor: Quantity = .one,
         unitPrice: Money,
         lineGross: Money,
         allocatedDiscount: Money = .zero,
@@ -62,11 +66,23 @@ public struct SaleLine: Equatable, Sendable, Identifiable {
         self.productName = productName
         self.unitLabel = unitLabel
         self.quantity = quantity
+        self.unitFactor = unitFactor
         self.unitPrice = unitPrice
         self.lineGross = lineGross
         self.allocatedDiscount = allocatedDiscount
         self.unitCost = unitCost
         self.position = position
+    }
+
+    /// The quantity as the receipt shows it, in `unitLabel`.
+    ///
+    /// A stored line is always exact, so this only falls back to the base
+    /// quantity for a row written by a future or broken writer.
+    public var displayQuantity: Quantity {
+        (try? UnitMath.unitQuantity(
+            baseThousandths: quantity.thousandths,
+            factorThousandths: unitFactor.thousandths
+        )).map { Quantity(thousandths: $0) } ?? quantity
     }
 }
 

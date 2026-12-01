@@ -171,10 +171,11 @@ extension LumaStore {
             let statement = try connection.prepare("""
                 INSERT INTO sale_line (
                     id, sale_id, product_id, product_unit_id, product_name,
-                    unit_label, quantity_thousandths, unit_price_rupiah,
-                    line_gross_rupiah, allocated_discount_rupiah,
-                    unit_cost_rupiah, position, created_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    unit_label, quantity_thousandths, unit_factor_thousandths,
+                    unit_price_rupiah, line_gross_rupiah,
+                    allocated_discount_rupiah, unit_cost_rupiah, position,
+                    created_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)
             try statement.bindText(UUID().uuidString, at: 1)
             try statement.bindText(saleID.uuidString, at: 2)
@@ -182,16 +183,17 @@ extension LumaStore {
             try statement.bindOptionalText(line.productUnitID.uuidString, at: 4)
             try statement.bindText(line.productName, at: 5)
             try statement.bindText(line.unitLabel, at: 6)
-            try statement.bindInt64(line.quantity.thousandths, at: 7)
-            try statement.bindInt64(line.unitPrice.rupiah, at: 8)
-            try statement.bindInt64(line.lineGross.rupiah, at: 9)
-            try statement.bindInt64(line.allocatedDiscount.rupiah, at: 10)
+            try statement.bindInt64(line.baseQuantity.thousandths, at: 7)
+            try statement.bindInt64(line.factor.thousandths, at: 8)
+            try statement.bindInt64(line.unitPrice.rupiah, at: 9)
+            try statement.bindInt64(line.lineGross.rupiah, at: 10)
+            try statement.bindInt64(line.allocatedDiscount.rupiah, at: 11)
             try statement.bindOptionalInt64(
                 try lastCostRupiah(productID: line.productID).map(Int64.init),
-                at: 11
+                at: 12
             )
-            try statement.bindInt64(Int64(position), at: 12)
-            try statement.bindInt64(now.epochMilliseconds, at: 13)
+            try statement.bindInt64(Int64(position), at: 13)
+            try statement.bindInt64(now.epochMilliseconds, at: 14)
             try statement.run()
         }
     }
@@ -234,7 +236,7 @@ extension LumaStore {
             let before = try read.step() ? read.columnInt64(0) : 0
 
             let (after, overflow) = before.subtractingReportingOverflow(
-                line.quantity.thousandths
+                line.baseQuantity.thousandths
             )
             guard !overflow else {
                 throw StoreError.invalidValue("Stok melewati batas angka.")
@@ -261,7 +263,7 @@ extension LumaStore {
                 """)
             try movement.bindText(UUID().uuidString, at: 1)
             try movement.bindText(line.productID.uuidString, at: 2)
-            try movement.bindInt64(-line.quantity.thousandths, at: 3)
+            try movement.bindInt64(-line.baseQuantity.thousandths, at: 3)
             try movement.bindInt64(before, at: 4)
             try movement.bindInt64(after, at: 5)
             try movement.bindInt64(occurredAt.epochMilliseconds, at: 6)
@@ -414,7 +416,8 @@ extension LumaStore {
         let statement = try connection.prepare("""
             SELECT id, product_id, product_unit_id, product_name, unit_label,
                    quantity_thousandths, unit_price_rupiah, line_gross_rupiah,
-                   unit_cost_rupiah, position, allocated_discount_rupiah
+                   unit_cost_rupiah, position, allocated_discount_rupiah,
+                   unit_factor_thousandths
             FROM sale_line
             WHERE sale_id = ?
             ORDER BY position, id
@@ -437,6 +440,7 @@ extension LumaStore {
                 productName: statement.columnText(3) ?? "",
                 unitLabel: statement.columnText(4) ?? "",
                 quantity: Quantity(thousandths: statement.columnInt64(5)),
+                unitFactor: Quantity(thousandths: statement.columnInt64(11)),
                 unitPrice: Money(rupiah: statement.columnInt64(6)),
                 lineGross: Money(rupiah: statement.columnInt64(7)),
                 allocatedDiscount: Money(rupiah: statement.columnInt64(10)),

@@ -173,6 +173,25 @@ final class CartModel: ObservableObject {
         }
     }
 
+    /// Moves a line to another unit of the same product, keeping the stock the
+    /// sale books. Returns the row message, or nil.
+    func setUnit(_ line: CartLine, unitID: UUID) async -> String? {
+        guard line.productUnitID != unitID else { return nil }
+        guard !isBusy else { return "Tunggu sebentar." }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            draft = try await store.setCartLineUnit(lineID: line.id, unitID: unitID)
+            errorMessage = nil
+            return nil
+        } catch {
+            return StoreErrorMessage.text(
+                for: error,
+                fallback: "Satuan baris gagal diubah."
+            )
+        }
+    }
+
     /// Steps a line by its own increment. Returns the row message, or nil.
     func step(_ line: CartLine, by steps: Int) async -> String? {
         let delta = Int64(steps) * line.increment.thousandths

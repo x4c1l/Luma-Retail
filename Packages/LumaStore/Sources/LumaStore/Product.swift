@@ -63,6 +63,7 @@ public struct ProductSummary: Equatable, Sendable, Identifiable {
     public var name: String
     public var sellingPrice: Money
     public var balance: Quantity
+    public var baseUnitID: UUID
     public var baseUnitLabel: String
     /// Smallest sellable step of the base unit, needed to add one step to a cart.
     public var baseIncrement: Quantity
@@ -74,6 +75,7 @@ public struct ProductSummary: Equatable, Sendable, Identifiable {
         name: String,
         sellingPrice: Money,
         balance: Quantity,
+        baseUnitID: UUID,
         baseUnitLabel: String,
         baseIncrement: Quantity,
         isActive: Bool,
@@ -83,9 +85,97 @@ public struct ProductSummary: Equatable, Sendable, Identifiable {
         self.name = name
         self.sellingPrice = sellingPrice
         self.balance = balance
+        self.baseUnitID = baseUnitID
         self.baseUnitLabel = baseUnitLabel
         self.baseIncrement = baseIncrement
         self.isActive = isActive
+        self.barcode = barcode
+    }
+}
+
+/// One unit a product can be sold in (D08, D09).
+///
+/// The base unit always has factor 1000 and exists for every product. An
+/// alternative unit states how many base units it contains: `1 dus = 40
+/// bungkus` stores `factor_thousandths = 40000`. A unit without a selling price
+/// is kept for stock reference only and cannot be added to a sale.
+public struct ProductUnit: Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var productID: UUID
+    public var label: String
+    /// Base units per unit, in thousandths. 1000 is the base unit, 40000 is 40.
+    public var factor: Quantity
+    public var isBase: Bool
+    /// Price per one of this unit. `nil` means the unit is not for sale.
+    public var sellingPrice: Money?
+    public var barcode: String?
+    public var isActive: Bool
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: UUID,
+        productID: UUID,
+        label: String,
+        factor: Quantity,
+        isBase: Bool,
+        sellingPrice: Money?,
+        barcode: String?,
+        isActive: Bool,
+        createdAt: Date,
+        updatedAt: Date
+    ) {
+        self.id = id
+        self.productID = productID
+        self.label = label
+        self.factor = factor
+        self.isBase = isBase
+        self.sellingPrice = sellingPrice
+        self.barcode = barcode
+        self.isActive = isActive
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    /// True when a new sale line can use this unit.
+    public var isSellable: Bool {
+        isActive && sellingPrice != nil
+    }
+
+    /// `1 dus = 40 bungkus`, or `nil` when the label is empty.
+    public func equivalenceText(baseUnitLabel: String) -> String? {
+        guard let amount = UnitMath.equivalenceText(factorThousandths: factor.thousandths) else {
+            return nil
+        }
+        return "1 \(label) = \(amount) \(baseUnitLabel)"
+    }
+}
+
+/// Values collected by D09 before the unit repository writes them.
+public struct UnitDraft: Sendable {
+    /// `nil` creates a unit; an id updates that unit.
+    public var id: UUID?
+    public var productID: UUID
+    public var label: String
+    /// Base units per unit, in thousandths.
+    public var factor: Quantity
+    /// Price per one of this unit; `nil` keeps the unit out of sales.
+    public var sellingPriceRupiah: Int64?
+    public var barcode: String?
+
+    public init(
+        id: UUID? = nil,
+        productID: UUID,
+        label: String,
+        factor: Quantity,
+        sellingPriceRupiah: Int64? = nil,
+        barcode: String? = nil
+    ) {
+        self.id = id
+        self.productID = productID
+        self.label = label
+        self.factor = factor
+        self.sellingPriceRupiah = sellingPriceRupiah
         self.barcode = barcode
     }
 }
@@ -95,6 +185,9 @@ public struct Product: Equatable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
     public var category: String?
+    /// The base unit's row id, needed to sell in the base unit without a second
+    /// lookup and to disable the base-unit change once history exists.
+    public var baseUnitID: UUID
     public var baseUnitLabel: String
     /// Smallest sellable step in base thousandths, minimum 1000.
     public var baseIncrement: Quantity
@@ -113,6 +206,7 @@ public struct Product: Equatable, Sendable, Identifiable {
         id: UUID,
         name: String,
         category: String?,
+        baseUnitID: UUID,
         baseUnitLabel: String,
         baseIncrement: Quantity,
         sellingPrice: Money,
@@ -129,6 +223,7 @@ public struct Product: Equatable, Sendable, Identifiable {
         self.id = id
         self.name = name
         self.category = category
+        self.baseUnitID = baseUnitID
         self.baseUnitLabel = baseUnitLabel
         self.baseIncrement = baseIncrement
         self.sellingPrice = sellingPrice

@@ -14,9 +14,24 @@ public protocol CartStore: Sendable {
     /// The same product and unit merge into the existing line.
     func addToCart(productID: UUID, quantityThousandths: Int64) async throws -> CartDraft
 
-    /// Replaces the quantity of one line. Rejects values below or off the
-    /// product's base increment.
+    /// Adds a quantity in one of the product's units. The same product and unit
+    /// merge into the existing line; the same product on another unit becomes a
+    /// second line, which `cart_line_product_unit_unique` allows.
+    func addToCart(
+        productID: UUID,
+        unitID: UUID,
+        quantityThousandths: Int64
+    ) async throws -> CartDraft
+
+    /// Replaces the quantity of one line, in that line's own unit. The base unit
+    /// accepts the product's increment steps, including fractions such as 0,5
+    /// kg; an alternative unit accepts whole units only.
     func setCartLineQuantity(lineID: UUID, quantityThousandths: Int64) async throws -> CartDraft
+
+    /// Moves a line to another unit of the same product. Refused unless the
+    /// line's base quantity is an exact whole number of that unit, so the stock
+    /// the sale books never changes behind the cashier.
+    func setCartLineUnit(lineID: UUID, unitID: UUID) async throws -> CartDraft
 
     /// Removes one line, including a line whose product was archived.
     func removeCartLine(lineID: UUID) async throws -> CartDraft

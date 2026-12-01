@@ -138,6 +138,45 @@ D03 and D22 share the PPN toggle and rate field, off by default, stored in the
 shop row. Saving a new setting changes the next sale only: every sale keeps its
 own stored rate, base and tax, so an old receipt never changes.
 
+## Satuan dan kuantitas pecahan
+
+A product has one base unit (CAT-03). `D07` creates it with the product;
+`D08` lists every unit and `D09` adds or edits the alternatives. The base unit
+always has factor 1000; `1 dus = 40 bungkus` stores `factor_thousandths = 40000`.
+The form previews that sentence before saving, and the unit list repeats it so
+the factor is never a number the owner has to decode.
+
+D08 locks the base unit once the product has any stock history, because past
+movements are measured in it; the label, the increment and the unit itself are
+frozen and the screen says so. Alternative units stay editable. An alternative
+unit is archived, not deleted: it disappears from new sales while old receipts
+keep their label. Archiving is refused while a cart line still uses the unit,
+and so is clearing its price or rewriting its factor, so an open cart can never
+hold a unit that is no longer sellable.
+
+Quantities are 64-bit integer thousandths, and a line stores its quantity in the
+selected unit. The stock it books is `quantity × factor ÷ 1000`, computed
+exactly: two boxes of forty is eighty bungkus, and half a kilo books 500
+thousandths. Anything that cannot be expressed exactly is rejected rather than
+rounded or clamped, and every multiplication checks overflow. The base unit
+sells in the product's own increment, so 0,5 kg is a normal line; an alternative
+unit sells whole units only, because `0,5 dus` is not something a receipt or a
+stock count can express. Changing a line's unit is allowed only when its stored
+base quantity is a whole number of the target unit, so the stock effect never
+moves silently.
+
+D14 shows a unit picker on every line whose product has more than one sellable
+unit. The stepper follows the chosen unit, the row price is the price of that
+unit, and the row total is `unit price × quantity` rounded half-up. The stock
+warning compares base quantities, so one box is checked against the balance in
+bungkus. One product may hold two cart lines on different units, which
+`cart_line_product_unit_unique` already allowed.
+
+Schema version 8 adds `sale_line.unit_factor_thousandths`, so a saved line keeps
+both the base quantity the stock movement booked and the factor that produced
+it. `SaleLine.displayQuantity` turns that back into `2 dus` for `D16`/`D17`,
+and an old receipt keeps its unit after the unit is edited or archived.
+
 ## Barcode scanning
 
 D12 opens from Beranda, D14 Keranjang, D06 Produk and the D07 barcode field.

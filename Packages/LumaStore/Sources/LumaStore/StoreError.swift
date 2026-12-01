@@ -31,4 +31,13 @@ public enum StoreError: Error, Equatable, Sendable {
     /// A price or the PPN setting changed while the cart was open. The owner
     /// confirms the recalculated total before it is paid (LR-3.1).
     case pricingReviewPending
+    /// No unit exists with that identifier.
+    case unitNotFound
+    /// The product already has a unit with that label.
+    case duplicateUnitLabel(String)
+    /// A cart line still uses this unit, so it cannot be archived or have its
+    /// factor rewritten underneath the open cart.
+    case unitInUseByCart
+    /// The unit exists but cannot be sold: archived or without a price.
+    case unitNotSellable(String)
 }

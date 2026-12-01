@@ -46,6 +46,20 @@ it uses only the SQLite3 C API and Foundation.
   4.4. A receipt is built from stored rows only. Sales written before v5 take
   the current shop name once, during the migration; that backfill is recorded
   here because it is the only write a receipt migration makes.
+- Schema version 7 adds the sale side of the payment guard: a trigger refuses
+  `UPDATE sale SET total_rupiah` when the row disagrees with
+  `payment.amount_rupiah`. Version 6 only guarded the payment insert and update,
+  so a direct sale rewrite could still desynchronize the pair.
+- Schema version 8 adds `sale_line.unit_factor_thousandths`. A line already
+  stored its base quantity; the factor lets a receipt read `2 dus` for the same
+  row. Rows written before v8 are base-unit rows and default to 1000.
+- `product_unit` carries the units from the start of v2, so alternative units
+  need no new column: `label`, `factor_thousandths`, `is_base`,
+  `selling_price_rupiah` and `is_active` were already there, and
+  `barcode.product_unit_id` already pointed a code at a unit. LR-3.2 uses them:
+  the base unit is fixed once history exists, an alternative unit archives
+  instead of deleting, and a cart line keeps its quantity in the selected unit.
+  `UnitMath` in `LumaDomain` owns the conversion and the whole-unit rule.
 - Schema version 6 adds the transaction discount and PPN to `sale`
   (`discount_type`, `discount_value`, `discount_amount_rupiah`,
   `tax_rate_basis_points`, `tax_base_rupiah`, `tax_amount_rupiah`),

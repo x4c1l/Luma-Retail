@@ -14,21 +14,22 @@ useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-3-1` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-3-2` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of an earlier branch: LR-3.1 commits on top of LR-2.5 at
+of an earlier branch: LR-3.2 commits on top of the LR-3.1 fix candidate at
+`957082e`, which itself sits on LR-2.5 at
 `77d3061dae6158dbd8d113ceae07da097f9b5838`.
 
 Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-3-1.bundle HEAD foundation/lr-3-1
+git bundle create /tmp/luma-lr-3-2.bundle HEAD foundation/lr-3-2
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-3-1.bundle Luma-Retail
+git clone /path/to/luma-lr-3-2.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-3-1
+git switch foundation/lr-3-2
 ```
 
 Route B, after an approved push:
@@ -36,7 +37,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-3-1
+git switch foundation/lr-3-2
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -395,7 +396,70 @@ also covered by Linux tests, but only the device proves the screens.
     with the discount and PPN rows. The preview, the segment control, the fields
     and the rows must stay readable with 44 pt targets and nothing clipped.
 
-## 13. Evidence to return
+## 13. Units and fractional quantities on the iPhone (LR-3.2)
+
+These steps carry the stock risk of the story. Every number is also covered by
+Linux tests, but only the device proves the screens and the picker.
+
+1. Create a product `Kopi Bubuk` with base unit `bungkus`, selling price
+   Rp2.000, opening stock 100. Open D08 and confirm the unit row
+   `bungkus` carries the `Dasar` badge and no unit actions.
+2. Tap `Tambah satuan`. Type `dus`, factor `40`, price `38.000`, barcode
+   `8990001`. The preview must read `1 dus = 40 bungkus` before saving.
+   Capture the sheet with the preview, then the D08 unit list.
+3. Add a second unit with the same name `DUS`. Expect
+   `Satuan DUS sudah ada di produk ini.` and the sheet staying open. Then try
+   factor `0` and factor `-1`: both must be refused with a factor message.
+   Capture one.
+4. Add a third unit with factor `10` and no price. D08 must show
+   `Tidak dijual, hanya untuk hitung stok`, and D14 must not offer it.
+5. Add a unit whose barcode is `8990001`. Expect
+   `Barcode 8990001 sudah dipakai produk aktif lain.` Capture it.
+6. Back on D14: add one bungkus from the search row. The row has no unit picker
+   and the stepper counts bungkus. Then open the row picker and choose `dus`.
+   The quantity must not silently change: 1 bungkus is not a whole number of
+   boxes, so expect `Satuan dus hanya bisa dijual dalam jumlah bulat.`
+   Capture the message.
+7. Clear the row, add one dus, and confirm the row reads `1 dus`, the price
+   `Rp38.000 per dus`, and the subtotal `Rp38.000`. Tap `+`: `2 dus`,
+   `Rp76.000`. Capture it.
+8. Round trip: with `2 dus` on the line, type `40` in the field for that row
+   after switching it back to bungkus. `40 bungkus` is exactly `1 dus`, so
+   switching to dus afterwards must show `1 dus` at the dus price.
+9. Two lines, one product: add 2 bungkus and 1 dus. Two rows must exist, one
+   per unit, with subtotal `Rp4.000 + Rp38.000`. Capture it.
+10. Stock check: pay the two-line cart by Tunai and open D08. The `Penjualan`
+    movement must read `−42` with the balance `58`, because 2 bungkus plus 1
+    dus is 42 bungkus. The receipt must show `2 bungkus` and `1 dus` lines with
+    their own prices.
+11. Fractional base unit: create a product `Gula` with base unit `kg`,
+    `Kelipatan jual` `0,5`, price Rp10.000, opening stock 2. Add `0,5 kg` from
+    the cart and pay. D08 must book `−0,5` and leave `1,5 kg`; the receipt must
+    read `0,5 kg`. Then repeat the LR-3.1 fixture: two lines of `0,5 kg` at
+    Rp10.000/kg give subtotal `Rp10.000`, a 10% discount gives `Rp1.000`, PPN
+    11% gives `Rp990`, total `Rp9.990`. Capture D14 and the receipt.
+12. Add `0,25 kg` on the Gula product with increment `0,5`: expect
+    `Kuantitas harus kelipatan 0,5 kg.` and no change to the line.
+13. Edit the `dus` unit price to `40.000` while a dus line sits in the cart:
+    D14 must show the amber repricing banner and keep the old row price until
+    `Konfirmasi total baru`. Capture it.
+14. Open the picker on a cart line that uses `dus` and confirm `Kosongkan` or
+    archiving is refused: go to D08 and try `Arsipkan satuan` for `dus` while
+    that line exists. Expect `Satuan ini masih dipakai di keranjang.` Capture
+    it, then empty the cart and archive the unit.
+15. After archiving, D14 must not offer `dus` in the picker for that product,
+    and the old receipt from step 10 must still read `1 dus` at the old price.
+    Capture both.
+16. Base unit lock: on a product with a sale, open D08 and confirm the note
+    `Satuan dasar terkunci karena produk sudah punya riwayat stok.` and that
+    D07's `Satuan dasar` and `Kelipatan jual` fields are disabled. Capture it.
+17. Scan flow: scan the base barcode for a product with two units. One scan must
+    add one base increment (not one box) and the row must still offer the
+    picker. Capture the added banner and the row.
+18. Set Larger Text to a large size and capture D08 with three units, D09 with
+    the preview, and D14 with a dus row and the picker open. Nothing may clip.
+
+## 14. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -427,6 +491,14 @@ also covered by Linux tests, but only the device proves the screens.
   the Penjualan list, the receipt after a relaunch, the old shop name after a
   rename, the old line price after a reprice, a zero-total receipt, the refused
   increment change with a cart line, and the large-text receipt.
+- Screenshots for LR-3.2: D08 with the `1 dus = 40 bungkus` preview and unit
+  list, the duplicate-label and zero-factor errors, the refused unit switch,
+  D14 with a dus row and the picker open, the two-line cart on two units, D08
+  after the sale showing `−42` and `58`, the `0,5 kg` sale and receipt, the
+  two-line fractional fixture with discount and PPN, the repricing banner after
+  a unit price edit, the refused archive and the archived unit disappearing
+  from the picker, the locked base unit in D07/D08, a scanned sale, and the
+  large-text shots from step 18.
 - Screenshots for LR-3.1: D03 with PPN off, D22 `Penjualan dan struk` off and
   on, the invalid PPN rate message, D15 with the `%` preview of the fixture, D14
   with the discount and PPN rows and the total, D15 with the `Rp` preview of the

@@ -41,7 +41,7 @@ public enum ProductValidator {
     public static func normalizedUnitLabel(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            throw StoreError.invalidValue("Satuan dasar wajib diisi.")
+            throw StoreError.invalidValue("Nama satuan wajib diisi.")
         }
         guard trimmed.count <= maximumUnitLabelLength else {
             throw StoreError.invalidValue("Satuan maksimal \(maximumUnitLabelLength) karakter.")
@@ -87,6 +87,33 @@ public enum ProductValidator {
             throw StoreError.invalidValue("Barcode tidak boleh mengandung spasi.")
         }
         return trimmed
+    }
+
+    /// Values for a new or edited alternative unit (D09).
+    public static func normalizedUnit(_ draft: UnitDraft) throws -> NormalizedUnit {
+        let label = try normalizedUnitLabel(draft.label)
+        let factor = draft.factor.thousandths
+        guard factor > 0 else {
+            throw StoreError.invalidValue("Faktor satuan harus lebih dari nol.")
+        }
+        guard factor != 1_000 else {
+            throw StoreError.invalidValue(
+                "Faktor 1 sama dengan satuan dasar. Isi jumlah satuan dasar per satu satuan ini."
+            )
+        }
+        guard factor <= Quantity.maximumMagnitude else {
+            throw StoreError.invalidValue("Faktor satuan terlalu besar.")
+        }
+        if let price = draft.sellingPriceRupiah, price < 0 {
+            throw StoreError.invalidValue("Harga satuan tidak boleh negatif.")
+        }
+        return NormalizedUnit(
+            id: draft.id ?? UUID(),
+            label: label,
+            factor: Quantity(thousandths: factor),
+            sellingPriceRupiah: draft.sellingPriceRupiah,
+            barcode: try normalizedBarcode(draft.barcode)
+        )
     }
 
     /// Opening balance is optional; a zero quantity with no cost stores no
