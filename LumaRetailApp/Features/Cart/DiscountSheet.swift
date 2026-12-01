@@ -264,6 +264,7 @@ struct DiscountSheetView: View {
                             }
                         }
                     }
+                    .accessibilityIdentifier("discount-save")
                     .disabled(model.isSaving || preview.errorText != nil)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
@@ -297,6 +298,7 @@ struct DiscountSheetView: View {
         }
         .pickerStyle(.segmented)
         .accessibilityLabel("Jenis diskon")
+        .accessibilityIdentifier("discount-kind")
     }
 
     private var field: some View {
@@ -307,6 +309,7 @@ struct DiscountSheetView: View {
             TextField(model.kind.placeholder, text: $model.text)
                 .font(LumaTheme.body.weight(.semibold).monospacedDigit())
                 .keyboardType(model.kind == .amount ? .numberPad : .decimalPad)
+                .accessibilityIdentifier("discount-amount")
                 .focused($fieldFocused)
                 .padding(12)
                 .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: 12))
@@ -364,5 +367,6 @@ struct DiscountSheetView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .accessibilityIdentifier("discount-preview")
     }
 }

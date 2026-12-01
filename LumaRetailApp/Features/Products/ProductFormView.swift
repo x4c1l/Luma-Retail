@@ -96,6 +96,7 @@ struct ProductFormView: View {
                         TextField("Contoh: Kopi Bubuk", text: $name)
                             .textInputAutocapitalization(.words)
                             .submitLabel(.next)
+                            .accessibilityIdentifier("product-form-name")
                     }
 
                     labeledField(
@@ -104,6 +105,7 @@ struct ProductFormView: View {
                     ) {
                         TextField("Contoh: 25000", text: $priceText)
                             .keyboardType(.numberPad)
+                            .accessibilityIdentifier("product-form-price")
                     }
 
                     labeledField(
@@ -224,6 +226,7 @@ struct ProductFormView: View {
                         ProgressView()
                     } else {
                         Button("Simpan") { save() }
+                            .accessibilityIdentifier("product-form-save")
                     }
                 }
             }

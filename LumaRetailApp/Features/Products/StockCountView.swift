@@ -49,6 +49,7 @@ struct StockCountView: View {
                                 .foregroundStyle(
                                     systemBalance.isNegative ? LumaTheme.amber : LumaTheme.ink
                                 )
+                                .accessibilityIdentifier("stock-count-system")
                         } else {
                             ProgressView()
                         }
@@ -57,6 +58,7 @@ struct StockCountView: View {
                     labeledField("Hasil hitung", helper: "Satuan dasar, nol atau lebih.") {
                         TextField("Contoh: 8", text: $countedText)
                             .keyboardType(.decimalPad)
+                            .accessibilityIdentifier("stock-count-field")
                     }
 
                     differenceRow
@@ -68,6 +70,7 @@ struct StockCountView: View {
                     labeledField("Alasan", helper: "Wajib, untuk riwayat stok.") {
                         TextField("Contoh: barang rusak", text: $reasonText, axis: .vertical)
                             .lineLimit(2...4)
+                            .accessibilityIdentifier("stock-count-reason")
                     }
                 } header: {
                     Text("Alasan koreksi")
@@ -87,6 +90,7 @@ struct StockCountView: View {
                         ProgressView()
                     } else {
                         Button("Simpan") { save() }
+                            .accessibilityIdentifier("stock-count-save")
                     }
                 }
             }
@@ -107,6 +111,7 @@ struct StockCountView: View {
                     .foregroundStyle(difference.isZero ? LumaTheme.ink.opacity(0.6) : LumaTheme.amber)
             }
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("stock-count-difference")
         }
     }
 

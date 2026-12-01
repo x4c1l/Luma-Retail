@@ -91,6 +91,7 @@ struct PaymentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(LumaTheme.forest)
+                .accessibilityIdentifier("payment-save")
                 .disabled(!model.canSave)
 
                 Text("Penyimpanan berjalan lokal. Kalau gagal, keranjang tetap utuh dan bisa dicoba lagi.")
@@ -178,6 +179,7 @@ struct PaymentView: View {
             .pickerStyle(.segmented)
             .disabled(model.isBusy)
             .accessibilityLabel("Metode pembayaran")
+            .accessibilityIdentifier("payment-method")
 
             switch model.method {
             case .cash:
@@ -236,6 +238,7 @@ struct PaymentView: View {
                 .multilineTextAlignment(.center)
 
             Button("Lihat struk") { showReceipt = true }
+                .accessibilityIdentifier("payment-open-receipt")
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget + 4)
                 .buttonStyle(.borderedProminent)

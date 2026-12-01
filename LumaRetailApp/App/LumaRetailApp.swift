@@ -10,6 +10,8 @@ struct LumaRetailApp: App {
 
     init() {
         #if DEBUG
+        // UI test harness (ci/e2e): start the flow from a clean store.
+        UITestStoreReset.applyIfRequested()
         if let requested = ScreenshotScreen.requested() {
             // The owner database is never opened on a screenshot launch: the
             // harness seeds its own throwaway store.

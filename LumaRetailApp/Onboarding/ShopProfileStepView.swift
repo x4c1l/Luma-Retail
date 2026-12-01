@@ -28,6 +28,7 @@ struct ShopProfileStepView: View {
                         .textInputAutocapitalization(.words)
                         .submitLabel(.next)
                         .onSubmit { focusedField = .phone }
+                        .accessibilityIdentifier("shop-name")
                 }
 
                 field(
@@ -60,6 +61,7 @@ struct ShopProfileStepView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(LumaTheme.forest)
+            .accessibilityIdentifier("shop-next")
             .padding(24)
             .background(LumaTheme.paper)
         }

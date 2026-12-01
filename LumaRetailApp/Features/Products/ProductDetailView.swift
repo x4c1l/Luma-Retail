@@ -167,6 +167,7 @@ struct ProductDetailView: View {
                 Text(product.name)
                     .font(LumaTheme.sectionTitle)
                     .foregroundStyle(LumaTheme.ink)
+                    .accessibilityIdentifier("product-detail-name")
                 Spacer(minLength: 8)
                 if !product.isActive {
                     Text("Diarsipkan")
@@ -197,6 +198,7 @@ struct ProductDetailView: View {
                         .foregroundStyle(
                             product.balance.isNegative ? LumaTheme.amber : LumaTheme.ink
                         )
+                        .accessibilityIdentifier("product-detail-balance")
                 }
             }
 

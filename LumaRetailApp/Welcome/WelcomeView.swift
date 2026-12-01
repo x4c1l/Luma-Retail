@@ -28,6 +28,7 @@ struct WelcomeView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(LumaTheme.forest)
+                .accessibilityIdentifier("welcome-start")
 
                 Button(action: {}) {
                     Text("Pulihkan cadangan")
