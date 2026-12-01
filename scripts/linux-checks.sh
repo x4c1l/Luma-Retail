@@ -23,6 +23,43 @@ fi
 echo "== swift --version"
 swift --version
 
+echo "== SwiftUI imports in LumaRetailApp"
+# swiftc -parse does not resolve imports, so a file that uses SwiftUI without
+# importing it parses cleanly here and only fails in Xcode (run 3 attempt 2:
+# DiscountSheet.swift). Fail locally instead of on the runner.
+swiftui_markers=(
+    ': View'
+    'some View'
+    '@ObservedObject'
+    '@StateObject'
+    '@Environment('
+    '@FocusState'
+    '@State '
+    'ViewModifier'
+    'NavigationStack'
+    'VStack'
+    'HStack'
+    'Button('
+)
+missing_swiftui_import=0
+while IFS= read -r file; do
+    if grep -qE '^[[:space:]]*import SwiftUI[[:space:]]*$' "$file"; then
+        continue
+    fi
+    for marker in "${swiftui_markers[@]}"; do
+        if grep -qF -- "$marker" "$file"; then
+            echo "missing import SwiftUI: $file uses '$marker'" >&2
+            missing_swiftui_import=1
+            break
+        fi
+    done
+done < <(find "$root/LumaRetailApp" -name '*.swift' | sort)
+if [[ "$missing_swiftui_import" -ne 0 ]]; then
+    echo "SwiftUI import guard failed: add 'import SwiftUI' to each file listed above" >&2
+    exit 1
+fi
+echo "SwiftUI imports ok"
+
 echo "== swiftc -parse LumaRetailApp"
 while IFS= read -r file; do
     swiftc -parse "$file"

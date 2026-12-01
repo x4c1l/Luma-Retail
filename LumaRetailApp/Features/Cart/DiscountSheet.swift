@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import LumaDomain
 import LumaStore
+import SwiftUI
 
 /// D15 Diskon state: one Rp/% choice, one numeric field, a live preview and the
 /// clear action.
