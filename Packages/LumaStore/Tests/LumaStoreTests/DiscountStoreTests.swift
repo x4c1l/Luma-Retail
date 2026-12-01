@@ -664,6 +664,118 @@ final class DiscountStoreTests: XCTestCase {
         _ = plainDatabase
         _ = database
     }
+
+    // MARK: - Audit notes from LR-3.1
+
+    /// The exact-boundary case from the LR-3.1 QA probe, now permanent: a
+    /// nominal discount equal to the new subtotal still fits, so it survives and
+    /// nothing is reported to the cashier.
+    func testAnAmountDiscountEqualToTheSubtotalSurvivesAQuantityDrop() async throws {
+        let (database, store, product) = try await makeStore(ppnRateBasisPoints: 0)
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 2_000)
+        let discounted = try await store.setCartDiscount(.amount(money(10_000)))
+        let lineID = try XCTUnwrap(discounted.lines.first?.id)
+
+        // Rp20.000 down to Rp10.000, and the discount is exactly Rp10.000.
+        let kept = try await store.setCartLineQuantity(
+            lineID: lineID,
+            quantityThousandths: 1_000
+        )
+        XCTAssertEqual(kept.subtotal, money(10_000))
+        XCTAssertEqual(kept.discount, .amount(money(10_000)))
+        XCTAssertEqual(kept.total, .zero)
+        XCTAssertFalse(kept.discountDropped)
+
+        let reread = try await store.currentCart()
+        XCTAssertEqual(reread.discount, .amount(money(10_000)))
+        await store.close()
+        _ = database
+    }
+
+    /// A v6 database upgraded to v7 keeps its sale and gains the sale-side
+    /// trigger, so a later total rewrite cannot desynchronize the pair.
+    ///
+    /// The migration lands on v7 with exactly three triggers; opening the store
+    /// afterwards completes v8, which is why the final version is also asserted.
+    func testUpgradeFromVersionSixAddsTheSaleSideTriggerAndKeepsTheSale() async throws {
+        let database = try makeTestDatabase()
+        let saleID = try makeVersionSixSale(database)
+
+        let upgrade = try database.rawConnection()
+        defer { upgrade.close() }
+        try applyMigrations(upgrade, upTo: 6)
+        XCTAssertEqual(try upgrade.scalarInt("PRAGMA user_version"), 6)
+        XCTAssertEqual(try triggerNames(upgrade), [
+            "payment_amount_matches_sale_insert",
+            "payment_amount_matches_sale_update"
+        ])
+
+        // Getting to v7 is what adds the third trigger.
+        try applyMigrations(upgrade, upTo: 7)
+        XCTAssertEqual(try upgrade.scalarInt("PRAGMA user_version"), 7)
+        XCTAssertEqual(try triggerNames(upgrade), [
+            "payment_amount_matches_sale_insert",
+            "payment_amount_matches_sale_update",
+            "sale_total_matches_payment_update"
+        ])
+        XCTAssertEqual(try upgrade.scalarText("PRAGMA integrity_check") ?? "", "ok")
+
+        // The old sale is untouched by the upgrade.
+        XCTAssertEqual(try upgrade.scalarInt("SELECT total_rupiah FROM sale"), 30_000)
+        XCTAssertEqual(try upgrade.scalarInt("SELECT amount_rupiah FROM payment"), 30_000)
+
+        // And the sale side now refuses a total that disagrees with the payment.
+        do {
+            try upgrade.execute("UPDATE sale SET total_rupiah = 31000")
+            XCTFail("a sale total other than the payment must be rejected")
+        } catch let error as StoreError {
+            guard case .sqlite(_, let message) = error else {
+                return XCTFail("unexpected error \(error)")
+            }
+            XCTAssertTrue(
+                message.contains("sale total must equal payment amount"),
+                "unexpected message \(message)"
+            )
+        }
+
+        // Opening the store finishes the remaining migration.
+        let store = try database.open()
+        let finalVersion = try await store.currentSchemaVersion()
+        XCTAssertEqual(finalVersion, Migration.latestVersion)
+        let storedSale = try await store.sale(id: saleID)
+        XCTAssertEqual(storedSale?.total, money(30_000))
+        XCTAssertEqual(storedSale?.payment.amount, money(30_000))
+        await store.close()
+    }
+
+    /// The other LR-3.1 probe case: a zero sale without a payment row may still
+    /// be corrected, while a zero payment row keeps the guard in force.
+    func testAZeroSaleWithoutAPaymentRowCanStillBeUpdated() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 1_000)
+        _ = try await store.setCartDiscount(.percent(basisPoints: 10_000))
+        let sale = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: nil))
+        XCTAssertEqual(sale.total, .zero)
+        await store.close()
+
+        let connection = try database.rawConnection()
+        defer { connection.close() }
+        try LumaStore.configure(connection)
+
+        // With the zero payment row present the sale side stays guarded.
+        do {
+            try connection.execute("UPDATE sale SET total_rupiah = 500")
+            XCTFail("a total change must be rejected while a payment row exists")
+        } catch {
+            // Expected: the trigger compares against the stored zero payment.
+        }
+
+        // A sale with no payment row at all is no longer guarded.
+        try connection.execute("DELETE FROM payment")
+        try connection.execute("UPDATE sale SET total_rupiah = 500")
+        XCTAssertEqual(try connection.scalarInt("SELECT total_rupiah FROM sale"), 500)
+        XCTAssertEqual(try connection.scalarText("PRAGMA integrity_check") ?? "", "ok")
+    }
 }
 
 private extension DiscountStoreTests {
@@ -722,6 +834,30 @@ private extension DiscountStoreTests {
             ) VALUES ('\(UUID().uuidString)', '\(saleID.uuidString)', 'cash', 30000, 1, NULL)
             """)
         return saleID
+    }
+
+    /// A schema v6 database with one paid sale: the v5 fixture with the v6
+    /// migration applied over it, so the discount and PPN backfill runs for real.
+    func makeVersionSixSale(_ database: TestDatabase) throws -> UUID {
+        let saleID = try makeVersionFiveSale(database)
+        let connection = try database.rawConnection()
+        defer { connection.close() }
+        try applyMigrations(connection, upTo: 6)
+        return saleID
+    }
+
+    /// Trigger names in a database, sorted, for the payment-guard assertions.
+    func triggerNames(_ connection: SQLiteConnection) throws -> [String] {
+        let statement = try connection.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name"
+        )
+        var names: [String] = []
+        while try statement.step() {
+            if let name = statement.columnText(0) {
+                names.append(name)
+            }
+        }
+        return names
     }
 
     func applyMigrations(_ connection: SQLiteConnection, upTo version: Int32) throws {

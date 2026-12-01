@@ -65,9 +65,12 @@ it uses only the SQLite3 C API and Foundation.
   `tax_rate_basis_points`, `tax_base_rupiah`, `tax_amount_rupiah`),
   `allocated_discount_rupiah` to `sale_line`, and the pending selection plus the
   PPN snapshot to `cart_draft`. Sales written before v6 migrate with zero
-  discount, PPN off and `tax_base_rupiah = subtotal_rupiah`. Two triggers abort
-  any write where `payment.amount_rupiah` differs from `sale.total_rupiah`, so a
-  direct writer or a later import cannot settle a sale with another amount.
+  discount, PPN off and `tax_base_rupiah = subtotal_rupiah`. Three triggers keep
+  `payment.amount_rupiah` equal to `sale.total_rupiah`:
+  `payment_amount_matches_sale_insert` and `payment_amount_matches_sale_update`
+  from v6 guard the payment side, and `sale_total_matches_payment_update` from
+  v7 guards the sale side, so a direct writer or a later import cannot settle a
+  sale with another amount from either direction.
   `confirmCartPricing` is the only path that moves an open cart onto new prices
   or a new setting, and only after the owner asked for it.
 - `BarcodeStore.matchBarcode` resolves a scanned or typed code to an active
