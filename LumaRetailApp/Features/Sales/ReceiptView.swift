@@ -4,9 +4,11 @@ import LumaStore
 
 /// D17 Struk: a saved sale rendered from its snapshots only.
 ///
-/// Printing is not wired yet; the button is present but disabled and says so.
-/// Closing hands control back to the caller: from D16 it ends the sale, from
-/// D20 it returns to the list. There is no next-sale shortcut.
+/// The body is `ReceiptDocument`, shared with D18, so a void shows the same
+/// **Batal** marker in both places. Printing is not wired yet; the button is
+/// present but disabled and says so. Closing hands control back to the caller:
+/// from D16 it ends the sale, from D20 it returns to the list. There is no
+/// next-sale shortcut.
 struct ReceiptView: View {
     @StateObject private var model: ReceiptModel
 
@@ -46,123 +48,11 @@ struct ReceiptView: View {
     private func receipt(_ sale: Sale) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                header(sale)
+                ReceiptDocument(sale: sale)
 
-                VStack(spacing: 12) {
-                    ForEach(sale.lines) { line in
-                        lineRow(line)
-                    }
-                }
-
-                Divider()
-
-                totals(sale)
                 actions
             }
             .padding(16)
-        }
-    }
-
-    private func header(_ sale: Sale) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(sale.shopName)
-                .font(LumaTheme.sectionTitle)
-                .foregroundStyle(LumaTheme.ink)
-
-            Text(sale.reference)
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(LumaTheme.ink)
-                .textSelection(.enabled)
-
-            Text(ProductFormat.date(sale.occurredAt))
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-
-            if sale.status == .voided {
-                Text("DIBATALKAN")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(LumaTheme.paper)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(LumaTheme.amber, in: Capsule())
-                    .padding(.top, 4)
-                    .accessibilityLabel("Struk dibatalkan")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-    }
-
-    private func lineRow(_ line: SaleLine) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(line.productName)
-                    .font(LumaTheme.body.weight(.semibold))
-                    .foregroundStyle(LumaTheme.ink)
-                Spacer(minLength: 8)
-                Text(MoneyDisplay.rupiah(line.lineGross))
-                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink)
-            }
-
-            Text("\(line.displayQuantity.displayText) \(line.unitLabel) × \(MoneyDisplay.rupiah(line.unitPrice))")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func totals(_ sale: Sale) -> some View {
-        VStack(spacing: 8) {
-            amountRow("Subtotal", value: sale.subtotal)
-            if sale.hasDiscount {
-                amountRow(discountLabel(sale), value: Money(rupiah: -sale.discountAmount.rupiah))
-            }
-            if sale.hasTax {
-                amountRow(
-                    "PPN (\(PercentText.text(basisPoints: sale.taxRateBasisPoints))%)",
-                    value: sale.taxAmount
-                )
-            }
-            amountRow("Total", value: sale.total, emphasized: true)
-            HStack {
-                Text("Metode pembayaran")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
-                Spacer(minLength: 8)
-                Text(sale.payment.method?.displayName ?? "Tanpa pembayaran")
-                    .font(LumaTheme.body.weight(.semibold))
-                    .foregroundStyle(LumaTheme.ink)
-            }
-        }
-    }
-
-    /// `Diskon` for a nominal choice, `Diskon 10%` for a percentage.
-    private func discountLabel(_ sale: Sale) -> String {
-        switch sale.discount {
-        case .none:
-            return "Diskon"
-        case .amount:
-            return "Diskon"
-        case .percent(let basisPoints):
-            return "Diskon \(PercentText.text(basisPoints: basisPoints))%"
-        }
-    }
-
-    private func amountRow(
-        _ label: String,
-        value: Money,
-        emphasized: Bool = false
-    ) -> some View {
-        HStack {
-            Text(label)
-                .font(emphasized ? LumaTheme.body.weight(.semibold) : LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(emphasized ? 1 : 0.7))
-            Spacer(minLength: 8)
-            Text(MoneyDisplay.rupiah(value))
-                .font((emphasized ? Font.body.weight(.semibold) : Font.body).monospacedDigit())
-                .foregroundStyle(LumaTheme.ink)
         }
     }
 

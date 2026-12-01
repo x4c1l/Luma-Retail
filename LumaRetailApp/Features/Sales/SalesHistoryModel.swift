@@ -2,9 +2,9 @@ import Combine
 import Foundation
 import LumaStore
 
-/// The Penjualan tab: newest committed sales, each row opening its receipt.
+/// The Penjualan tab: newest committed sales, each row opening its D18 detail.
 /// Period filters, totals and day grouping arrive in 4.1; this list only proves
-/// that a receipt can be reopened after a relaunch.
+/// that a receipt can be reopened after a relaunch and a paid sale cancelled.
 @MainActor
 final class SalesHistoryModel: ObservableObject {
     @Published private(set) var summaries: [SaleSummary] = []
@@ -46,5 +46,11 @@ final class SalesHistoryModel: ObservableObject {
 
     func receiptModel(for summary: SaleSummary) -> ReceiptModel {
         ReceiptModel(store: store, saleID: summary.id)
+    }
+
+    /// D18 for one row. The sheet reloads the list when it closes, because a
+    /// void changes the row's marker.
+    func detailModel(for summary: SaleSummary) -> SaleDetailModel {
+        SaleDetailModel(store: store, saleID: summary.id)
     }
 }

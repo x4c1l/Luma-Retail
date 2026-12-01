@@ -501,7 +501,9 @@ final class DiscountStoreTests: XCTestCase {
         let store = try database.open()
         let version = try await store.currentSchemaVersion()
         XCTAssertEqual(version, Migration.latestVersion)
-        XCTAssertEqual(version, 8)
+        // The v5 sale gained the v6 discount/PPN columns and then every later
+        // migration up to the current latest; v9 adds nothing to `sale` itself.
+        XCTAssertEqual(version, 9)
 
         let storedSale = try await store.sale(id: saleID)
         let migrated = try XCTUnwrap(storedSale)

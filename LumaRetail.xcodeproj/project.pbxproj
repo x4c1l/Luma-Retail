@@ -36,6 +36,9 @@
 		B20000000000000000000045 /* ProductFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000044 /* ProductFormat.swift */; };
 		B20000000000000000000068 /* UnitFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000069 /* UnitFormView.swift */; };
 		B2000000000000000000006E /* StockReceiptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006F /* StockReceiptView.swift */; };
+		B20000000000000000000072 /* ReceiptDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000073 /* ReceiptDocument.swift */; };
+		B20000000000000000000074 /* SaleDetailModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000075 /* SaleDetailModel.swift */; };
+		B20000000000000000000076 /* SaleDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000077 /* SaleDetailView.swift */; };
 		B20000000000000000000070 /* StockCountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000071 /* StockCountView.swift */; };
 		B2000000000000000000006A /* ScreenshotHook.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006B /* ScreenshotHook.swift */; };
 		B2000000000000000000006C /* ScreenshotHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006D /* ScreenshotHostView.swift */; };
@@ -77,6 +80,9 @@
 		B20000000000000000000044 /* ProductFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductFormat.swift; sourceTree = "<group>"; };
 		B20000000000000000000069 /* UnitFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/UnitFormView.swift; sourceTree = "<group>"; };
 		B2000000000000000000006F /* StockReceiptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/StockReceiptView.swift; sourceTree = "<group>"; };
+		B20000000000000000000073 /* ReceiptDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/ReceiptDocument.swift; sourceTree = "<group>"; };
+		B20000000000000000000075 /* SaleDetailModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SaleDetailModel.swift; sourceTree = "<group>"; };
+		B20000000000000000000077 /* SaleDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SaleDetailView.swift; sourceTree = "<group>"; };
 		B20000000000000000000071 /* StockCountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/StockCountView.swift; sourceTree = "<group>"; };
 		B2000000000000000000006B /* ScreenshotHook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ScreenshotHook.swift; sourceTree = "<group>"; };
 		B2000000000000000000006D /* ScreenshotHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/ScreenshotHostView.swift; sourceTree = "<group>"; };
@@ -131,6 +137,9 @@
 				B20000000000000000000051 /* SalesHistoryModel.swift */,
 				B20000000000000000000053 /* ReceiptModel.swift */,
 				B20000000000000000000055 /* ReceiptView.swift */,
+				B20000000000000000000073 /* ReceiptDocument.swift */,
+				B20000000000000000000075 /* SaleDetailModel.swift */,
+				B20000000000000000000077 /* SaleDetailView.swift */,
 				B20000000000000000000057 /* BarcodeSource.swift */,
 				B20000000000000000000059 /* BarcodeSourceAVFoundation.swift */,
 				B20000000000000000000061 /* ScanModel.swift */,
@@ -266,6 +275,9 @@
 				B20000000000000000000045 /* ProductFormat.swift in Sources */,
 				B20000000000000000000068 /* UnitFormView.swift in Sources */,
 				B2000000000000000000006E /* StockReceiptView.swift in Sources */,
+				B20000000000000000000072 /* ReceiptDocument.swift in Sources */,
+				B20000000000000000000074 /* SaleDetailModel.swift in Sources */,
+				B20000000000000000000076 /* SaleDetailView.swift in Sources */,
 				B20000000000000000000070 /* StockCountView.swift in Sources */,
 				B2000000000000000000006A /* ScreenshotHook.swift in Sources */,
 				B2000000000000000000006C /* ScreenshotHostView.swift in Sources */,

@@ -1,4 +1,4 @@
-# Xcode and iPhone verification (LR-1.4 to LR-3.3)
+# Xcode and iPhone verification (LR-1.4 to LR-3.4)
 
 The candidate was built, parsed and tested on Linux only. Nothing in this
 document has been executed on Apple hardware yet. Patra runs these steps on the
@@ -7,31 +7,32 @@ LR-1.4, section 8 covers the product catalog from LR-2.1, section 9 covers the
 local cart from LR-2.2, section 10 covers payment and checkout from LR-2.3,
 section 10 covers the saved receipt from LR-2.4, section 11 covers barcode
 scanning from LR-2.5, section 12 covers the discount and PPN flow from LR-3.1,
-section 13 covers units and fractional quantities from LR-3.2, and section 14
-covers goods receipt and stock count correction from LR-3.3.
+section 13 covers units and fractional quantities from LR-3.2, section 14
+covers goods receipt and stock count correction from LR-3.3, and section 15
+covers the full void from LR-3.4.
 
 Record the result of every numbered step, including failures. A failed step is
 useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-3-3` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-3-4` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of an earlier branch: LR-3.3 starts from the accepted LR-3.2 candidate at
-`14c3fe89fde07b58b2bdbe84a3f770b6e573fe64`, which sits on LR-3.1 at
-`957082e`, which itself sits on LR-2.5 at
-`77d3061dae6158dbd8d113ceae07da097f9b5838`.
+of an earlier branch: LR-3.4 starts from the accepted LR-3.3 candidate at
+`11c685698fc1b79118425511a535879cb96d986e`, which sits on LR-3.2 at
+`14c3fe89fde07b58b2bdbe84a3f770b6e573fe64`, which itself sits on LR-3.1 at
+`957082e`.
 
 Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-3-3.bundle HEAD foundation/lr-3-3
+git bundle create /tmp/luma-lr-3-4.bundle HEAD foundation/lr-3-4
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-3-3.bundle Luma-Retail
+git clone /path/to/luma-lr-3-4.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-3-3
+git switch foundation/lr-3-4
 ```
 
 Route B, after an approved push:
@@ -39,7 +40,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-3-3
+git switch foundation/lr-3-4
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -505,7 +506,51 @@ run as Linux tests; the device proves the two sheets and the history rows.
 11. Set Larger Text to a large size and capture D10, D11 and D08. Nothing may
     clip and the save button must stay reachable.
 
-## 15. Evidence to return
+## 15. Full void on the iPhone (LR-3.4)
+
+These steps carry the money risk of the story: the sale keeps every rupiah it
+was saved with, and only the status and the stock come back. The same numbers
+run as Linux tests; the device proves the two screens and the sheet.
+
+1. Fresh install, shop `Warung Bu Sari`, time zone `Asia/Jakarta`, PPN off.
+   Create `Kopi Bubuk` with base unit `bungkus` and price `10.000`, opening
+   stock `100`.
+2. Sell `3 bungkus` for cash. Note the reference and the total `Rp30.000` on
+   D17. Leave the Penjualan tab and open the row again: D18 must show
+   `Pembayaran Tunai`, `Dibayar Rp30.000`, `Total transaksi Rp30.000` and
+   `Stok kembali 3 bungkus Kopi Bubuk`. Capture D18.
+3. Change the balance before voiding: sell `20 bungkus` from the same product,
+   then open the first sale from the Penjualan list and tap
+   `Batalkan transaksi`. The confirmation must name `Total Rp30.000` and
+   `Stok kembali: 3 bungkus Kopi Bubuk`, and the cash note must say the money is
+   returned by the owner outside the app. Capture the sheet with the confirm
+   button disabled and no reason typed.
+4. Type the reason `Pembeli batal` and confirm. D18 must switch to
+   `Transaksi dibatalkan`, show the time and the reason, keep every original
+   amount, and hide the void button. Capture it.
+5. D08 for `Kopi Bubuk` must gain a `Pembatalan` movement of `+3` with saldo
+   before `77` and saldo sesudah `80`: the reversal uses the three bags of the
+   original sale, not the balance of today. The second sale stays untouched.
+   Capture D08.
+6. Back on the Penjualan tab the row must read `Batal` in amber and keep the
+   total `Rp30.000`. Capture D20. Open D17 through `Lihat struk`: the receipt
+   must show the `Batal` marker with the reason, and every original line and
+   total must still be readable. Capture D17.
+7. Idempotency cannot be produced by tapping twice, because the button is gone
+   after the first void. It is covered by
+   `testARepeatedOperationKeyReturnsTheRecordedVoid` and
+   `testASecondVoidWithADifferentKeyIsRejected`; record that reason.
+8. Zero-total sale: sell `1 bungkus` with a `100%` discount, no payment method,
+   save, then void it. D18 must void it and D08 must return the stock. Capture
+   both.
+9. Empty reason: open another paid sale, tap `Batalkan transaksi`, clear the
+   field, and confirm the button stays disabled. Capture the sheet.
+10. Relaunch the app and reopen the voided sale. The `Batal` marker, the reason
+    and the original total must survive. Capture it.
+11. Set Larger Text to a large size and capture D18 and the confirmation sheet.
+    Nothing may clip and the confirm button must stay reachable.
+
+## 16. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -560,6 +605,12 @@ run as Linux tests; the device proves the two sheets and the history rows.
   stok` row, D06 and D08 with `Stok minus`, D08 after the negative balance is
   closed, D11 with a zero difference and the unchanged history, D08 for the
   archived product with history, and the large-text D10, D11 and D08.
+- Screenshots for LR-3.4: D18 with the payment and stock facts, the
+  confirmation sheet with the confirm button disabled, D18 after the void, the
+  `Pembatalan` movement in D08 with `+3` against the changed balance, D20 with
+  the `Batal` row, D17 with the marker and the original values, the zero-total
+  void, the sheet with a cleared reason, the voided sale after a relaunch, and
+  the large-text D18 and confirmation sheet.
 - Any manual fix applied, as a diff, plus the reason.
 
 Send the evidence to Miles for a fresh handoff. Do not push, merge or deploy.

@@ -1,10 +1,12 @@
 import SwiftUI
 import LumaStore
 
-/// D20 Penjualan: the newest saved sales, each opening its D17 receipt.
+/// D20 Penjualan: the newest saved sales, each opening its D18 detail, which
+/// carries the stored receipt and the full-void action.
 ///
-/// This is the entry point that proves a receipt survives a relaunch. Period
-/// filters, summaries and day grouping arrive in 4.1.
+/// This is the entry point that proves a receipt survives a relaunch and that a
+/// paid sale can be cancelled. Period filters, summaries and day grouping
+/// arrive in 4.1.
 struct SalesView: View {
     let cart: CartModel
     @ObservedObject var sales: SalesHistoryModel
@@ -38,9 +40,13 @@ struct SalesView: View {
             }) {
                 CartView(model: cart, catalog: catalog, scanner: scanner)
             }
-            .sheet(item: $selected) { summary in
-                ReceiptView(
-                    model: sales.receiptModel(for: summary),
+            .sheet(item: $selected, onDismiss: {
+                // A void changes the row marker, so the list is re-read when the
+                // detail sheet closes.
+                Task { await sales.load() }
+            }) { summary in
+                SaleDetailView(
+                    model: sales.detailModel(for: summary),
                     onDone: { selected = nil }
                 )
             }
@@ -129,7 +135,7 @@ private struct SaleRow: View {
                     .font(LumaTheme.body.weight(.semibold).monospacedDigit())
                     .foregroundStyle(LumaTheme.ink)
                 if summary.status == .voided {
-                    Text("Dibatalkan")
+                    Text("Batal")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(LumaTheme.amber)
                 }

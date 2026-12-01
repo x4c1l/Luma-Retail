@@ -14,7 +14,8 @@ public enum PaymentMethod: String, CaseIterable, Equatable, Sendable {
     }
 }
 
-/// Paid or reversed. Voiding arrives in a later story.
+/// Paid or fully voided. A void is recorded in `sale_void` and flips this
+/// status; the sale and its payment row stay as the audit trail (SAL-06).
 public enum SaleStatus: String, Equatable, Sendable {
     case paid
     case voided
@@ -148,6 +149,8 @@ public struct Sale: Equatable, Sendable, Identifiable {
     public var receiptFooter: String
     public var lines: [SaleLine]
     public var payment: Payment
+    /// The recorded void, or `nil` while the sale is paid.
+    public var void: SaleVoid?
 
     public init(
         id: UUID,
@@ -167,7 +170,8 @@ public struct Sale: Equatable, Sendable, Identifiable {
         receiptHeader: String,
         receiptFooter: String,
         lines: [SaleLine],
-        payment: Payment
+        payment: Payment,
+        void: SaleVoid? = nil
     ) {
         self.id = id
         self.reference = reference
@@ -187,6 +191,7 @@ public struct Sale: Equatable, Sendable, Identifiable {
         self.receiptFooter = receiptFooter
         self.lines = lines
         self.payment = payment
+        self.void = void
     }
 }
 
@@ -194,6 +199,11 @@ extension Sale {
     /// True only when a discount stood on this sale (D17 shows the row then).
     public var hasDiscount: Bool {
         discountAmount.rupiah > 0
+    }
+
+    /// True once the sale was fully voided (D17 and D20 show the marker then).
+    public var isVoided: Bool {
+        status == .voided
     }
 
     /// True only when PPN stood on this sale (D17 shows the row then).
@@ -230,6 +240,43 @@ public struct SaleSummary: Equatable, Sendable, Identifiable {
     }
 }
 
+/// One recorded full void of a paid sale (SAL-06).
+///
+/// The sale keeps its original money, lines and payment; this row is the audit
+/// note that says who cancelled it, why and when. One row per sale, and one row
+/// per operation key, so a retried request returns the record instead of voiding
+/// twice.
+public struct SaleVoid: Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var saleID: UUID
+    /// Idempotency key supplied by the void screen.
+    public var operationKey: UUID
+    /// Why the owner cancelled it. Trimmed, never empty.
+    public var reason: String
+    /// When the void was recorded.
+    public var voidedAt: Date
+    /// Store-local posting date of the void, `yyyy-MM-dd`. Separate from the
+    /// sale's own `businessDate` so a void the next morning is not booked into
+    /// yesterday.
+    public var businessDate: String
+
+    public init(
+        id: UUID,
+        saleID: UUID,
+        operationKey: UUID,
+        reason: String,
+        voidedAt: Date,
+        businessDate: String
+    ) {
+        self.id = id
+        self.saleID = saleID
+        self.operationKey = operationKey
+        self.reason = reason
+        self.voidedAt = voidedAt
+        self.businessDate = businessDate
+    }
+}
+
 /// One checkout attempt. Reuse the same `checkoutID` for a retry so a commit
 /// that already happened is returned instead of repeated.
 public struct CheckoutRequest: Equatable, Sendable {
@@ -247,5 +294,30 @@ public struct CheckoutRequest: Equatable, Sendable {
         self.checkoutID = checkoutID
         self.method = method
         self.confirmedAt = confirmedAt
+    }
+}
+
+/// One full-void attempt (SAL-06, D18).
+///
+/// Reuse the same `operationKey` for a retry so a void that already committed
+/// comes back as the recorded void instead of a second cancellation.
+public struct VoidSaleRequest: Equatable, Sendable {
+    public var saleID: UUID
+    public var operationKey: UUID
+    /// Why the owner cancels. Required after trimming.
+    public var reason: String
+    /// When the void happened. `nil` means now.
+    public var voidedAt: Date?
+
+    public init(
+        saleID: UUID,
+        operationKey: UUID,
+        reason: String,
+        voidedAt: Date? = nil
+    ) {
+        self.saleID = saleID
+        self.operationKey = operationKey
+        self.reason = reason
+        self.voidedAt = voidedAt
     }
 }

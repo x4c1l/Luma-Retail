@@ -127,6 +127,145 @@ extension LumaStore {
         }
     }
 
+    // MARK: - SAL-06 full void
+
+    /// Cancels one paid sale without touching its money.
+    ///
+    /// One `BEGIN IMMEDIATE` covers the status check, the void row, every
+    /// reversed stock movement and the status flip, so a throw leaves the sale
+    /// paid with no partial cancellation behind. Money columns and the payment
+    /// row are never updated: the payment triggers from 3.1 would refuse a
+    /// total rewrite anyway, and a void is a status change, not a repricing.
+    public func voidSale(_ request: VoidSaleRequest) async throws -> Sale {
+        try connection.withWriteTransaction {
+            guard let sale = try Self.readSale(
+                id: request.saleID,
+                connection: connection
+            ) else {
+                throw StoreError.saleNotFound
+            }
+
+            // A retry of the same intent: hand back what is already recorded
+            // instead of voiding a second time. A different key on an already
+            // voided sale is a real second cancellation and is refused.
+            if let recorded = sale.void {
+                guard recorded.operationKey == request.operationKey else {
+                    throw StoreError.saleAlreadyVoided
+                }
+                return sale
+            }
+            guard sale.status == .paid else {
+                throw StoreError.saleAlreadyVoided
+            }
+
+            let reason = try ProductValidator.normalizedReason(request.reason)
+            let now = Date()
+            let voidedAt = request.voidedAt ?? now
+            // The void has its own posting date. A sale from last night voided
+            // this morning belongs to this morning, in the shop's time zone.
+            let businessDate = Self.businessDate(
+                for: voidedAt,
+                timeZoneIdentifier: try shopTimeZoneIdentifier(
+                    shopID: try shopIdentifier(forSaleID: sale.id)
+                )
+            )
+
+            try insertVoid(
+                saleID: sale.id,
+                operationKey: request.operationKey,
+                reason: reason,
+                voidedAt: voidedAt,
+                businessDate: businessDate
+            )
+            try reverseSaleStock(sale: sale, reason: reason, voidedAt: voidedAt, now: now)
+
+            let mark = try connection.prepare(
+                "UPDATE sale SET status = 'voided' WHERE id = ? AND status = 'paid'"
+            )
+            try mark.bindText(sale.id.uuidString, at: 1)
+            try mark.run()
+            guard mark.changes == 1 else {
+                throw StoreError.saleAlreadyVoided
+            }
+
+            guard let committed = try Self.readSale(
+                id: sale.id,
+                connection: connection
+            ) else {
+                throw StoreError.invalidValue("Pembatalan tersimpan tetapi gagal dibaca.")
+            }
+            return committed
+        }
+    }
+
+    private func insertVoid(
+        saleID: UUID,
+        operationKey: UUID,
+        reason: String,
+        voidedAt: Date,
+        businessDate: String
+    ) throws {
+        let statement = try connection.prepare("""
+            INSERT INTO sale_void (
+                id, sale_id, operation_key, reason, voided_at_ms, business_date
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """)
+        try statement.bindText(UUID().uuidString, at: 1)
+        try statement.bindText(saleID.uuidString, at: 2)
+        try statement.bindText(operationKey.uuidString, at: 3)
+        try statement.bindText(reason, at: 4)
+        try statement.bindInt64(voidedAt.epochMilliseconds, at: 5)
+        try statement.bindText(businessDate, at: 6)
+        try statement.run()
+    }
+
+    /// Posts one `void` movement per original sale movement.
+    ///
+    /// The quantity comes from the movement that was booked, never from the
+    /// balance of today: another sale in between must not change how much comes
+    /// back. `source_reference` points at the reversed movement, so the pair
+    /// stays recognisable even when the same product appears on several sales.
+    private func reverseSaleStock(
+        sale: Sale,
+        reason: String,
+        voidedAt: Date,
+        now: Date
+    ) throws {
+        let statement = try connection.prepare("""
+            SELECT id, product_id, quantity_delta_thousandths
+            FROM stock_movement
+            WHERE kind = 'sale' AND source_reference = ?
+            ORDER BY event_at_ms, id
+            """)
+        try statement.bindText(sale.reference, at: 1)
+
+        var originals: [(id: UUID, productID: UUID, deltaThousandths: Int64)] = []
+        while try statement.step() {
+            guard let rawID = statement.columnText(0),
+                  let movementID = UUID(uuidString: rawID),
+                  let rawProduct = statement.columnText(1),
+                  let productID = UUID(uuidString: rawProduct) else {
+                continue
+            }
+            originals.append((movementID, productID, statement.columnInt64(2)))
+        }
+
+        for original in originals {
+            _ = try StockWriter.apply(
+                connection,
+                productID: original.productID,
+                kind: .void,
+                deltaThousandths: -original.deltaThousandths,
+                eventAt: voidedAt,
+                writtenAt: now,
+                unitCostRupiah: nil,
+                supplier: nil,
+                reason: reason,
+                sourceReference: original.id.uuidString
+            )
+        }
+    }
+
     // MARK: - Writes
 
     private func insertSale(
@@ -301,9 +440,11 @@ extension LumaStore {
                    s.shop_name, s.receipt_header, s.receipt_footer,
                    p.id, p.method, p.amount_rupiah, p.occurred_at_ms, p.confirmed_at_ms,
                    s.discount_type, s.discount_value, s.discount_amount_rupiah,
-                   s.tax_rate_basis_points, s.tax_base_rupiah, s.tax_amount_rupiah
+                   s.tax_rate_basis_points, s.tax_base_rupiah, s.tax_amount_rupiah,
+                   v.id, v.operation_key, v.reason, v.voided_at_ms, v.business_date
             FROM sale s
             JOIN payment p ON p.sale_id = s.id
+            LEFT JOIN sale_void v ON v.sale_id = s.id
             WHERE s.id = ?
             """)
         try head.bindText(id.uuidString, at: 1)
@@ -354,6 +495,25 @@ extension LumaStore {
             occurredAt: Date(epochMilliseconds: head.columnInt64(14)),
             confirmedAt: confirmedAt
         )
+
+        // The void row, when the sale has one. The join is left, so a paid sale
+        // simply carries `nil`.
+        let voidRecord: SaleVoid?
+        if let rawVoidID = head.columnText(22),
+           let voidID = UUID(uuidString: rawVoidID),
+           let operationKey = head.columnText(23).flatMap(UUID.init(uuidString:)) {
+            voidRecord = SaleVoid(
+                id: voidID,
+                saleID: saleID,
+                operationKey: operationKey,
+                reason: head.columnText(24) ?? "",
+                voidedAt: Date(epochMilliseconds: head.columnInt64(25)),
+                businessDate: head.columnText(26) ?? ""
+            )
+        } else {
+            voidRecord = nil
+        }
+
         return Sale(
             id: saleID,
             reference: head.columnText(1) ?? "",
@@ -375,7 +535,8 @@ extension LumaStore {
             receiptHeader: head.columnText(9) ?? "",
             receiptFooter: head.columnText(10) ?? "",
             lines: try readSaleLines(saleID: saleID, connection: connection),
-            payment: payment
+            payment: payment,
+            void: voidRecord
         )
     }
 
@@ -432,6 +593,18 @@ extension LumaStore {
             return nil
         }
         return Int(statement.columnInt64(0))
+    }
+
+    /// The shop that owns a sale, read from the sale row itself.
+    private func shopIdentifier(forSaleID saleID: UUID) throws -> UUID {
+        let statement = try connection.prepare("SELECT shop_id FROM sale WHERE id = ?")
+        try statement.bindText(saleID.uuidString, at: 1)
+        guard try statement.step(),
+              let raw = statement.columnText(0),
+              let id = UUID(uuidString: raw) else {
+            throw StoreError.saleNotFound
+        }
+        return id
     }
 
     private func shopName(shopID: UUID) throws -> String {

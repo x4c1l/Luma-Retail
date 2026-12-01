@@ -77,6 +77,19 @@ it uses only the SQLite3 C API and Foundation.
 - Schema version 8 adds `sale_line.unit_factor_thousandths`. A line already
   stored its base quantity; the factor lets a receipt read `2 dus` for the same
   row. Rows written before v8 are base-unit rows and default to 1000.
+- Schema version 9 adds `sale_void`, the record of a full void (SAL-06): one
+  row per sale (`sale_void_sale_unique`) holding the operation key that made it
+  idempotent (`sale_void_operation_unique`), the trimmed reason, the void time
+  and the shop-local `business_date` of the void. `sale.status` already allowed
+  `voided` since v4, so nothing is added to `sale` and no money column moves: a
+  void flips the status and keeps the sale, its lines and its payment row as the
+  audit trail. The posting date of a void is its own, apart from the sale's.
+- `voidSale` reverses stock from the original movements, not from today's
+  balance: it reads `stock_movement` rows with kind `sale` and
+  `source_reference = sale.reference`, then posts one `void` movement per
+  original with the same magnitude and `source_reference` pointing at the
+  reversed row. A line of the same product on another unit is another movement
+  and comes back on its own.
 - `product_unit` carries the units from the start of v2, so alternative units
   need no new column: `label`, `factor_thousandths`, `is_base`,
   `selling_price_rupiah` and `is_active` were already there, and

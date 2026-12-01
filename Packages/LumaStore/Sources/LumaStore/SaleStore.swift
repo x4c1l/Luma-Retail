@@ -14,6 +14,12 @@ public protocol SaleStore: Sendable {
     /// rendered only from this; nothing is written.
     func sale(id: UUID) async throws -> Sale?
 
+    /// Fully voids a paid sale (SAL-06): verifies the status, records the void
+    /// with its reason and posting date, reverses every original stock movement
+    /// and marks the sale `voided`, all in one transaction. Money is never
+    /// recalculated. A repeated `operationKey` returns the recorded void.
+    func voidSale(_ request: VoidSaleRequest) async throws -> Sale
+
     /// Newest first, for the Penjualan list that opens a receipt. Period
     /// filters and summaries arrive in 4.1.
     func recentSales(limit: Int) async throws -> [SaleSummary]

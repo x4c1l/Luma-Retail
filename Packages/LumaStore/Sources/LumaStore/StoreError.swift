@@ -43,4 +43,9 @@ public enum StoreError: Error, Equatable, Sendable {
     /// A stock count was taken against a balance that has since changed, so the
     /// owner recounts instead of overwriting the newer movement (D11).
     case stockChangedSinceCount
+    /// No sale exists with that identifier.
+    case saleNotFound
+    /// The sale is already voided, and the request carried a different
+    /// operation key than the recorded void.
+    case saleAlreadyVoided
 }
