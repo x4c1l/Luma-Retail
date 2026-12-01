@@ -6,6 +6,7 @@ import LumaStore
 struct ProductDetailView: View {
     @ObservedObject var catalog: ProductCatalogModel
     let productID: UUID
+    let scanner: any BarcodeStore
     let onChanged: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -79,7 +80,7 @@ struct ProductDetailView: View {
         }
         .task { await load() }
         .sheet(isPresented: $showEdit) {
-            ProductFormView(catalog: catalog, product: product) { _ in
+            ProductFormView(catalog: catalog, product: product, scanner: scanner) { _ in
                 Task { await load() }
                 onChanged()
             }

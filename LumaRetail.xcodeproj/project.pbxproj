@@ -18,6 +18,10 @@
 		B20000000000000000000050 /* SalesHistoryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000051 /* SalesHistoryModel.swift */; };
 		B20000000000000000000052 /* ReceiptModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000053 /* ReceiptModel.swift */; };
 		B20000000000000000000054 /* ReceiptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000055 /* ReceiptView.swift */; };
+		B20000000000000000000056 /* BarcodeSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000057 /* BarcodeSource.swift */; };
+		B20000000000000000000058 /* BarcodeSourceAVFoundation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000059 /* BarcodeSourceAVFoundation.swift */; };
+		B20000000000000000000060 /* ScanModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000061 /* ScanModel.swift */; };
+		B20000000000000000000062 /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000063 /* ScanView.swift */; };
 		B20000000000000000000037 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000027 /* SettingsView.swift */; };
 		B20000000000000000000038 /* MoneyDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000028 /* MoneyDisplay.swift */; };
 		B20000000000000000000039 /* AppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000029 /* AppSession.swift */; };
@@ -49,6 +53,10 @@
 		B20000000000000000000051 /* SalesHistoryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SalesHistoryModel.swift; sourceTree = "<group>"; };
 		B20000000000000000000053 /* ReceiptModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/ReceiptModel.swift; sourceTree = "<group>"; };
 		B20000000000000000000055 /* ReceiptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/ReceiptView.swift; sourceTree = "<group>"; };
+		B20000000000000000000057 /* BarcodeSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Scan/BarcodeSource.swift; sourceTree = "<group>"; };
+		B20000000000000000000059 /* BarcodeSourceAVFoundation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Scan/BarcodeSourceAVFoundation.swift; sourceTree = "<group>"; };
+		B20000000000000000000061 /* ScanModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Scan/ScanModel.swift; sourceTree = "<group>"; };
+		B20000000000000000000063 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Scan/ScanView.swift; sourceTree = "<group>"; };
 		B20000000000000000000027 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/SettingsView.swift; sourceTree = "<group>"; };
 		B20000000000000000000028 /* MoneyDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/MoneyDisplay.swift; sourceTree = "<group>"; };
 		B20000000000000000000029 /* AppSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AppSession.swift; sourceTree = "<group>"; };
@@ -109,6 +117,10 @@
 				B20000000000000000000051 /* SalesHistoryModel.swift */,
 				B20000000000000000000053 /* ReceiptModel.swift */,
 				B20000000000000000000055 /* ReceiptView.swift */,
+				B20000000000000000000057 /* BarcodeSource.swift */,
+				B20000000000000000000059 /* BarcodeSourceAVFoundation.swift */,
+				B20000000000000000000061 /* ScanModel.swift */,
+				B20000000000000000000063 /* ScanView.swift */,
 				B20000000000000000000027 /* SettingsView.swift */,
 				B20000000000000000000028 /* MoneyDisplay.swift */,
 				B20000000000000000000029 /* AppSession.swift */,
@@ -216,6 +228,10 @@
 				B20000000000000000000050 /* SalesHistoryModel.swift in Sources */,
 				B20000000000000000000052 /* ReceiptModel.swift in Sources */,
 				B20000000000000000000054 /* ReceiptView.swift in Sources */,
+				B20000000000000000000056 /* BarcodeSource.swift in Sources */,
+				B20000000000000000000058 /* BarcodeSourceAVFoundation.swift in Sources */,
+				B20000000000000000000060 /* ScanModel.swift in Sources */,
+				B20000000000000000000062 /* ScanView.swift in Sources */,
 				B20000000000000000000037 /* SettingsView.swift in Sources */,
 				B20000000000000000000038 /* MoneyDisplay.swift in Sources */,
 				B20000000000000000000039 /* AppSession.swift in Sources */,

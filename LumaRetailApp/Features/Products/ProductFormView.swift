@@ -10,6 +10,7 @@ struct ProductFormView: View {
     @ObservedObject var catalog: ProductCatalogModel
     /// `nil` creates a product; a value edits that product.
     let product: Product?
+    let scanner: any BarcodeStore
     let onSaved: (Product) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -25,6 +26,7 @@ struct ProductFormView: View {
     @State private var lastCostText: String
 
     @State private var showDetails = false
+    @State private var showScan = false
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var didSave = false
@@ -33,16 +35,19 @@ struct ProductFormView: View {
     init(
         catalog: ProductCatalogModel,
         product: Product?,
+        scanner: any BarcodeStore,
+        prefillBarcode: String? = nil,
         onSaved: @escaping (Product) -> Void
     ) {
         self.catalog = catalog
         self.product = product
+        self.scanner = scanner
         self.onSaved = onSaved
 
         _name = State(initialValue: product?.name ?? "")
         _priceText = State(initialValue: ProductFormat.rupiahFieldText(product?.sellingPrice))
         _unitLabel = State(initialValue: product?.baseUnitLabel ?? "pcs")
-        _barcode = State(initialValue: product?.barcode ?? "")
+        _barcode = State(initialValue: product?.barcode ?? prefillBarcode ?? "")
         _category = State(initialValue: product?.category ?? "")
         _incrementText = State(
             initialValue: product.map { $0.baseIncrement.displayText } ?? "1"
@@ -106,10 +111,23 @@ struct ProductFormView: View {
                         "Barcode",
                         helper: "Opsional. Angka nol di depan tetap disimpan."
                     ) {
-                        TextField("Kosongkan bila tidak ada", text: $barcode)
-                            .keyboardType(.numberPad)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                        HStack(spacing: 8) {
+                            TextField("Kosongkan bila tidak ada", text: $barcode)
+                                .keyboardType(.asciiCapable)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+
+                            Button {
+                                showScan = true
+                            } label: {
+                                Label("Scan", systemImage: "barcode.viewfinder")
+                                    .labelStyle(.iconOnly)
+                                    .frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(LumaTheme.forest)
+                            .accessibilityLabel("Scan barcode")
+                        }
                     }
                 } header: {
                     Text("Wajib")
@@ -198,6 +216,15 @@ struct ProductFormView: View {
                 Button("Lanjut mengisi", role: .cancel) {}
             } message: {
                 Text("Isian yang belum disimpan akan hilang.")
+            }
+            .sheet(isPresented: $showScan) {
+                ScanView(
+                    store: scanner,
+                    mode: .capture,
+                    onAddProduct: { _ in },
+                    onOpenProduct: { _ in },
+                    onCaptured: { code in barcode = code }
+                )
             }
         }
     }

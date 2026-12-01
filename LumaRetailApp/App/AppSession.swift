@@ -23,7 +23,7 @@ final class AppSession: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var isSaving = false
 
-    private let store: (any OnboardingStore & ProductStore & CartStore & SaleStore)?
+    private let store: (any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore)?
     private let startupError: String?
     private var didLoad = false
     /// Catalog state shared by the product screens once setup is complete.
@@ -32,13 +32,16 @@ final class AppSession: ObservableObject {
     let cart: CartModel?
     /// Newest sales for the Penjualan tab (LR-2.4).
     let salesHistory: SalesHistoryModel?
+    /// Barcode lookup for D12 (LR-2.5).
+    let scanner: (any BarcodeStore)?
 
-    init(store: any OnboardingStore & ProductStore & CartStore & SaleStore) {
+    init(store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore) {
         self.store = store
         self.startupError = nil
         self.catalog = ProductCatalogModel(store: store)
         self.cart = CartModel(store: store)
         self.salesHistory = SalesHistoryModel(store: store)
+        self.scanner = store
     }
 
     init(startupError: String) {
@@ -47,6 +50,7 @@ final class AppSession: ObservableObject {
         self.catalog = nil
         self.cart = nil
         self.salesHistory = nil
+        self.scanner = nil
     }
 
     /// Creates the session with the production store, or a failure session when

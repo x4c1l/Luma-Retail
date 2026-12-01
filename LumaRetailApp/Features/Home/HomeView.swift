@@ -1,5 +1,6 @@
 import SwiftUI
 import LumaDomain
+import LumaStore
 
 /// D04 Beranda placeholder: today's summary card, the required Jual Cepat
 /// primary action and quick actions. Real data and flows arrive in later
@@ -7,9 +8,14 @@ import LumaDomain
 struct HomeView: View {
     let storeName: String
     let cart: CartModel
+    let catalog: ProductCatalogModel
+    let scanner: any BarcodeStore
 
-    @State private var showComingSoon = false
     @State private var showCart = false
+    @State private var showScan = false
+    @State private var showCreateProduct = false
+    /// Barcode typed or scanned for a product that does not exist yet.
+    @State private var pendingBarcode: String?
 
     var body: some View {
         NavigationStack {
@@ -26,7 +32,7 @@ struct HomeView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(LumaTheme.forest)
 
-                        Button(action: { showComingSoon = true }) {
+                        Button(action: { showScan = true }) {
                             Label("Scan barcode", systemImage: "barcode.viewfinder")
                                 .font(LumaTheme.helper)
                                 .frame(minHeight: LumaTheme.minimumHitTarget)
@@ -44,14 +50,40 @@ struct HomeView: View {
             .background(LumaTheme.paper.ignoresSafeArea())
             .navigationTitle(storeName)
             .sheet(isPresented: $showCart) {
-                CartView(model: cart)
+                CartView(model: cart, catalog: catalog, scanner: scanner)
             }
-            .alert("Segera hadir", isPresented: $showComingSoon) {
-                Button("Tutup", role: .cancel) {}
-            } message: {
-                Text("Alur ini masuk story berikutnya.")
+            .sheet(isPresented: $showScan, onDismiss: openPendingProductForm) {
+                ScanView(
+                    store: scanner,
+                    mode: .sale,
+                    cart: cart,
+                    onAddProduct: { code in
+                        pendingBarcode = code
+                        showScan = false
+                    },
+                    onOpenProduct: { _ in },
+                    onCaptured: { _ in }
+                )
+            }
+            .sheet(isPresented: $showCreateProduct) {
+                ProductFormView(
+                    catalog: catalog,
+                    product: nil,
+                    scanner: scanner,
+                    prefillBarcode: pendingBarcode
+                ) { _ in
+                    pendingBarcode = nil
+                    Task { await cart.load() }
+                }
             }
         }
+    }
+
+    /// After the scan sheet closes, a pending code opens D07 with the barcode
+    /// already filled in.
+    private func openPendingProductForm() {
+        guard pendingBarcode != nil else { return }
+        showCreateProduct = true
     }
 
     private var summaryCard: some View {

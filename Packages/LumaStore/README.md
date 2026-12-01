@@ -8,7 +8,7 @@ it uses only the SQLite3 C API and Foundation.
 | Path | Contents |
 | --- | --- |
 | `Sources/CSQLite` | System library target: module map, umbrella header, vendored `sqlite3.h`. |
-| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the local cart, paid sales, the `OnboardingStore`, `ProductStore`, `CartStore` and `SaleStore` protocols, and the `LumaStore` actor. |
+| `Sources/LumaStore` | Connection and statement wrappers, migrations, `Shop`, `OnboardingDraft`, the product catalog, the local cart, paid sales, the receipt read path, the `OnboardingStore`, `ProductStore`, `CartStore`, `SaleStore` and `BarcodeStore` protocols, and the `LumaStore` actor. |
 | `Tests/LumaStoreTests` | File-based tests for migrations, foreign keys, the shop singleton, draft persistence, the catalog, the cart, checkout, and serialized concurrent writes. |
 
 ## Guarantees
@@ -46,6 +46,13 @@ it uses only the SQLite3 C API and Foundation.
   4.4. A receipt is built from stored rows only. Sales written before v5 take
   the current shop name once, during the migration; that backfill is recorded
   here because it is the only write a receipt migration makes.
+- `BarcodeStore.matchBarcode` resolves a scanned or typed code to an active
+  product, an archived product or `unknown` in one read. The comparison is on
+  the stored text, so leading zeros are preserved, an active product wins over
+  an archived one holding the same code, and nothing is written.
+- `CartDraft.emptied(id:updatedAt:)` produces the draft after a committed
+  checkout. It lets the screen keep showing a saved sale when the follow-up cart
+  read fails instead of reporting a failed save.
 
 ## SQLite header provenance
 

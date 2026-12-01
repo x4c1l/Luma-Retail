@@ -57,7 +57,6 @@ takes it back when it is still free.
 `ProductStore` in `Packages/LumaStore` is the seam the screens use; `LumaStore`
 is its only conformance and the only database writer. Opening stock is written
 as an `opening` movement plus the `stock_balance` row inside one transaction.
-Camera scan is a later story (2.5).
 
 ## Local cart
 
@@ -101,6 +100,33 @@ so a receipt can be reopened after a relaunch. Printing is still a disabled
 action; it belongs to 4.5. Discount, tax and the full receipt template belong to
 3.1 and 4.4.
 
+## Barcode scanning
+
+D12 opens from Beranda, D14 Keranjang, D06 Produk and the D07 barcode field.
+The context is explicit: **jual** adds one base increment to the open cart,
+**cari** opens the matching product, and **isi kode** returns the text to the
+form. An unknown code offers **Tambah produk** (D07 with the code prefilled) or
+**Scan lagi**. An archived product is named and never added.
+
+The camera sits behind `BarcodeSource`, a thin protocol with its own status.
+The AVFoundation implementation lives in `BarcodeSourceAVFoundation.swift`
+inside `#if os(iOS)`, so Linux still parses every screen; elsewhere the stub
+reports **Kamera tidak tersedia** and manual entry carries the sale. The session
+stops when the view closes or the app leaves the foreground. Only EAN-13,
+EAN-8, UPC-E and Code 128 are requested; UPC-A arrives from AVFoundation as an
+EAN-13 with a leading zero. `NSCameraUsageDescription` states that the camera is
+used for barcodes only and that no image is stored or sent.
+
+A code is text at every step: `BarcodeText` trims the outer whitespace and never
+casts it to a number, so a leading zero survives a scan, a manual entry and the
+store. `ScanDeduplicator` in `Packages/LumaDomain` holds the repeat rule with the
+cooldown and elapsed time as parameters, so one code adds one unit until it
+leaves the frame for the window or the view closes. `BarcodeStore.matchBarcode`
+does the exact lookup in one read and writes nothing.
+
+The POSIX scan path still needs camera evidence on an iPhone; `XCODE-VERIFICATION.md`
+lists the steps.
+
 ## Working branches
 
 - `foundation/lr-1-2`: portable `Packages/LumaDomain` package.
@@ -115,6 +141,8 @@ action; it belongs to 4.5. Discount, tax and the full receipt template belong to
   the D16 payment flow.
 - `foundation/lr-2-4`: receipt snapshot schema v5, `SaleSummary`, the D17 receipt
   and the Penjualan list.
+- `foundation/lr-2-5`: camera boundary, D12 scan, barcode text rules, repeat
+  detection and the post-checkout refresh fix.
 
 ## Portable checks
 

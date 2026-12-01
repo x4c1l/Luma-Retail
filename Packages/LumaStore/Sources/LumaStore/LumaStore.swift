@@ -7,7 +7,7 @@ import Foundation
 /// reads are bounded to a single statement at a time. Multi-statement work runs
 /// inside `BEGIN IMMEDIATE`. Foreign keys and the journal configuration are set
 /// on every open (Technical Requirements §2).
-public actor LumaStore: OnboardingStore, ProductStore, CartStore, SaleStore {
+public actor LumaStore: OnboardingStore, ProductStore, CartStore, SaleStore, BarcodeStore {
     /// One connection for every reader and writer of this database file.
     let connection: SQLiteConnection
 

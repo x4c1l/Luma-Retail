@@ -5,8 +5,12 @@ import LumaStore
 /// the entry point to D07 and D08.
 struct ProductsView: View {
     @ObservedObject var catalog: ProductCatalogModel
+    let scanner: any BarcodeStore
 
     @State private var showCreate = false
+    @State private var showScan = false
+    @State private var scanPrefill: String?
+    @State private var pendingCreateBarcode: String?
     @State private var reloadToken = 0
     @State private var path: [UUID] = []
 
@@ -25,12 +29,22 @@ struct ProductsView: View {
                 ProductDetailView(
                     catalog: catalog,
                     productID: productID,
+                    scanner: scanner,
                     onChanged: { reloadToken += 1 }
                 )
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showScan = true
+                    } label: {
+                        Label("Scan barcode", systemImage: "barcode.viewfinder")
+                    }
+                    .accessibilityLabel("Scan barcode")
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        scanPrefill = nil
                         showCreate = true
                     } label: {
                         Label("Tambah produk", systemImage: "plus")
@@ -55,10 +69,40 @@ struct ProductsView: View {
             await catalog.refresh()
         }
         .sheet(isPresented: $showCreate) {
-            ProductFormView(catalog: catalog, product: nil) { _ in
+            ProductFormView(
+                catalog: catalog,
+                product: nil,
+                scanner: scanner,
+                prefillBarcode: scanPrefill
+            ) { _ in
+                scanPrefill = nil
                 reloadToken += 1
             }
         }
+        .sheet(isPresented: $showScan, onDismiss: openPendingCreate) {
+            ScanView(
+                store: scanner,
+                mode: .lookup,
+                onAddProduct: { code in
+                    pendingCreateBarcode = code
+                    showScan = false
+                },
+                onOpenProduct: { productID in
+                    if !path.contains(productID) {
+                        path.append(productID)
+                    }
+                },
+                onCaptured: { _ in }
+            )
+        }
+    }
+
+    /// A scan that found no product opens D07 with the code filled in.
+    private func openPendingCreate() {
+        guard let code = pendingCreateBarcode else { return }
+        pendingCreateBarcode = nil
+        scanPrefill = code
+        showCreate = true
     }
 
     private var filterBar: some View {

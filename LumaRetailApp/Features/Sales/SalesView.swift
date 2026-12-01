@@ -8,6 +8,8 @@ import LumaStore
 struct SalesView: View {
     let cart: CartModel
     @ObservedObject var sales: SalesHistoryModel
+    let catalog: ProductCatalogModel
+    let scanner: any BarcodeStore
 
     @State private var showCart = false
     @State private var selected: SaleSummary?
@@ -32,7 +34,7 @@ struct SalesView: View {
                 Task { await sales.load() }
             }
             .sheet(isPresented: $showCart) {
-                CartView(model: cart)
+                CartView(model: cart, catalog: catalog, scanner: scanner)
             }
             .sheet(item: $selected) { summary in
                 ReceiptView(

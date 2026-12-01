@@ -5,10 +5,16 @@ import LumaStore
 /// disabled-when-empty Lanjut bayar action.
 struct CartView: View {
     @ObservedObject var model: CartModel
+    let catalog: ProductCatalogModel
+    let scanner: any BarcodeStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var showClearConfirm = false
     @State private var showPayment = false
+    @State private var showScan = false
+    @State private var showCreateProduct = false
+    /// Barcode scanned for a product that does not exist yet.
+    @State private var pendingBarcode: String?
 
     var body: some View {
         NavigationStack {
@@ -18,6 +24,12 @@ struct CartView: View {
                         Label(errorMessage, systemImage: "exclamationmark.triangle")
                             .font(LumaTheme.helper)
                             .foregroundStyle(LumaTheme.amber)
+                    }
+
+                    scanRow
+
+                    if model.needsCartReload {
+                        reloadBanner
                     }
 
                     if model.isQuerying {
@@ -73,6 +85,63 @@ struct CartView: View {
         .sheet(isPresented: $showPayment) {
             PaymentView(cart: model)
         }
+        .sheet(isPresented: $showScan, onDismiss: openPendingProductForm) {
+            ScanView(
+                store: scanner,
+                mode: .sale,
+                cart: model,
+                onAddProduct: { code in
+                    pendingBarcode = code
+                    showScan = false
+                },
+                onOpenProduct: { _ in },
+                onCaptured: { _ in }
+            )
+        }
+        .sheet(isPresented: $showCreateProduct) {
+            ProductFormView(
+                catalog: catalog,
+                product: nil,
+                scanner: scanner,
+                prefillBarcode: pendingBarcode
+            ) { _ in
+                pendingBarcode = nil
+                Task { await model.load() }
+            }
+        }
+    }
+
+    /// D12 entry from the selling screen.
+    private var scanRow: some View {
+        Button {
+            showScan = true
+        } label: {
+            Label("Scan barcode", systemImage: "barcode.viewfinder")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+        }
+        .buttonStyle(.bordered)
+        .tint(LumaTheme.forest)
+        .accessibilityHint("Kamera menambah satu unit ke keranjang")
+    }
+
+    /// The sale was saved but the follow-up cart read failed; one tap re-reads
+    /// it. The lines are already dropped locally.
+    private var reloadBanner: some View {
+        Button {
+            Task { await model.load() }
+        } label: {
+            Label("Penjualan sudah tersimpan. Ketuk untuk memuat ulang keranjang.", systemImage: "arrow.clockwise")
+                .font(LumaTheme.helper)
+                .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget, alignment: .leading)
+        }
+        .buttonStyle(.bordered)
+        .tint(LumaTheme.amber)
+    }
+
+    private func openPendingProductForm() {
+        guard pendingBarcode != nil else { return }
+        showCreateProduct = true
     }
 
     // MARK: - Search

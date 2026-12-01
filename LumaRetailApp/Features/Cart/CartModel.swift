@@ -23,6 +23,9 @@ final class CartModel: ObservableObject {
     @Published private(set) var isCheckingOut = false
     @Published private(set) var isSearching = false
     @Published var errorMessage: String?
+    /// True when the cart could not be re-read after a committed sale. The sale
+    /// is saved; the next load refreshes the lines.
+    @Published private(set) var needsCartReload = false
 
     private let store: any ProductStore & CartStore & SaleStore
     private var loadGeneration = 0
@@ -56,6 +59,7 @@ final class CartModel: ObservableObject {
             let loaded = try await store.currentCart()
             guard generation == loadGeneration else { return }
             draft = loaded
+            needsCartReload = false
             errorMessage = nil
         } catch {
             guard generation == loadGeneration else { return }
@@ -107,7 +111,17 @@ final class CartModel: ObservableObject {
 
     /// Adds one increment of a product, or merges it into its existing line.
     func add(_ product: ProductSummary) async {
-        guard !isBusy else { return }
+        _ = await addOne(product)
+    }
+
+    /// Adds exactly one base increment for a scanned product and returns the
+    /// message to show when the add failed.
+    func addScan(_ product: ProductSummary) async -> String? {
+        await addOne(product)
+    }
+
+    private func addOne(_ product: ProductSummary) async -> String? {
+        guard !isBusy else { return "Tunggu sebentar." }
         isBusy = true
         defer { isBusy = false }
         do {
@@ -116,11 +130,14 @@ final class CartModel: ObservableObject {
                 quantityThousandths: product.baseIncrement.thousandths
             )
             errorMessage = nil
+            return nil
         } catch {
-            errorMessage = StoreErrorMessage.text(
+            let message = StoreErrorMessage.text(
                 for: error,
                 fallback: "Produk gagal ditambahkan ke keranjang."
             )
+            errorMessage = message
+            return message
         }
     }
 
@@ -186,7 +203,17 @@ final class CartModel: ObservableObject {
 
         do {
             let sale = try await store.checkout(request)
-            draft = try await store.currentCart()
+            // The sale is committed at this point. Refreshing the cart is a
+            // convenience: a failed read must never turn a saved sale into an
+            // error screen. The local lines are dropped, and the next load
+            // re-reads the cart.
+            do {
+                draft = try await store.currentCart()
+                needsCartReload = false
+            } catch {
+                draft = CartDraft.emptied(id: draft.id, updatedAt: Date())
+                needsCartReload = true
+            }
             errorMessage = nil
             return .saved(sale)
         } catch {

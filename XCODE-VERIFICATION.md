@@ -1,32 +1,33 @@
-# Xcode and iPhone verification (LR-1.4 to LR-2.4)
+# Xcode and iPhone verification (LR-1.4 to LR-2.5)
 
 The candidate was built, parsed and tested on Linux only. Nothing in this
 document has been executed on Apple hardware yet. Patra runs these steps on the
 Mac and sends the evidence back. Sections 2 to 7 cover the onboarding flow from
 LR-1.4, section 8 covers the product catalog from LR-2.1, section 9 covers the
-local cart from LR-2.2, section 10 covers payment and checkout from LR-2.3, and
-section 11 covers the saved receipt from LR-2.4.
+local cart from LR-2.2, section 10 covers payment and checkout from LR-2.3,
+section 11 covers the saved receipt from LR-2.4, and section 12 covers barcode
+scanning from LR-2.5.
 
 Record the result of every numbered step, including failures. A failed step is
 useful; a skipped step is not.
 
 ## 1. Get the exact candidate
 
-The candidate lives on branch `foundation/lr-2-4` and is not pushed. Use the
+The candidate lives on branch `foundation/lr-2-5` and is not pushed. Use the
 route below so the commit hash matches the handoff. Do not reuse an older clone
-of an earlier branch: LR-2.4 commits on top of LR-2.3 at
-`1cbe2d1620afcec1c081334fcd20d1a49609c49b`.
+of an earlier branch: LR-2.5 commits on top of LR-2.4 at
+`3b5c11dee79907e10f361a65ad24ebd4c674e786`.
 
 Route A, git bundle, no remote and no push:
 
 ```
 # on Lightsail, inside the checkout
-git bundle create /tmp/luma-lr-2-4.bundle HEAD foundation/lr-2-4
+git bundle create /tmp/luma-lr-2-5.bundle HEAD foundation/lr-2-5
 
 # on the Mac, after transferring the file
-git clone /path/to/luma-lr-2-4.bundle Luma-Retail
+git clone /path/to/luma-lr-2-5.bundle Luma-Retail
 cd Luma-Retail
-git switch foundation/lr-2-4
+git switch foundation/lr-2-5
 ```
 
 Route B, after an approved push:
@@ -34,7 +35,7 @@ Route B, after an approved push:
 ```
 git clone https://github.com/x4c1l/Luma-Retail.git
 cd Luma-Retail
-git switch foundation/lr-2-4
+git switch foundation/lr-2-5
 ```
 
 Then confirm the candidate, and stop if it differs:
@@ -283,7 +284,56 @@ readable without a printer.
 10. Set Larger Text to a large size, reopen D17, and capture it. The total,
     lines and buttons must stay readable with 44 pt targets.
 
-## 11. Evidence to return
+## 11. Barcode scan on the iPhone (LR-2.5)
+
+This is the first story that touches the camera, so these steps carry the most
+device risk. Run them on a physical iPhone. The simulator has no camera and will
+show the manual field only.
+
+1. Open Beranda. Tap `Scan barcode`. The first run must show the iOS camera
+   permission prompt with the text "Kamera dipakai untuk memindai barcode
+   produk. Gambar tidak disimpan dan tidak dikirim.". Allow it.
+2. While the camera runs, hold an EAN-13 product barcode inside the aiming
+   frame. Exactly one unit must be added to the cart, and the green banner must
+   name the product and the quantity. Keep the barcode in the frame for five
+   seconds: no second unit may be added.
+3. Move the barcode out of the frame for three seconds, then hold it in the
+   frame again. The second unit must be added.
+4. Scan an EAN-8 and a Code 128 label of other products. Each must add its own
+   line. Scan a UPC-E label if one is available and record whether it is read.
+5. Scan a barcode that belongs to no product. The screen must offer `Tambah
+   produk` and `Scan lagi`. `Tambah produk` must open D07 with the code already
+   in the Barcode field; save it and confirm the product appears in D06 with the
+   same digits, leading zero included.
+6. Scan a barcode whose product is archived (archive it in D08 first). The
+   screen must name the product, say it is archived, and add nothing.
+7. Type the same code by hand into the manual field on the same screen. It must
+   resolve to the same product as the camera, with the same leading zero. Then
+   type a code with a leading zero that drops the zero: it must not match.
+8. With a sale open, tap `Scan barcode` in D14 Keranjang and repeat step 2: the
+   unit must land on the existing line, not a new one.
+9. Open D06 Produk, tap the scan button in the toolbar and scan a known code:
+   the app must open that product detail. Scan an unknown code: D07 must open
+   prefilled, and the list must stay on D06 after cancelling.
+10. Open D07, tap the scan icon beside the Barcode field, scan a label: the
+    field must fill with the digits and no product may be added to the cart.
+11. Use the torch button (device with flash) and the zoom slider. Both must
+    change the preview; scanning must still work with the torch on.
+12. Press the side button to lock the phone while the scan screen is open, then
+    unlock. The camera indicator must go off while the app is inactive and come
+    back when it is active again. Close the screen with `Tutup`: the camera
+    indicator must go off.
+13. Deny camera access in Settings, iOS Settings > Luma > Camera, then reopen the
+    scan screen. The screen must explain that the camera is denied and the sale
+    must still complete through the manual field.
+14. With the largest Dynamic Type size, check that the context label, the
+    banners and the manual field stay readable and that the `Tambah produk` and
+    `Scan lagi` buttons stay reachable.
+15. Record which formats the device really read: EAN-13, EAN-8, UPC-E, Code 128,
+    and whether UPC-A arrived as EAN-13 with a leading zero. `Packages/LumaStore`
+    proves the lookup; only the device proves the symbology.
+
+## 12. Evidence to return
 
 - `git rev-parse HEAD` and `git status --short` output.
 - `sw_vers -productVersion` and `xcodebuild -version` output.
@@ -305,6 +355,12 @@ readable without a printer.
   D14 empty after checkout, the `Penjualan` movement in D08, the disabled QRIS
   save, the negative balance after selling above stock, a zero-total sale, and
   the large-text payment screen.
+- Screenshots for LR-2.5: D12 with the camera preview and aiming frame, the
+  permission prompt, the green added banner after one scan, the same screen
+  after holding the barcode for five seconds, the unknown-code banner with
+  `Tambah produk` and `Scan lagi`, D07 prefilled from a scan, the archived
+  banner, the denied-camera state with a completed manual sale, and the
+  large-text scan screen. Record each symbology the device actually read.
 - Screenshots for LR-2.4: D17 with a saved receipt, the disabled `Cetak struk`,
   the Penjualan list, the receipt after a relaunch, the old shop name after a
   rename, the old line price after a reprice, a zero-total receipt, the refused

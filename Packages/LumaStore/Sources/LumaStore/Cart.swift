@@ -88,4 +88,17 @@ public struct CartDraft: Equatable, Sendable, Identifiable {
     public var totalQuantityThousandths: Int64 {
         lines.reduce(0) { $0 + $1.quantity.thousandths }
     }
+
+    /// The draft after a committed checkout: no lines, zero totals, same draft
+    /// id. Used when the sale is already committed but the follow-up cart read
+    /// fails, so the screen can show the saved sale instead of an error.
+    public static func emptied(id: UUID, updatedAt: Date) -> CartDraft {
+        CartDraft(
+            id: id,
+            updatedAt: updatedAt,
+            lines: [],
+            subtotal: .zero,
+            total: .zero
+        )
+    }
 }
