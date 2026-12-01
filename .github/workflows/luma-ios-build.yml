@@ -1,0 +1,87 @@
+# DRAFT, belum dipasang ke repo. Butuh approval Patra sebelum masuk main atau branch ci/.
+# Tujuan: mengganti smoke workflow yang sekarang (cuma boot simulator) dengan build + test nyata.
+name: Luma Retail Xcode build and tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: Build app, run package tests, launch simulator
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Xcode and project info
+        shell: bash
+        run: |
+          xcodebuild -version
+          echo "Commit: ${GITHUB_SHA}"
+          xcodebuild -list -project LumaRetail.xcodeproj
+
+      - name: Package tests (LumaStore, LumaDomain)
+        shell: bash
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/LumaDomain 2>&1 | tee domain-tests.log
+          swift test --package-path Packages/LumaStore 2>&1 | tee store-tests.log
+
+      - name: Build app for iPhone Simulator
+        shell: bash
+        run: |
+          set -o pipefail
+          device="$(
+            xcrun simctl list --json devices available | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
+          runtimes = sorted((r for r in devices if r.startswith(prefix)),
+                            key=lambda r: tuple(int(p) for p in r[len(prefix):].split("-")),
+                            reverse=True)
+          for runtime in runtimes:
+              for device in devices[runtime]:
+                  if device.get("isAvailable") and device["name"].startswith("iPhone"):
+                      print(device["name"] + "|" + device["udid"])
+                      sys.exit(0)
+          sys.exit("No available iPhone Simulator on this runner.")
+          ')"
+          name="${device%%|*}"
+          udid="${device##*|}"
+          echo "SIM_NAME=$name" >> "$GITHUB_ENV"
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          echo "Selected $name ($udid)"
+          xcodebuild build \
+            -project LumaRetail.xcodeproj \
+            -scheme LumaRetail \
+            -configuration Debug \
+            -destination "id=$udid" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build.log
+
+      - name: Boot simulator, install and launch
+        shell: bash
+        run: |
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl install "$SIM_UDID" build/Build/Products/Debug-iphonesimulator/LumaRetailApp.app
+          xcrun simctl launch "$SIM_UDID" com.lumaretail.local
+          sleep 8
+          xcrun simctl io "$SIM_UDID" screenshot launch.png
+          ls -l launch.png
+
+      - name: Upload logs and screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: luma-xcode-evidence
+          path: |
+            domain-tests.log
+            store-tests.log
+            build.log
+            launch.png
+          if-no-files-found: warn
