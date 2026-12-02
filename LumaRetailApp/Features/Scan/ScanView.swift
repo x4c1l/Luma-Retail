@@ -121,6 +121,13 @@ struct ScanView: View {
                 break
             }
         }
+        .onChange(of: model.waitMessage) { _, message in
+            #if os(iOS)
+            if let message {
+                UIAccessibility.post(notification: .announcement, argument: message)
+            }
+            #endif
+        }
     }
 
     // MARK: - Camera & Controls (IMG_4098 hierarchy)
@@ -562,6 +569,14 @@ struct ScanView: View {
                 .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
                 .accessibilityIdentifier("scan-manual-input")
 
+            if let waitMessage = model.waitMessage {
+                Label(waitMessage, systemImage: "hourglass")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("scan-manual-wait")
+            }
+
             Button {
                 manualFieldFocused = false
                 Task { await model.submitManualCode() }
@@ -572,7 +587,7 @@ struct ScanView: View {
             }
             .buttonStyle(.bordered)
             .tint(LumaTheme.forest)
-            .disabled(model.manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isWorking)
+            .disabled(model.manualCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityIdentifier("scan-manual-submit")
         }
     }

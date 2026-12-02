@@ -48,57 +48,45 @@ enum ScanMode: Equatable {
 
 /// D12 scan state and every decision behind it.
 ///
-/// The view only renders this state and forwards camera callbacks; the code
-/// decision itself sits in `LumaDomain` (`BarcodeText`, `ScanDeduplicator`) and
-/// in `BarcodeStore`, so it is exercised on Linux without a camera.
+/// The view only renders this state and forwards camera callbacks; the code and
+/// busy-gating decisions sit in `LumaDomain` (`BarcodeText`, `ScanDeduplicator`,
+/// `ScanFlowController`) and in `BarcodeStore`, so they are exercised on Linux
+/// without a camera.
 @MainActor
 final class ScanModel: ObservableObject {
-    /// What the screen shows after a code arrives.
-    enum Outcome: Equatable {
-        case idle
-        /// Sale mode: one increment was added to the cart.
-        case added(
-            name: String,
-            quantityText: String,
-            unitLabel: String,
-            cartQuantityText: String,
-            cartLineCount: Int
-        )
-        /// Lookup mode: the product exists and should be opened.
-        case matched(productID: UUID, name: String)
-        /// Capture mode: the code goes into the form field.
-        case captured(code: String)
-        /// No product holds the code.
-        case unknown(code: String)
-        /// The code belongs to an archived product.
-        case archived(name: String)
-        /// The text cannot be a code.
-        case invalid(message: String)
-    }
+    typealias Outcome = ScanSessionOutcome
 
     @Published private(set) var outcome: Outcome = .idle
-    @Published var manualCode = ""
+    @Published var manualCode = "" {
+        didSet {
+            if flow.manualCode != manualCode {
+                flow.manualCode = manualCode
+            }
+        }
+    }
     @Published private(set) var isWorking = false
+    @Published private(set) var waitMessage: String?
     @Published private(set) var errorMessage: String?
 
     private let store: any BarcodeStore
     private let cart: CartModel?
     private let mode: ScanMode
-    private let clock: () -> TimeInterval
-    private var gate: ScanDeduplicator
+    private let flow: ScanFlowController
 
     init(
         store: any BarcodeStore,
         mode: ScanMode,
         cart: CartModel? = nil,
         cooldown: TimeInterval = 2,
-        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.store = store
         self.mode = mode
         self.cart = cart
-        self.clock = clock
-        self.gate = ScanDeduplicator(absenceWindow: cooldown)
+        self.flow = ScanFlowController(cooldown: cooldown, clock: clock)
+        self.flow.onChange = { [weak self] in
+            self?.syncFromFlow()
+        }
     }
 
     var modeTitle: String { mode.title }
@@ -107,103 +95,115 @@ final class ScanModel: ObservableObject {
     /// One camera callback. Repeated detections of a code already acted on are
     /// dropped until it leaves the frame for the cooldown.
     func handleDetection(_ codes: [String]) {
-        guard !isWorking else { return }
-        guard let code = gate.record(codes, at: clock()) else { return }
-        if mode.catalogMode != nil {
-            isWorking = true
+        flow.handleDetection(
+            codes,
+            requiresCatalogWork: mode.catalogMode != nil
+        ) { [weak self] code, fromCamera in
+            guard let self else { return ScanSessionResolution() }
+            return await self.performLookup(code, fromCamera: fromCamera)
         }
-        Task { await resolve(code, fromCamera: true) }
     }
 
-    /// The manual field. Bypasses the camera dedupe: the owner asked for this
-    /// code on purpose.
+    /// The manual field. Preserves input and gives wait feedback if a scan is
+    /// still resolving, and bypasses camera dedupe once idle.
     func submitManualCode() async {
-        guard let code = BarcodeText.normalize(manualCode) else {
-            outcome = .invalid(message: "Kode tidak bisa dibaca. Periksa lagi, tanpa spasi.")
-            return
+        await flow.submitManualCode(
+            requiresCatalogWork: mode.catalogMode != nil
+        ) { [weak self] code, fromCamera in
+            guard let self else { return ScanSessionResolution() }
+            return await self.performLookup(code, fromCamera: fromCamera)
         }
-        manualCode = ""
-        await resolve(code, fromCamera: false)
     }
 
     /// Clears the last result so the next scan starts from a clean banner.
     /// Rearms the dedupe too: the owner explicitly asked to scan again.
     func scanAgain() {
-        gate.reset()
-        outcome = .idle
-        errorMessage = nil
-        manualCode = ""
+        flow.scanAgain()
     }
 
     /// Called when the view closes: the next session starts fresh.
     func finish() {
-        gate.reset()
+        flow.finish()
     }
 
-    private func resolve(_ code: String, fromCamera: Bool) async {
+    private func syncFromFlow() {
+        if outcome != flow.outcome { outcome = flow.outcome }
+        if manualCode != flow.manualCode { manualCode = flow.manualCode }
+        if isWorking != flow.isWorking { isWorking = flow.isWorking }
+        if waitMessage != flow.waitMessage { waitMessage = flow.waitMessage }
+        if errorMessage != flow.errorMessage { errorMessage = flow.errorMessage }
+    }
+
+    private func performLookup(_ code: String, fromCamera: Bool) async -> ScanSessionResolution {
         guard let catalogMode = mode.catalogMode else {
             // Capture returns the text to the form; no catalog read is needed.
-            isWorking = false
-            outcome = .captured(code: code)
-            errorMessage = nil
-            return
+            return ScanSessionResolution(outcome: .captured(code: code), errorMessage: nil)
         }
-
-        if !fromCamera && isWorking {
-            return
-        }
-        isWorking = true
-        defer { isWorking = false }
 
         do {
             let match = try await store.matchBarcode(code)
             switch match {
             case .active(let product):
-                await apply(match: product, mode: catalogMode)
+                return await apply(match: product, mode: catalogMode)
             case .archived(let product):
-                outcome = .archived(name: product.name)
-                errorMessage = nil
+                return ScanSessionResolution(
+                    outcome: .archived(name: product.name),
+                    errorMessage: nil
+                )
             case .unknown:
-                outcome = .unknown(code: code)
-                errorMessage = nil
+                return ScanSessionResolution(
+                    outcome: .unknown(code: code),
+                    errorMessage: nil
+                )
             }
         } catch {
-            errorMessage = StoreErrorMessage.text(
+            let message = StoreErrorMessage.text(
                 for: error,
                 fallback: "Kode gagal diperiksa. Coba lagi."
             )
-            if !fromCamera {
-                outcome = .invalid(message: errorMessage ?? "Kode gagal diperiksa.")
-            }
+            return ScanSessionResolution(
+                outcome: fromCamera ? nil : .invalid(message: message),
+                errorMessage: message
+            )
         }
     }
 
-    private func apply(match product: ProductSummary, mode: ScanMode.CatalogMode) async {
+    private func apply(
+        match product: ProductSummary,
+        mode: ScanMode.CatalogMode
+    ) async -> ScanSessionResolution {
         switch mode {
         case .sale:
             guard let cart else {
-                outcome = .invalid(message: "Keranjang belum siap.")
-                return
+                return ScanSessionResolution(
+                    outcome: .invalid(message: "Keranjang belum siap."),
+                    errorMessage: nil
+                )
             }
             if let message = await cart.addScan(product) {
-                outcome = .invalid(message: message)
-                errorMessage = message
-                return
+                return ScanSessionResolution(
+                    outcome: .invalid(message: message),
+                    errorMessage: message
+                )
             }
-            errorMessage = nil
             let cartQuantityText = cart.draft.lines
                 .first { $0.productID == product.id && $0.factor.thousandths == 1_000 }?
                 .quantity.displayText ?? product.baseIncrement.displayText
-            outcome = .added(
-                name: product.name,
-                quantityText: product.baseIncrement.displayText,
-                unitLabel: product.baseUnitLabel,
-                cartQuantityText: cartQuantityText,
-                cartLineCount: cart.draft.lines.count
+            return ScanSessionResolution(
+                outcome: .added(
+                    name: product.name,
+                    quantityText: product.baseIncrement.displayText,
+                    unitLabel: product.baseUnitLabel,
+                    cartQuantityText: cartQuantityText,
+                    cartLineCount: cart.draft.lines.count
+                ),
+                errorMessage: nil
             )
         case .lookup:
-            errorMessage = nil
-            outcome = .matched(productID: product.id, name: product.name)
+            return ScanSessionResolution(
+                outcome: .matched(productID: product.id, name: product.name),
+                errorMessage: nil
+            )
         }
     }
 }
