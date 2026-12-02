@@ -108,12 +108,13 @@ final class PhoneRegistrationModel: ObservableObject {
     }
 
     /// Saves the preference locally without blocking on any endpoint latency,
-    /// then schedules an asynchronous flush pass.
+    /// then schedules an asynchronous flush pass (even if one is already running,
+    /// a follow-up flush is triggered automatically if pending work remains).
     func syncPreference(phone: String?, consented: Bool) async {
         let updated = await coordinator.applyPreference(rawPhone: phone, consented: consented)
         apply(updated)
         if updated.pendingAction != nil {
-            scheduleFlush()
+            scheduleFlush(ignoreBackoff: updated.nextRetryAtMs == nil)
         }
     }
 
@@ -121,18 +122,25 @@ final class PhoneRegistrationModel: ObservableObject {
         let updated = await coordinator.withdrawConsent()
         apply(updated)
         if updated.pendingAction != nil {
-            scheduleFlush(ignoreBackoff: true)
+            scheduleFlush(ignoreBackoff: updated.nextRetryAtMs == nil)
         }
     }
 
     /// Fires a non-blocking flush on startup, foreground activation, or connectivity
-    /// recovery. Obeys `nextRetryAtMs` backoff and single-flight deduplication.
+    /// recovery. Obeys `nextRetryAtMs` backoff and single-flight deduplication, and
+    /// schedules one follow-up pass if immediate pending work remains afterwards.
     func scheduleFlush(ignoreBackoff: Bool = false) {
         guard flushTask == nil else { return }
         flushTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.flushTask = nil }
-            await self.flushPendingIfNeeded(ignoreBackoff: ignoreBackoff)
+            let snapshot = await self.coordinator.flushIfNeeded(ignoreBackoff: ignoreBackoff)
+            self.apply(snapshot)
+            if snapshot.pendingAction != nil && snapshot.nextRetryAtMs == nil {
+                Task { @MainActor [weak self] in
+                    self?.scheduleFlush()
+                }
+            }
         }
     }
 

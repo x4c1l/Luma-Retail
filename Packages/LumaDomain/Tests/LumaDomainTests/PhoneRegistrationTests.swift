@@ -73,7 +73,7 @@ final class PhoneRegistrationTests: XCTestCase {
 
         // Calling inside backoff window does not hit transport again.
         snapshot = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(5))
-        var creates = await transport.createCount
+        let creates = await transport.createCount
         XCTAssertEqual(creates, 1)
 
         // Go online and advance past backoff window -> registers revision 1.
@@ -320,6 +320,378 @@ final class PhoneRegistrationTests: XCTestCase {
         XCTAssertEqual(afterSaveOff.status, .withdrawn)
         let deletedAfter = await transport.deletedIDs
         XCTAssertEqual(deletedAfter.count, 1)
+    }
+
+    // MARK: NC-04 — edits during in-flight create/update & restart replay consistency
+
+    func testPhoneEditDuringInFlightCreateFollowsUpAutomaticallyAndPreservesSingleFlight() async {
+        let transport = NC04TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let coordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: secrets
+        )
+
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true)
+        let flushTask = Task {
+            await coordinator.flushIfNeeded(ignoreBackoff: true)
+        }
+        await transport.waitUntilCreatePaused()
+
+        // Repeated edits during in-flight create coalesce into desired state without mutating active POST.
+        let firstEdit = await coordinator.applyPreference(rawPhone: "0813-0000-0456", consented: true)
+        XCTAssertEqual(firstEdit.canonicalPhone, "+6281300000456")
+        let secondEdit = await coordinator.applyPreference(rawPhone: "0814-0000-0789", consented: true)
+        XCTAssertEqual(secondEdit.canonicalPhone, "+6281400000789")
+
+        await transport.resumeCreateSuccess()
+        let settled = await flushTask.value
+
+        XCTAssertEqual(settled.status, .registered(revision: 2))
+        XCTAssertEqual(settled.canonicalPhone, "+6281400000789")
+        XCTAssertEqual(settled.acknowledgedPhone, "+6281400000789")
+        XCTAssertNil(settled.pendingAction)
+
+        let maxConcurrent = await transport.maxConcurrentRequests
+        let createdPhones = await transport.createdPhones
+        let updates = await transport.updates
+        let serverPhone = await transport.serverPhone
+        let serverRevision = await transport.serverRevision
+        XCTAssertEqual(maxConcurrent, 1, "at most one active request may run at any time")
+        XCTAssertEqual(createdPhones, ["+6281200000123"])
+        XCTAssertEqual(updates.map(\.canonicalPhone), ["+6281400000789"])
+        XCTAssertEqual(updates.map(\.revision), [2])
+        XCTAssertEqual(serverPhone, "+6281400000789")
+        XCTAssertEqual(serverRevision, 2)
+    }
+
+    func testPhoneEditDuringAmbiguousCreateReplaysOldPayloadAcrossRestartThenUpdates() async {
+        let transport = NC04TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let recorder = SnapshotRecorder()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let firstCoordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: secrets,
+            backoff: PhoneBackoffPolicy(baseDelaySeconds: 10, maxDelaySeconds: 10, maxJitterSeconds: 0),
+            jitterProvider: { 0 },
+            persistSnapshot: { snap in await recorder.record(snap) }
+        )
+
+        _ = await firstCoordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true, now: t0)
+        let firstFlush = Task {
+            await firstCoordinator.flushIfNeeded(now: t0, ignoreBackoff: true)
+        }
+        await transport.waitUntilCreatePaused()
+
+        // Edit phone while create is in-flight, then simulate ambiguous create timeout.
+        _ = await firstCoordinator.applyPreference(rawPhone: "0813-0000-0456", consented: true, now: t0)
+        await transport.resumeCreateAmbiguousTimeout()
+        let persistedAfterTimeout = await firstFlush.value
+
+        XCTAssertTrue(persistedAfterTimeout.hasAmbiguousCreate)
+        XCTAssertEqual(persistedAfterTimeout.pendingAction, .create)
+        XCTAssertEqual(persistedAfterTimeout.pendingPhone, "+6281200000123")
+        XCTAssertEqual(persistedAfterTimeout.canonicalPhone, "+6281300000456")
+
+        // App restarts from persisted JSON snapshot + Keychain nonce.
+        await transport.setPauseNextCreate(false)
+        let restarted = PhoneRegistrationCoordinator(
+            initialState: persistedAfterTimeout,
+            transport: transport,
+            secretStore: secrets,
+            backoff: PhoneBackoffPolicy(baseDelaySeconds: 10, maxDelaySeconds: 10, maxJitterSeconds: 0),
+            jitterProvider: { 0 }
+        )
+        let final = await restarted.flushIfNeeded(now: t0.addingTimeInterval(15))
+
+        XCTAssertEqual(final.status, .registered(revision: 2))
+        XCTAssertEqual(final.acknowledgedPhone, "+6281300000456")
+        XCTAssertNil(final.pendingAction)
+
+        let createPayloads = await transport.createRequests
+        let updatePayloads = await transport.updates
+        let lastRecorded = await recorder.lastSnapshot
+        XCTAssertEqual(createPayloads.count, 2)
+        XCTAssertEqual(createPayloads[0].canonicalPhone, "+6281200000123")
+        XCTAssertEqual(createPayloads[1].canonicalPhone, "+6281200000123", "replay must repeat original payload")
+        XCTAssertEqual(createPayloads[0].idempotencyKey, createPayloads[1].idempotencyKey)
+        XCTAssertEqual(createPayloads[0].registrationNonceSecret, createPayloads[1].registrationNonceSecret)
+        XCTAssertEqual(updatePayloads.map(\.canonicalPhone), ["+6281300000456"])
+        XCTAssertEqual(updatePayloads.map(\.revision), [2])
+        XCTAssertEqual(lastRecorded?.canonicalPhone, "+6281300000456")
+    }
+
+    func testPhoneEditDuringInFlightUpdateSuccessAndFailureFollowUpWithoutReSaving() async {
+        let transport = NC04TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let coordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: secrets,
+            backoff: PhoneBackoffPolicy(baseDelaySeconds: 10, maxDelaySeconds: 10, maxJitterSeconds: 0),
+            jitterProvider: { 0 }
+        )
+
+        await transport.setPauseNextCreate(false)
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true, now: t0)
+        var snap = await coordinator.flushIfNeeded(now: t0, ignoreBackoff: true)
+        XCTAssertEqual(snap.status, .registered(revision: 1))
+
+        // Part A: Update rev 2 succeeds while repeated edits (0814 -> 0815) land in-flight.
+        await transport.setPauseNextUpdate(true)
+        _ = await coordinator.applyPreference(rawPhone: "0813-0000-0456", consented: true, now: t0.addingTimeInterval(1))
+        let updateFlush = Task {
+            await coordinator.flushIfNeeded(now: t0.addingTimeInterval(1), ignoreBackoff: true)
+        }
+        await transport.waitUntilUpdatePaused()
+
+        _ = await coordinator.applyPreference(rawPhone: "0814-0000-0789", consented: true, now: t0.addingTimeInterval(2))
+        let duringUpdate = await coordinator.applyPreference(rawPhone: "0815-0000-0999", consented: true, now: t0.addingTimeInterval(3))
+        XCTAssertEqual(duringUpdate.status, .pendingUpload(attemptCount: 0))
+
+        await transport.resumeUpdateSuccess()
+        snap = await updateFlush.value
+
+        XCTAssertEqual(snap.status, .registered(revision: 3))
+        XCTAssertEqual(snap.acknowledgedPhone, "+6281500000999")
+        XCTAssertNil(snap.pendingAction)
+        var updates = await transport.updates
+        XCTAssertEqual(updates.map(\.revision), [2, 3])
+        XCTAssertEqual(updates.map(\.canonicalPhone), ["+6281300000456", "+6281500000999"])
+
+        // Part B: Update rev 4 fails transiently while edit 0817 arrives -> promoted rev 5 sends cleanly after backoff.
+        await transport.setPauseNextUpdate(true)
+        _ = await coordinator.applyPreference(rawPhone: "0816-0000-0111", consented: true, now: t0.addingTimeInterval(4))
+        let failingUpdateFlush = Task {
+            await coordinator.flushIfNeeded(now: t0.addingTimeInterval(4), ignoreBackoff: true)
+        }
+        await transport.waitUntilUpdatePaused()
+
+        _ = await coordinator.applyPreference(rawPhone: "0817-0000-0222", consented: true, now: t0.addingTimeInterval(5))
+        await transport.resumeUpdateFailure(.transient("koneksi putus"))
+        snap = await failingUpdateFlush.value
+
+        XCTAssertEqual(snap.status, .pendingUpload(attemptCount: 1))
+        XCTAssertEqual(snap.pendingAction, .update)
+        XCTAssertEqual(snap.pendingPhone, "+6281700000222")
+        XCTAssertEqual(snap.pendingRevision, 5)
+        XCTAssertNotNil(snap.nextRetryAtMs)
+
+        // Backoff expires -> sends rev 5 with latest edited number automatically.
+        snap = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(20))
+        XCTAssertEqual(snap.status, .registered(revision: 5))
+        XCTAssertEqual(snap.acknowledgedPhone, "+6281700000222")
+        let serverPhone = await transport.serverPhone
+        let serverRevision = await transport.serverRevision
+        XCTAssertEqual(serverPhone, "+6281700000222")
+        XCTAssertEqual(serverRevision, 5)
+        updates = await transport.updates
+        XCTAssertEqual(updates.map(\.revision), [2, 3, 4, 5])
+    }
+
+    // MARK: NC-05 — plain save on pending DELETE keeps key, retry schedule, and attempt count
+
+    func testPlainSaveOnPendingDeletePreservesIdempotencyKeyAttemptCountAndBackoff() async {
+        let transport = NC04TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let coordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: secrets,
+            backoff: PhoneBackoffPolicy(baseDelaySeconds: 60, maxDelaySeconds: 60, maxJitterSeconds: 0),
+            jitterProvider: { 0 }
+        )
+
+        await transport.setPauseNextCreate(false)
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true, now: t0)
+        var snap = await coordinator.flushIfNeeded(now: t0, ignoreBackoff: true)
+        XCTAssertEqual(snap.status, .registered(revision: 1))
+
+        await transport.setDeleteError(.transient("offline"))
+        snap = await coordinator.withdrawConsent(now: t0.addingTimeInterval(1))
+        let originalDeleteKey = snap.pendingIdempotencyKey
+        let originalWithdrawalEpoch = snap.withdrawalEpoch
+        XCTAssertNotNil(originalDeleteKey)
+
+        snap = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(2), ignoreBackoff: true)
+        XCTAssertEqual(snap.status, .pendingWithdrawal)
+        XCTAssertEqual(snap.pendingAction, .delete)
+        XCTAssertEqual(snap.attemptCount, 1)
+        let expectedRetryAtMs = snap.nextRetryAtMs
+        XCTAssertNotNil(expectedRetryAtMs)
+        let deletesAfterFirstAttempt = await transport.deletes
+        XCTAssertEqual(deletesAfterFirstAttempt.count, 1)
+
+        // Plain shop-name save in D22 while consent toggle remains off (and even with phone cleared).
+        let resavedSamePhone = await coordinator.applyPreference(
+            rawPhone: "0812-0000-0123",
+            consented: false,
+            now: t0.addingTimeInterval(10)
+        )
+        XCTAssertEqual(resavedSamePhone.pendingAction, .delete)
+        XCTAssertEqual(resavedSamePhone.pendingIdempotencyKey, originalDeleteKey)
+        XCTAssertEqual(resavedSamePhone.nextRetryAtMs, expectedRetryAtMs)
+        XCTAssertEqual(resavedSamePhone.attemptCount, 1)
+        XCTAssertEqual(resavedSamePhone.withdrawalEpoch, originalWithdrawalEpoch)
+
+        let resavedClearedPhone = await coordinator.applyPreference(
+            rawPhone: nil,
+            consented: false,
+            now: t0.addingTimeInterval(15)
+        )
+        XCTAssertEqual(resavedClearedPhone.pendingIdempotencyKey, originalDeleteKey)
+        XCTAssertEqual(resavedClearedPhone.nextRetryAtMs, expectedRetryAtMs)
+        XCTAssertEqual(resavedClearedPhone.attemptCount, 1)
+
+        // Even when online again, flush inside the backoff window does nothing.
+        await transport.setDeleteError(nil)
+        let insideBackoff = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(30))
+        XCTAssertEqual(insideBackoff.status, .pendingWithdrawal)
+        var deletesNow = await transport.deletes
+        XCTAssertEqual(deletesNow.count, 1)
+
+        // Past backoff window, DELETE completes with the preserved idempotency key.
+        let pastBackoff = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(70))
+        XCTAssertEqual(pastBackoff.status, .withdrawn)
+        XCTAssertNil(pastBackoff.registrationID)
+        deletesNow = await transport.deletes
+        XCTAssertEqual(deletesNow.count, 2)
+        XCTAssertEqual(deletesNow.map(\.idempotencyKey), [originalDeleteKey!, originalDeleteKey!])
+    }
+}
+
+private actor NC04TrackingTransport: PhoneRegistrationTransport {
+    private var pauseNextCreate = true
+    private var pauseNextUpdate = false
+    private var createContinuation: CheckedContinuation<PhoneCreateResponse, Error>?
+    private var createPausedWaiter: CheckedContinuation<Void, Never>?
+    private var updateContinuation: CheckedContinuation<Void, Error>?
+    private var updatePausedWaiter: CheckedContinuation<Void, Never>?
+    private var deleteError: PhoneRegistrationTransportError?
+
+    private var activeRequests = 0
+    private(set) var maxConcurrentRequests = 0
+    private(set) var createRequests: [PhoneCreateRequest] = []
+    private(set) var createdPhones: [String] = []
+    private(set) var updates: [PhoneUpdateRequest] = []
+    private(set) var deletes: [PhoneDeleteRequest] = []
+    private(set) var serverPhone: String?
+    private(set) var serverRevision = 0
+    private var idempotencyMap: [String: (id: String, cred: String, nonce: String, phone: String)] = [:]
+
+    func setPauseNextCreate(_ pause: Bool) { pauseNextCreate = pause }
+    func setPauseNextUpdate(_ pause: Bool) { pauseNextUpdate = pause }
+    func setDeleteError(_ error: PhoneRegistrationTransportError?) { deleteError = error }
+
+    func waitUntilCreatePaused() async {
+        if createContinuation != nil { return }
+        await withCheckedContinuation { createPausedWaiter = $0 }
+    }
+
+    func waitUntilUpdatePaused() async {
+        if updateContinuation != nil { return }
+        await withCheckedContinuation { updatePausedWaiter = $0 }
+    }
+
+    func resumeCreateSuccess() {
+        let req = createRequests.last!
+        let record = (id: "reg-nc04", cred: "cred-nc04", nonce: req.registrationNonceSecret, phone: req.canonicalPhone)
+        idempotencyMap[req.idempotencyKey] = record
+        createdPhones.append(req.canonicalPhone)
+        serverPhone = req.canonicalPhone
+        serverRevision = 1
+        createContinuation?.resume(returning: PhoneCreateResponse(registrationID: record.id, updateCredential: record.cred))
+        createContinuation = nil
+    }
+
+    func resumeCreateAmbiguousTimeout() {
+        // Server recorded the create despite client timing out!
+        let req = createRequests.last!
+        idempotencyMap[req.idempotencyKey] = (id: "reg-nc04", cred: "cred-nc04", nonce: req.registrationNonceSecret, phone: req.canonicalPhone)
+        serverPhone = req.canonicalPhone
+        serverRevision = 1
+        createContinuation?.resume(throwing: PhoneRegistrationTransportError.transient("timeout ambigu"))
+        createContinuation = nil
+    }
+
+    func resumeUpdateSuccess() {
+        let req = updates.last!
+        serverPhone = req.canonicalPhone
+        serverRevision = req.revision
+        updateContinuation?.resume()
+        updateContinuation = nil
+    }
+
+    func resumeUpdateFailure(_ error: PhoneRegistrationTransportError) {
+        updateContinuation?.resume(throwing: error)
+        updateContinuation = nil
+    }
+
+    func create(_ request: PhoneCreateRequest) async throws -> PhoneCreateResponse {
+        activeRequests += 1
+        maxConcurrentRequests = max(maxConcurrentRequests, activeRequests)
+        defer { activeRequests -= 1 }
+
+        createRequests.append(request)
+        if pauseNextCreate {
+            createPausedWaiter?.resume()
+            createPausedWaiter = nil
+            return try await withCheckedThrowingContinuation { cont in
+                createContinuation = cont
+            }
+        }
+        if let existing = idempotencyMap[request.idempotencyKey] {
+            guard existing.nonce == request.registrationNonceSecret else {
+                throw PhoneRegistrationTransportError.terminal("nonce mismatch")
+            }
+            return PhoneCreateResponse(registrationID: existing.id, updateCredential: existing.cred)
+        }
+        let record = (id: "reg-nc04", cred: "cred-nc04", nonce: request.registrationNonceSecret, phone: request.canonicalPhone)
+        idempotencyMap[request.idempotencyKey] = record
+        createdPhones.append(request.canonicalPhone)
+        serverPhone = request.canonicalPhone
+        serverRevision = 1
+        return PhoneCreateResponse(registrationID: record.id, updateCredential: record.cred)
+    }
+
+    func update(_ request: PhoneUpdateRequest) async throws {
+        activeRequests += 1
+        maxConcurrentRequests = max(maxConcurrentRequests, activeRequests)
+        defer { activeRequests -= 1 }
+
+        updates.append(request)
+        if pauseNextUpdate {
+            pauseNextUpdate = false
+            updatePausedWaiter?.resume()
+            updatePausedWaiter = nil
+            return try await withCheckedThrowingContinuation { cont in
+                updateContinuation = cont
+            }
+        }
+        serverPhone = request.canonicalPhone
+        serverRevision = request.revision
+    }
+
+    func delete(_ request: PhoneDeleteRequest) async throws {
+        activeRequests += 1
+        maxConcurrentRequests = max(maxConcurrentRequests, activeRequests)
+        defer { activeRequests -= 1 }
+
+        deletes.append(request)
+        if let deleteError {
+            throw deleteError
+        }
+        serverPhone = nil
+    }
+}
+
+private actor SnapshotRecorder {
+    private var snapshots: [PhoneRegistrationStateSnapshot] = []
+    var lastSnapshot: PhoneRegistrationStateSnapshot? { snapshots.last }
+    func record(_ snapshot: PhoneRegistrationStateSnapshot) {
+        snapshots.append(snapshot)
     }
 }
 

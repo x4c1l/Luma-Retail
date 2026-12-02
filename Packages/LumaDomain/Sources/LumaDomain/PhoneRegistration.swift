@@ -250,8 +250,15 @@ public struct PhoneRegistrationStateSnapshot: Codable, Equatable, Sendable {
     public var canonicalPhone: String?
     public var consentMetadata: PhoneRegistrationConsentMetadata?
     public var registrationID: String?
+    /// Latest revision acknowledged by the server (0 before create ack).
     public var revision: Int
+    /// Last canonical phone acknowledged by the server.
+    public var acknowledgedPhone: String?
     public var pendingAction: PendingAction?
+    /// Exact payload locked to the pending/in-flight create or update request.
+    public var pendingPhone: String?
+    public var pendingConsentMetadata: PhoneRegistrationConsentMetadata?
+    public var pendingRevision: Int?
     public var pendingIdempotencyKey: String?
     public var attemptCount: Int
     public var nextRetryAtMs: Int64?
@@ -265,7 +272,11 @@ public struct PhoneRegistrationStateSnapshot: Codable, Equatable, Sendable {
         consentMetadata: PhoneRegistrationConsentMetadata? = nil,
         registrationID: String? = nil,
         revision: Int = 0,
+        acknowledgedPhone: String? = nil,
         pendingAction: PendingAction? = nil,
+        pendingPhone: String? = nil,
+        pendingConsentMetadata: PhoneRegistrationConsentMetadata? = nil,
+        pendingRevision: Int? = nil,
         pendingIdempotencyKey: String? = nil,
         attemptCount: Int = 0,
         nextRetryAtMs: Int64? = nil,
@@ -278,7 +289,11 @@ public struct PhoneRegistrationStateSnapshot: Codable, Equatable, Sendable {
         self.consentMetadata = consentMetadata
         self.registrationID = registrationID
         self.revision = revision
+        self.acknowledgedPhone = acknowledgedPhone
         self.pendingAction = pendingAction
+        self.pendingPhone = pendingPhone
+        self.pendingConsentMetadata = pendingConsentMetadata
+        self.pendingRevision = pendingRevision
         self.pendingIdempotencyKey = pendingIdempotencyKey
         self.attemptCount = attemptCount
         self.nextRetryAtMs = nextRetryAtMs
@@ -302,6 +317,7 @@ public actor PhoneRegistrationCoordinator {
 
     private var isFlushing = false
     private var createInFlightEpoch: Int?
+    private var updateInFlightEpoch: Int?
 
     public init(
         initialState: PhoneRegistrationStateSnapshot = PhoneRegistrationStateSnapshot(),
@@ -329,6 +345,8 @@ public actor PhoneRegistrationCoordinator {
 
     /// Updates the owner's consent preference and optional phone number.
     /// Turning consent off or clearing the phone invokes local withdrawal immediately.
+    /// Edits saved during an in-flight create or update update desired state without
+    /// mutating the active wire payload/key/nonce and trigger automatic follow-up sync.
     public func applyPreference(
         rawPhone: String?,
         consented: Bool,
@@ -339,20 +357,46 @@ public actor PhoneRegistrationCoordinator {
             return await withdrawConsent(now: now)
         }
 
-        state.isConsented = true
-        state.canonicalPhone = canonical
-        state.consentMetadata = PhoneRegistrationConsentMetadata(
+        let newMeta = PhoneRegistrationConsentMetadata(
             consentedAtMs: Int64(now.timeIntervalSince1970 * 1000)
         )
-        state.nextRetryAtMs = nil
-        state.attemptCount = 0
 
-        if let _ = state.registrationID {
-            state.revision += 1
-            state.pendingAction = .update
-            state.pendingIdempotencyKey = UUID().uuidString
-            state.status = .pendingUpload(attemptCount: 0)
+        // If already synced to this exact number and consent is still on with nothing pending,
+        // avoid inventing a redundant revision/PUT on plain profile saves.
+        if state.isConsented,
+           state.registrationID != nil,
+           state.pendingAction == nil,
+           state.acknowledgedPhone == canonical,
+           canonical == state.canonicalPhone {
+            return state
+        }
+
+        state.isConsented = true
+        state.canonicalPhone = canonical
+        state.consentMetadata = newMeta
+
+        if state.registrationID != nil {
+            if updateInFlightEpoch != nil {
+                // Keep active PUT payload/key/revision frozen; follow-up pass will detect
+                // `canonicalPhone != sentPhone` and queue monotonic revision + 1 automatically.
+                state.status = .pendingUpload(attemptCount: state.attemptCount)
+            } else {
+                let nextRevision = max(state.revision + 1, (state.pendingRevision ?? state.revision) + 1)
+                state.pendingAction = .update
+                state.pendingPhone = canonical
+                state.pendingConsentMetadata = newMeta
+                state.pendingRevision = nextRevision
+                state.pendingIdempotencyKey = UUID().uuidString
+                state.nextRetryAtMs = nil
+                state.attemptCount = 0
+                state.status = .pendingUpload(attemptCount: 0)
+            }
         } else {
+            let createLocked =
+                createInFlightEpoch != nil
+                || state.hasAmbiguousCreate
+                || state.attemptCount > 0
+
             if state.pendingAction != .create || state.pendingIdempotencyKey == nil {
                 state.pendingIdempotencyKey = UUID().uuidString
                 await secretStore.saveSecret(
@@ -360,8 +404,17 @@ public actor PhoneRegistrationCoordinator {
                     forKey: Self.nonceSecretKey
                 )
             }
+            if !createLocked {
+                state.pendingPhone = canonical
+                state.pendingConsentMetadata = newMeta
+                state.nextRetryAtMs = nil
+                state.attemptCount = 0
+            } else if state.pendingPhone == nil {
+                state.pendingPhone = canonical
+                state.pendingConsentMetadata = newMeta
+            }
             state.pendingAction = .create
-            state.status = .pendingUpload(attemptCount: 0)
+            state.status = .pendingUpload(attemptCount: state.attemptCount)
         }
 
         await persistSnapshot?(state)
@@ -370,14 +423,24 @@ public actor PhoneRegistrationCoordinator {
 
     /// Immediately suppresses pending writes and queues authenticated revocation or
     /// ambiguous-create reconciliation when needed (TR §7 DELETE contract).
-    /// When the installation has never consented or queued anything (`status == .localOnly`),
-    /// keeps `.localOnly` instead of reporting `"Persetujuan dicabut"` (NC-03).
+    /// When the installation has never consented (`status == .localOnly`), stays `.localOnly` (NC-03).
+    /// When revocation/DELETE is already pending with consent off, keeps the DELETE idempotency
+    /// key and backoff schedule untouched (NC-05).
     public func withdrawConsent(now _: Date = Date()) async -> PhoneRegistrationStateSnapshot {
+        let alreadyPendingRevocation =
+            !state.isConsented
+            && (state.pendingAction == .delete || state.pendingAction == .reconcileCreateThenDelete)
+        if alreadyPendingRevocation {
+            await persistSnapshot?(state)
+            return state
+        }
+
         let hadPriorConsentOrQueue =
             state.isConsented
             || state.registrationID != nil
             || state.pendingAction != nil
             || createInFlightEpoch != nil
+            || updateInFlightEpoch != nil
             || state.hasAmbiguousCreate
 
         state.isConsented = false
@@ -393,15 +456,21 @@ public actor PhoneRegistrationCoordinator {
 
         if state.registrationID != nil {
             state.pendingAction = .delete
+            state.pendingPhone = nil
+            state.pendingRevision = nil
+            state.pendingConsentMetadata = nil
             state.pendingIdempotencyKey = UUID().uuidString
             state.status = .pendingWithdrawal
         } else if createInFlightEpoch != nil || state.hasAmbiguousCreate {
-            // Preserve the original idempotency key & nonce so we can reconcile/revoke
-            // safely before discarding the queue item.
+            // Preserve original pendingPhone, idempotencyKey, and nonce so ambiguous create
+            // is reconciled and deleted cleanly before discarding the queue item.
             state.pendingAction = .reconcileCreateThenDelete
             state.status = .pendingWithdrawal
         } else {
             state.pendingAction = nil
+            state.pendingPhone = nil
+            state.pendingRevision = nil
+            state.pendingConsentMetadata = nil
             state.pendingIdempotencyKey = nil
             state.hasAmbiguousCreate = false
             await secretStore.deleteSecret(forKey: Self.nonceSecretKey)
@@ -419,52 +488,84 @@ public actor PhoneRegistrationCoordinator {
         state = PhoneRegistrationStateSnapshot(status: .localOnly)
         state.withdrawalEpoch += 1
         createInFlightEpoch = nil
+        updateInFlightEpoch = nil
         await secretStore.deleteSecret(forKey: Self.nonceSecretKey)
         await secretStore.deleteSecret(forKey: Self.credentialSecretKey)
         await persistSnapshot?(state)
     }
 
-    /// Processes at most one serialized flush pass. Duplicate connectivity callbacks
-    /// while a flush is already running are ignored cleanly.
+    /// Processes queued work one active request at a time. Automatically chains any
+    /// immediate follow-up work (e.g., phone edited during an in-flight create/update,
+    /// or withdrawal while in flight) while stopping as soon as backoff is scheduled.
     public func flushIfNeeded(
         now: Date = Date(),
         ignoreBackoff: Bool = false
     ) async -> PhoneRegistrationStateSnapshot {
         guard !isFlushing else { return state }
-        guard let action = state.pendingAction else { return state }
+        guard state.pendingAction != nil else { return state }
 
-        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-        if !ignoreBackoff, let retryAt = state.nextRetryAtMs, nowMs < retryAt {
+        let initialNowMs = Int64(now.timeIntervalSince1970 * 1000)
+        if !ignoreBackoff, let retryAt = state.nextRetryAtMs, initialNowMs < retryAt {
             return state
         }
 
         isFlushing = true
         defer { isFlushing = false }
 
-        switch action {
-        case .create:
-            await performCreate(nowMs: nowMs)
-        case .update:
-            await performUpdate(nowMs: nowMs)
-        case .delete:
-            await performDelete(nowMs: nowMs)
-        case .reconcileCreateThenDelete:
-            await performReconcileCreateThenDelete(nowMs: nowMs)
+        // Backoff gate has passed (or was bypassed): clear stale scheduled retry
+        // so the upcoming step runs; if a step fails transiently, `scheduleRetry`
+        // sets `nextRetryAtMs` again and exits this loop cleanly.
+        state.nextRetryAtMs = nil
+
+        while let action = state.pendingAction {
+            let stepNowMs = Int64(now.timeIntervalSince1970 * 1000)
+            let attemptsBefore = state.attemptCount
+            let keyBefore = state.pendingIdempotencyKey
+            let phoneBefore = state.pendingPhone
+            let revisionBefore = state.pendingRevision
+
+            switch action {
+            case .create:
+                await performCreate(nowMs: stepNowMs)
+            case .update:
+                await performUpdate(nowMs: stepNowMs)
+            case .delete:
+                await performDelete(nowMs: stepNowMs)
+            case .reconcileCreateThenDelete:
+                await performReconcileCreateThenDelete(nowMs: stepNowMs)
+            }
+
+            await persistSnapshot?(state)
+
+            if state.nextRetryAtMs != nil {
+                break
+            }
+            let progressed =
+                state.pendingAction != action
+                || state.pendingIdempotencyKey != keyBefore
+                || state.pendingPhone != phoneBefore
+                || state.pendingRevision != revisionBefore
+                || state.attemptCount != attemptsBefore
+            if !progressed {
+                // Safety guard against non-progressing loops.
+                break
+            }
         }
 
-        await persistSnapshot?(state)
         return state
     }
 
     private func performCreate(nowMs: Int64) async {
         guard
             state.isConsented,
-            let phone = state.canonicalPhone,
-            let meta = state.consentMetadata,
+            let phone = state.pendingPhone ?? state.canonicalPhone,
+            let meta = state.pendingConsentMetadata ?? state.consentMetadata,
             let idempotencyKey = state.pendingIdempotencyKey
         else {
             return
         }
+        if state.pendingPhone == nil { state.pendingPhone = phone }
+        if state.pendingConsentMetadata == nil { state.pendingConsentMetadata = meta }
 
         let nonce: String
         if let existingNonce = await secretStore.loadSecret(forKey: Self.nonceSecretKey) {
@@ -498,21 +599,41 @@ public actor PhoneRegistrationCoordinator {
                 forKey: Self.credentialSecretKey
             )
             state.hasAmbiguousCreate = false
+            state.acknowledgedPhone = phone
+            state.revision = max(1, state.revision)
 
             // Anti-resurrection invariant: if consent was withdrawn while create was
             // in flight, transition straight to authenticated DELETE, never `.registered`.
             if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
                 state.pendingAction = .delete
+                state.pendingPhone = nil
+                state.pendingRevision = nil
+                state.pendingConsentMetadata = nil
                 state.pendingIdempotencyKey = UUID().uuidString
                 state.nextRetryAtMs = nil
                 state.attemptCount = 0
                 state.status = .pendingWithdrawal
-                await performDelete(nowMs: nowMs)
                 return
             }
 
-            state.revision = max(1, state.revision)
+            // NC-04: If owner saved a newer phone while create was in flight (or during retry),
+            // queue a monotonic revision-2 update immediately rather than dropping the edit.
+            if let desiredPhone = state.canonicalPhone, desiredPhone != phone {
+                state.pendingAction = .update
+                state.pendingPhone = desiredPhone
+                state.pendingConsentMetadata = state.consentMetadata
+                state.pendingRevision = state.revision + 1
+                state.pendingIdempotencyKey = UUID().uuidString
+                state.nextRetryAtMs = nil
+                state.attemptCount = 0
+                state.status = .pendingUpload(attemptCount: 0)
+                return
+            }
+
             state.pendingAction = nil
+            state.pendingPhone = nil
+            state.pendingRevision = nil
+            state.pendingConsentMetadata = nil
             state.pendingIdempotencyKey = nil
             state.nextRetryAtMs = nil
             state.attemptCount = 0
@@ -533,6 +654,9 @@ public actor PhoneRegistrationCoordinator {
                     await finalizeWithdrawalCleanup()
                 } else {
                     state.pendingAction = nil
+                    state.pendingPhone = nil
+                    state.pendingRevision = nil
+                    state.pendingConsentMetadata = nil
                     state.pendingIdempotencyKey = nil
                     state.nextRetryAtMs = nil
                     state.status = .failedTerminal(message: message)
@@ -560,39 +684,76 @@ public actor PhoneRegistrationCoordinator {
             return
         }
         guard
-            let phone = state.canonicalPhone,
+            let phone = state.pendingPhone ?? state.canonicalPhone,
             let idempotencyKey = state.pendingIdempotencyKey,
             let credential = await secretStore.loadSecret(forKey: Self.credentialSecretKey)
         else {
             state.registrationID = nil
             state.pendingAction = .create
+            state.pendingPhone = state.canonicalPhone
+            state.pendingConsentMetadata = state.consentMetadata
+            state.pendingRevision = nil
             state.pendingIdempotencyKey = UUID().uuidString
             state.nextRetryAtMs = nil
             return
         }
 
+        let targetRevision = state.pendingRevision ?? max(state.revision + 1, 2)
+        state.pendingPhone = phone
+        state.pendingRevision = targetRevision
+
         let startedWithdrawalEpoch = state.withdrawalEpoch
+        updateInFlightEpoch = startedWithdrawalEpoch
+        defer {
+            if updateInFlightEpoch == startedWithdrawalEpoch {
+                updateInFlightEpoch = nil
+            }
+        }
+
         do {
             try await transport.update(
                 PhoneUpdateRequest(
                     registrationID: registrationID,
                     updateCredential: credential,
                     canonicalPhone: phone,
-                    revision: state.revision,
+                    revision: targetRevision,
                     idempotencyKey: idempotencyKey
                 )
             )
+            state.acknowledgedPhone = phone
+            state.revision = max(state.revision, targetRevision)
+
             // Delayed update response must never resurrect a revoked registration.
             if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
                 state.pendingAction = .delete
+                state.pendingPhone = nil
+                state.pendingRevision = nil
+                state.pendingConsentMetadata = nil
                 state.pendingIdempotencyKey = UUID().uuidString
                 state.nextRetryAtMs = nil
                 state.attemptCount = 0
                 state.status = .pendingWithdrawal
-                await performDelete(nowMs: nowMs)
                 return
             }
+
+            // NC-04: If owner edited the number again while this update was in flight,
+            // enqueue a follow-up update at monotonic revision + 1 without reporting `.registered`.
+            if let desiredPhone = state.canonicalPhone, desiredPhone != phone {
+                state.pendingAction = .update
+                state.pendingPhone = desiredPhone
+                state.pendingConsentMetadata = state.consentMetadata
+                state.pendingRevision = state.revision + 1
+                state.pendingIdempotencyKey = UUID().uuidString
+                state.nextRetryAtMs = nil
+                state.attemptCount = 0
+                state.status = .pendingUpload(attemptCount: 0)
+                return
+            }
+
             state.pendingAction = nil
+            state.pendingPhone = nil
+            state.pendingRevision = nil
+            state.pendingConsentMetadata = nil
             state.pendingIdempotencyKey = nil
             state.nextRetryAtMs = nil
             state.attemptCount = 0
@@ -605,31 +766,70 @@ public actor PhoneRegistrationCoordinator {
                     return
                 }
                 state.pendingAction = .delete
+                state.pendingPhone = nil
+                state.pendingRevision = nil
+                state.pendingConsentMetadata = nil
+                if state.pendingIdempotencyKey == nil || state.pendingIdempotencyKey == idempotencyKey {
+                    state.pendingIdempotencyKey = UUID().uuidString
+                }
+                state.nextRetryAtMs = nil
+                state.attemptCount = 0
                 state.status = .pendingWithdrawal
-                await performDelete(nowMs: nowMs)
                 return
             }
             switch error {
             case .transient:
+                promoteEditedUpdateIfSuperseded(sentPhone: phone, sentRevision: targetRevision)
                 scheduleRetry(nowMs: nowMs)
             case .terminal(let message):
-                state.pendingAction = nil
-                state.pendingIdempotencyKey = nil
-                state.nextRetryAtMs = nil
-                state.status = .failedTerminal(message: message)
+                // If the failed update was for a stale number and the owner already supplied a newer
+                // number (not a credential error), allow the newer number to try cleanly; otherwise
+                // wait in failedTerminal without silent infinite retries.
+                if let desiredPhone = state.canonicalPhone,
+                   desiredPhone != phone,
+                   !message.localizedCaseInsensitiveContains("kredensial") {
+                    state.pendingAction = .update
+                    state.pendingPhone = desiredPhone
+                    state.pendingConsentMetadata = state.consentMetadata
+                    state.pendingRevision = max(state.revision + 1, targetRevision + 1)
+                    state.pendingIdempotencyKey = UUID().uuidString
+                    state.nextRetryAtMs = nil
+                    state.attemptCount = 0
+                    state.status = .pendingUpload(attemptCount: 0)
+                } else {
+                    state.pendingAction = nil
+                    state.pendingPhone = nil
+                    state.pendingRevision = nil
+                    state.pendingConsentMetadata = nil
+                    state.pendingIdempotencyKey = nil
+                    state.nextRetryAtMs = nil
+                    state.status = .failedTerminal(message: message)
+                }
             case .notFound:
-                // Remote registration gone: reset ID so next consented flush re-creates.
+                // Remote registration gone: reset ID so next consented flush re-creates latest number.
                 state.registrationID = nil
+                state.acknowledgedPhone = nil
                 state.pendingAction = .create
+                state.pendingPhone = state.canonicalPhone
+                state.pendingConsentMetadata = state.consentMetadata
+                state.pendingRevision = nil
                 state.pendingIdempotencyKey = UUID().uuidString
                 scheduleRetry(nowMs: nowMs)
             }
         } catch {
             if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
                 state.pendingAction = .delete
+                state.pendingPhone = nil
+                state.pendingRevision = nil
+                state.pendingConsentMetadata = nil
+                if state.pendingIdempotencyKey == nil || state.pendingIdempotencyKey == idempotencyKey {
+                    state.pendingIdempotencyKey = UUID().uuidString
+                }
+                state.nextRetryAtMs = nil
+                state.attemptCount = 0
                 state.status = .pendingWithdrawal
-                await performDelete(nowMs: nowMs)
             } else {
+                promoteEditedUpdateIfSuperseded(sentPhone: phone, sentRevision: targetRevision)
                 scheduleRetry(nowMs: nowMs)
             }
         }
@@ -637,8 +837,8 @@ public actor PhoneRegistrationCoordinator {
 
     private func performReconcileCreateThenDelete(nowMs: Int64) async {
         guard
-            let phone = state.canonicalPhone,
-            let meta = state.consentMetadata,
+            let phone = state.pendingPhone ?? state.canonicalPhone,
+            let meta = state.pendingConsentMetadata ?? state.consentMetadata,
             let idempotencyKey = state.pendingIdempotencyKey,
             let nonce = await secretStore.loadSecret(forKey: Self.nonceSecretKey)
         else {
@@ -663,10 +863,12 @@ public actor PhoneRegistrationCoordinator {
             )
             state.hasAmbiguousCreate = false
             state.pendingAction = .delete
+            state.pendingPhone = nil
+            state.pendingRevision = nil
+            state.pendingConsentMetadata = nil
             state.pendingIdempotencyKey = UUID().uuidString
             state.attemptCount = 0
             state.nextRetryAtMs = nil
-            await performDelete(nowMs: nowMs)
         } catch let error as PhoneRegistrationTransportError {
             switch error {
             case .transient:
@@ -709,6 +911,9 @@ public actor PhoneRegistrationCoordinator {
                 state.status = .pendingWithdrawal
             case .terminal(let message):
                 state.pendingAction = nil
+                state.pendingPhone = nil
+                state.pendingRevision = nil
+                state.pendingConsentMetadata = nil
                 state.nextRetryAtMs = nil
                 state.status = .failedTerminal(message: message)
             }
@@ -718,9 +923,24 @@ public actor PhoneRegistrationCoordinator {
         }
     }
 
+    private func promoteEditedUpdateIfSuperseded(sentPhone: String, sentRevision: Int) {
+        guard let desiredPhone = state.canonicalPhone, desiredPhone != sentPhone else {
+            return
+        }
+        state.pendingAction = .update
+        state.pendingPhone = desiredPhone
+        state.pendingConsentMetadata = state.consentMetadata
+        state.pendingRevision = max(state.revision + 1, sentRevision + 1)
+        state.pendingIdempotencyKey = UUID().uuidString
+    }
+
     private func finalizeWithdrawalCleanup() async {
         state.registrationID = nil
+        state.acknowledgedPhone = nil
         state.pendingAction = nil
+        state.pendingPhone = nil
+        state.pendingRevision = nil
+        state.pendingConsentMetadata = nil
         state.pendingIdempotencyKey = nil
         state.hasAmbiguousCreate = false
         state.nextRetryAtMs = nil
