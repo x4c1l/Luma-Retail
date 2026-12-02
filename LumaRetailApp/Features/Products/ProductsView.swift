@@ -34,14 +34,6 @@ struct ProductsView: View {
                 )
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showScan = true
-                    } label: {
-                        Label("Scan barcode", systemImage: "barcode.viewfinder")
-                    }
-                    .accessibilityLabel("Scan barcode")
-                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         scanPrefill = nil
@@ -53,13 +45,11 @@ struct ProductsView: View {
                     .accessibilityIdentifier("products-add")
                 }
             }
-            .searchable(
-                text: $catalog.searchText,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Cari nama atau barcode"
-            )
             .safeAreaInset(edge: .top, spacing: 0) {
-                filterBar
+                VStack(spacing: 0) {
+                    searchRow
+                    filterBar
+                }
             }
         }
         .task(id: "\(catalog.queryKey)|\(reloadToken)") {
@@ -106,6 +96,50 @@ struct ProductsView: View {
         pendingCreateBarcode = nil
         scanPrefill = code
         showCreate = true
+    }
+
+    /// D06: the scan lookup sits beside the search field, so one row covers
+    /// both ways to find a product (Design Brief D06, "scan lookup dekat
+    /// pencarian"). Clearing the text repaints the list through `queryKey`.
+    private var searchRow: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(LumaTheme.ink.opacity(0.55))
+                TextField("Cari nama atau barcode", text: $catalog.searchText)
+                    .textFieldStyle(.plain)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .accessibilityIdentifier("products-search")
+                if !catalog.searchText.isEmpty {
+                    Button {
+                        catalog.searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(LumaTheme.ink.opacity(0.45))
+                    }
+                    .accessibilityLabel("Hapus pencarian")
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: LumaTheme.minimumHitTarget)
+            .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+
+            Button {
+                showScan = true
+            } label: {
+                Label("Scan barcode", systemImage: "barcode.viewfinder")
+                    .labelStyle(.iconOnly)
+                    .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+            }
+            .buttonStyle(.bordered)
+            .tint(LumaTheme.forest)
+            .accessibilityLabel("Scan barcode")
+            .accessibilityIdentifier("products-scan")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 
     private var filterBar: some View {
