@@ -103,7 +103,7 @@ public struct Shop: Equatable, Sendable {
         TimeZone(identifier: timeZoneIdentifier) ?? TimeZone.current
     }
 
-    private static func trimmedOrNil(_ value: String?) -> String? {
+    public static func trimmedOrNil(_ value: String?) -> String? {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed

@@ -98,6 +98,13 @@ struct ScreenshotHostView: View {
                 ReceiptView(model: cart.receiptModel(for: sale), onDone: {})
             }
 
+        case .d19:
+            if let receiptTemplate = session.receiptTemplate {
+                NavigationStack {
+                    ReceiptTemplateSettingsView(model: receiptTemplate)
+                }
+            }
+
         case .d20:
             tabShell(session, tab: .sales)
 
@@ -121,7 +128,8 @@ struct ScreenshotHostView: View {
            let stockAlerts = session.stockAlerts,
            let scanner = session.scanner,
            let shopSettings = session.shopSettings,
-           let shopProfile = session.shopProfile {
+           let shopProfile = session.shopProfile,
+           let receiptTemplate = session.receiptTemplate {
             RootTabView(
                 storeName: session.storeName,
                 catalog: catalog,
@@ -131,6 +139,7 @@ struct ScreenshotHostView: View {
                 scanner: scanner,
                 shopSettings: shopSettings,
                 shopProfile: shopProfile,
+                receiptTemplate: receiptTemplate,
                 initialTab: tab
             )
         }

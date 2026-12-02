@@ -24,6 +24,7 @@ enum ScreenshotScreen: String, CaseIterable {
     case d15 = "D15"
     case d16 = "D16"
     case d17 = "D17"
+    case d19 = "D19"
     case d20 = "D20"
     case d22 = "D22"
 

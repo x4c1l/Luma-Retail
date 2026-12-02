@@ -54,6 +54,8 @@
 		B20000000000000000000065 /* DiscountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000064 /* DiscountSheet.swift */; };
 		B20000000000000000000067 /* ShopSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000066 /* ShopSettingsModel.swift */; };
 		B20000000000000000000099 /* ShopProfileSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000098 /* ShopProfileSettingsModel.swift */; };
+		B2000000000000000000009B /* ReceiptTemplateSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000009A /* ReceiptTemplateSettingsModel.swift */; };
+		B2000000000000000000009D /* ReceiptTemplateSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000009C /* ReceiptTemplateSettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -104,6 +106,8 @@
 		B20000000000000000000064 /* DiscountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Cart/DiscountSheet.swift; sourceTree = "<group>"; };
 		B20000000000000000000066 /* ShopSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ShopSettingsModel.swift; sourceTree = "<group>"; };
 		B20000000000000000000098 /* ShopProfileSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ShopProfileSettingsModel.swift; sourceTree = "<group>"; };
+		B2000000000000000000009A /* ReceiptTemplateSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ReceiptTemplateSettingsModel.swift; sourceTree = "<group>"; };
+		B2000000000000000000009C /* ReceiptTemplateSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ReceiptTemplateSettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -184,6 +188,8 @@
 				B20000000000000000000064 /* DiscountSheet.swift */,
 				B20000000000000000000066 /* ShopSettingsModel.swift */,
 				B20000000000000000000098 /* ShopProfileSettingsModel.swift */,
+				B2000000000000000000009A /* ReceiptTemplateSettingsModel.swift */,
+				B2000000000000000000009C /* ReceiptTemplateSettingsView.swift */,
 			);
 			path = LumaRetailApp;
 			sourceTree = "<group>";
@@ -362,6 +368,8 @@
 				B20000000000000000000065 /* DiscountSheet.swift in Sources */,
 				B20000000000000000000067 /* ShopSettingsModel.swift in Sources */,
 				B20000000000000000000099 /* ShopProfileSettingsModel.swift in Sources */,
+				B2000000000000000000009B /* ReceiptTemplateSettingsModel.swift in Sources */,
+				B2000000000000000000009D /* ReceiptTemplateSettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

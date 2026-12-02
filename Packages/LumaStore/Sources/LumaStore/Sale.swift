@@ -143,9 +143,9 @@ public struct Sale: Equatable, Sendable, Identifiable {
     public var status: SaleStatus
     /// Shop name captured at checkout. A later rename never rewrites it.
     public var shopName: String
-    /// Receipt header captured at checkout; empty until the 4.4 template.
+    /// Receipt header captured at checkout. A later template edit never rewrites it.
     public var receiptHeader: String
-    /// Receipt footer captured at checkout; empty until the 4.4 template.
+    /// Receipt footer captured at checkout. A later template edit never rewrites it.
     public var receiptFooter: String
     public var lines: [SaleLine]
     public var payment: Payment

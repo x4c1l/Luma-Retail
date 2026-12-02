@@ -157,4 +157,60 @@ final class ShopRepositoryTests: XCTestCase {
     func testCurrencyIsIDROnly() {
         XCTAssertThrowsError(try Shop(name: "Warung", currencyCode: "USD"))
     }
+
+    func testSaveReceiptTemplateUpdatesOnlyTemplateAndPreservesProfileAndPPN() async throws {
+        let database = try makeTestDatabase()
+        let store = try database.open()
+
+        let created = Date(epochMilliseconds: 1_700_000_000_000)
+        let original = try Shop(
+            name: "Warung Bu Sari",
+            phone: "0812 0000 1111",
+            timeZoneIdentifier: "Asia/Jakarta",
+            ppnEnabled: true,
+            ppnRateBasisPoints: 1_100,
+            createdAt: created,
+            updatedAt: created
+        )
+        try await store.saveShop(original)
+
+        let saved = try await store.saveReceiptTemplate(
+            header: "  Jl. Merdeka No. 12\nTelp 0812-0000-1111  ",
+            footer: "\nTerima kasih\nBarang yang sudah dibeli tidak dapat ditukar\n"
+        )
+        XCTAssertEqual(saved.id, original.id)
+        XCTAssertEqual(saved.name, "Warung Bu Sari")
+        XCTAssertEqual(saved.phone, "0812 0000 1111")
+        XCTAssertEqual(saved.timeZoneIdentifier, "Asia/Jakarta")
+        XCTAssertTrue(saved.ppnEnabled)
+        XCTAssertEqual(saved.ppnRateBasisPoints, 1_100)
+        XCTAssertEqual(saved.createdAt, created)
+        XCTAssertEqual(saved.receiptHeader, "Jl. Merdeka No. 12\nTelp 0812-0000-1111")
+        XCTAssertEqual(saved.receiptFooter, "Terima kasih\nBarang yang sudah dibeli tidak dapat ditukar")
+
+        let reloaded = try await store.loadShop()
+        XCTAssertEqual(reloaded, saved)
+
+        let reset = try await store.saveReceiptTemplate(header: "   ", footer: nil)
+        XCTAssertNil(reset.receiptHeader)
+        XCTAssertNil(reset.receiptFooter)
+        XCTAssertEqual(reset.name, "Warung Bu Sari")
+        XCTAssertTrue(reset.ppnEnabled)
+        XCTAssertEqual(reset.ppnRateBasisPoints, 1_100)
+
+        await store.close()
+    }
+
+    func testSaveReceiptTemplateBeforeSetupThrows() async throws {
+        let database = try makeTestDatabase()
+        let store = try database.open()
+
+        do {
+            _ = try await store.saveReceiptTemplate(header: "Header", footer: "Footer")
+            XCTFail("expected shopNotConfigured")
+        } catch let error as StoreError {
+            XCTAssertEqual(error, .shopNotConfigured)
+        }
+        await store.close()
+    }
 }

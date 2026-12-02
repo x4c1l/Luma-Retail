@@ -34,6 +34,7 @@ struct RootTabView: View {
     let scanner: any BarcodeStore
     let shopSettings: ShopSettingsModel
     let shopProfile: ShopProfileSettingsModel
+    let receiptTemplate: ReceiptTemplateSettingsModel
 
     @State private var selection: RootTab
     /// The last real destination. Scan returns here, never to the empty tab.
@@ -54,6 +55,7 @@ struct RootTabView: View {
         scanner: any BarcodeStore,
         shopSettings: ShopSettingsModel,
         shopProfile: ShopProfileSettingsModel,
+        receiptTemplate: ReceiptTemplateSettingsModel,
         initialTab: RootTab = .home
     ) {
         self.storeName = storeName
@@ -64,6 +66,7 @@ struct RootTabView: View {
         self.scanner = scanner
         self.shopSettings = shopSettings
         self.shopProfile = shopProfile
+        self.receiptTemplate = receiptTemplate
         _selection = State(initialValue: initialTab)
         _destination = State(initialValue: initialTab)
     }
@@ -96,7 +99,12 @@ struct RootTabView: View {
                 .tabItem { Label("Penjualan", systemImage: "chart.bar") }
                 .tag(RootTab.sales)
 
-            SettingsView(storeName: storeName, shopSettings: shopSettings, shopProfile: shopProfile)
+            SettingsView(
+                storeName: storeName,
+                shopSettings: shopSettings,
+                shopProfile: shopProfile,
+                receiptTemplate: receiptTemplate
+            )
                 .tabItem { Label("Pengaturan", systemImage: "gearshape") }
                 .tag(RootTab.settings)
         }

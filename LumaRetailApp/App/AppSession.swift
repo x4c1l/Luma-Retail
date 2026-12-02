@@ -40,6 +40,8 @@ final class AppSession: ObservableObject {
     let shopSettings: ShopSettingsModel?
     /// Shop profile editing for D22 Toko.
     let shopProfile: ShopProfileSettingsModel?
+    /// Receipt header/footer template editing for D19.
+    let receiptTemplate: ReceiptTemplateSettingsModel?
 
     init(
         store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore
@@ -54,10 +56,13 @@ final class AppSession: ObservableObject {
         self.shopSettings = ShopSettingsModel(store: store)
         let profile = ShopProfileSettingsModel(store: store)
         self.shopProfile = profile
-        // A saved name must reach Beranda and the settings row, which read
-        // this session's shop. Wired after the last stored property so the
+        let template = ReceiptTemplateSettingsModel(store: store)
+        self.receiptTemplate = template
+        // A saved name or template must reach Beranda and settings rows, which
+        // read this session's shop. Wired after the last stored property so the
         // closure may capture self.
         profile.onSaved = { [weak self] shop in self?.shop = shop }
+        template.onSaved = { [weak self] shop in self?.shop = shop }
     }
 
     init(startupError: String) {
@@ -70,6 +75,7 @@ final class AppSession: ObservableObject {
         self.scanner = nil
         self.shopSettings = nil
         self.shopProfile = nil
+        self.receiptTemplate = nil
     }
 
     /// Creates the session with the production store, or a failure session when

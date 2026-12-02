@@ -87,7 +87,7 @@ extension LumaStore {
                 for: now,
                 timeZoneIdentifier: try shopTimeZoneIdentifier(shopID: shopID)
             )
-            let shopName = try shopName(shopID: shopID)
+            let shopSnapshot = try shopReceiptSnapshot(shopID: shopID)
             let reference = try nextSaleReference(
                 shopID: shopID,
                 businessDate: businessDate
@@ -102,7 +102,7 @@ extension LumaStore {
                 request: request,
                 cart: cart,
                 businessDate: businessDate,
-                shopName: shopName,
+                shopSnapshot: shopSnapshot,
                 now: now
             )
             try insertSaleLines(saleID: saleID, cart: cart, now: now)
@@ -275,7 +275,7 @@ extension LumaStore {
         request: CheckoutRequest,
         cart: CartDraft,
         businessDate: String,
-        shopName: String,
+        shopSnapshot: (name: String, header: String, footer: String),
         now: Date
     ) throws {
         let statement = try connection.prepare("""
@@ -285,7 +285,7 @@ extension LumaStore {
                 shop_name, receipt_header, receipt_footer,
                 discount_type, discount_value, discount_amount_rupiah,
                 tax_rate_basis_points, tax_base_rupiah, tax_amount_rupiah
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, '', '', ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
         try statement.bindText(id.uuidString, at: 1)
         try statement.bindText(shopID.uuidString, at: 2)
@@ -295,13 +295,15 @@ extension LumaStore {
         try statement.bindText(businessDate, at: 6)
         try statement.bindInt64(cart.subtotal.rupiah, at: 7)
         try statement.bindInt64(cart.total.rupiah, at: 8)
-        try statement.bindText(shopName, at: 9)
-        try statement.bindText(cart.discount.kind.rawValue, at: 10)
-        try statement.bindInt64(cart.discount.storedValue, at: 11)
-        try statement.bindInt64(cart.discountAmount.rupiah, at: 12)
-        try statement.bindInt64(Int64(cart.taxRateBasisPoints), at: 13)
-        try statement.bindInt64(cart.taxBase.rupiah, at: 14)
-        try statement.bindInt64(cart.taxAmount.rupiah, at: 15)
+        try statement.bindText(shopSnapshot.name, at: 9)
+        try statement.bindText(shopSnapshot.header, at: 10)
+        try statement.bindText(shopSnapshot.footer, at: 11)
+        try statement.bindText(cart.discount.kind.rawValue, at: 12)
+        try statement.bindInt64(cart.discount.storedValue, at: 13)
+        try statement.bindInt64(cart.discountAmount.rupiah, at: 14)
+        try statement.bindInt64(Int64(cart.taxRateBasisPoints), at: 15)
+        try statement.bindInt64(cart.taxBase.rupiah, at: 16)
+        try statement.bindInt64(cart.taxAmount.rupiah, at: 17)
         try statement.run()
     }
 
@@ -607,13 +609,19 @@ extension LumaStore {
         return id
     }
 
-    private func shopName(shopID: UUID) throws -> String {
-        let statement = try connection.prepare("SELECT name FROM shop WHERE id = ?")
+    private func shopReceiptSnapshot(shopID: UUID) throws -> (name: String, header: String, footer: String) {
+        let statement = try connection.prepare(
+            "SELECT name, receipt_header, receipt_footer FROM shop WHERE id = ?"
+        )
         try statement.bindText(shopID.uuidString, at: 1)
         guard try statement.step(), let name = statement.columnText(0) else {
             throw StoreError.shopNotConfigured
         }
-        return name
+        return (
+            name: name,
+            header: statement.columnText(1) ?? "",
+            footer: statement.columnText(2) ?? ""
+        )
     }
 
     func shopTimeZoneIdentifier(shopID: UUID) throws -> String {

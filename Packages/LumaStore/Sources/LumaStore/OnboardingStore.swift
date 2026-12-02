@@ -11,6 +11,9 @@ public protocol OnboardingStore: Sendable {
     /// Creates the shop, or updates the existing shop with the same id.
     /// Throws `StoreError.shopAlreadyExists` for a different id.
     func saveShop(_ shop: Shop) async throws
+    /// Updates only `receiptHeader` and `receiptFooter` on the single shop row
+    /// without overwriting profile, PPN, or other shop fields.
+    func saveReceiptTemplate(header: String?, footer: String?) async throws -> Shop
     /// True once a shop profile exists. Setup is complete at that point.
     func hasCompletedSetup() async throws -> Bool
     /// Returns the persisted onboarding draft, or `nil` when none is stored.

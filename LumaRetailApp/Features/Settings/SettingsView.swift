@@ -14,6 +14,7 @@ struct SettingsView: View {
     let storeName: String
     @ObservedObject var shopSettings: ShopSettingsModel
     @ObservedObject var shopProfile: ShopProfileSettingsModel
+    @ObservedObject var receiptTemplate: ReceiptTemplateSettingsModel
 
     private let groups = [
         "Toko",
@@ -47,7 +48,10 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(LumaTheme.paper.ignoresSafeArea())
             .navigationTitle("Pengaturan")
-            .task { await shopSettings.load() }
+            .task {
+                await shopSettings.load()
+                await receiptTemplate.load()
+            }
         }
     }
 
@@ -75,7 +79,7 @@ struct SettingsView: View {
         case "Toko":
             ShopProfileSettingsView(model: shopProfile)
         case "Penjualan dan struk":
-            SalesSettingsView(model: shopSettings)
+            SalesSettingsView(model: shopSettings, receiptTemplate: receiptTemplate)
         case "Printer":
             SettingsStateView(
                 title: "Printer",
@@ -119,7 +123,10 @@ struct ShopProfileSettingsView: View {
         }
         .background(LumaTheme.paper.ignoresSafeArea())
         .navigationTitle("Toko")
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await receiptTemplate.load()
+        }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -247,12 +254,14 @@ struct ShopProfileSettingsView: View {
     }
 }
 
-/// D22 · Penjualan dan struk: PPN toggle plus the rate field.
+/// D22 · Penjualan dan struk: PPN toggle, rate field, and route to D19
+/// Template struk.
 ///
 /// Editing here can only affect the next sale. Committed sales keep their
 /// stored rate and amount, so a saved receipt never changes.
 struct SalesSettingsView: View {
     @ObservedObject var model: ShopSettingsModel
+    @ObservedObject var receiptTemplate: ReceiptTemplateSettingsModel
     @FocusState private var rateFocused: Bool
 
     var body: some View {
@@ -303,9 +312,33 @@ struct SalesSettingsView: View {
                     .font(LumaTheme.helper)
                     .foregroundStyle(LumaTheme.ink.opacity(0.7))
 
-                Text("Template struk belum bisa diatur di sini; penyusunannya menyusul. Struk memakai nama toko dan pengaturan yang tersimpan.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                NavigationLink {
+                    ReceiptTemplateSettingsView(model: receiptTemplate)
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Template struk")
+                                .font(LumaTheme.body.weight(.semibold))
+                                .foregroundStyle(LumaTheme.ink)
+                            Text("Header, footer, dan pratinjau 58 mm · \(receiptTemplate.statusSummary)")
+                                .font(LumaTheme.helper)
+                                .foregroundStyle(LumaTheme.ink.opacity(0.65))
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(LumaTheme.ink.opacity(0.4))
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
+                            .stroke(LumaTheme.ink.opacity(0.1))
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-receipt-template-link")
 
                 if let confirmation = model.confirmationMessage {
                     Label(confirmation, systemImage: "checkmark.circle")
@@ -341,7 +374,10 @@ struct SalesSettingsView: View {
         }
         .background(LumaTheme.paper.ignoresSafeArea())
         .navigationTitle("Penjualan dan struk")
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await receiptTemplate.load()
+        }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()

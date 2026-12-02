@@ -204,6 +204,40 @@ final class ReceiptTests: XCTestCase {
         )
         await store.close()
     }
+
+    func testReceiptTemplateAppliesToFutureSalesAndKeepsOldReceiptSnapshot() async throws {
+        let (_, store, product, _) = try await makeStoreWithCart()
+        let oldSale = try await checkout(store)
+        XCTAssertEqual(oldSale.receiptHeader, "")
+        XCTAssertEqual(oldSale.receiptFooter, "")
+
+        let header = "Jl. Melati No. 8\nBuka 06.00 - 21.00"
+        let footer = "Terima kasih sudah berbelanja\nSimpan struk ini"
+        _ = try await store.saveReceiptTemplate(header: header, footer: footer)
+
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 1_000)
+        let newSale = try await checkout(store)
+        XCTAssertEqual(newSale.receiptHeader, header)
+        XCTAssertEqual(newSale.receiptFooter, footer)
+
+        let fetchedOld = try await store.sale(id: oldSale.id)
+        let reloadedOld = try XCTUnwrap(fetchedOld)
+        XCTAssertEqual(reloadedOld.receiptHeader, "")
+        XCTAssertEqual(reloadedOld.receiptFooter, "")
+
+        _ = try await store.saveReceiptTemplate(header: nil, footer: nil)
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 1_000)
+        let resetSale = try await checkout(store)
+        XCTAssertEqual(resetSale.receiptHeader, "")
+        XCTAssertEqual(resetSale.receiptFooter, "")
+
+        let fetchedNew = try await store.sale(id: newSale.id)
+        let reloadedNew = try XCTUnwrap(fetchedNew)
+        XCTAssertEqual(reloadedNew.receiptHeader, header)
+        XCTAssertEqual(reloadedNew.receiptFooter, footer)
+
+        await store.close()
+    }
 }
 
 private extension ReceiptTests {

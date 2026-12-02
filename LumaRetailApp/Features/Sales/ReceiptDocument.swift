@@ -23,16 +23,43 @@ struct ReceiptDocument: View {
             Divider()
 
             totals
+
+            if !trimmedFooter.isEmpty {
+                Divider()
+
+                Text(trimmedFooter)
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.75))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("receipt-custom-footer")
+            }
         }
     }
 
     // MARK: - Header
+
+    private var trimmedHeader: String {
+        sale.receiptHeader.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedFooter: String {
+        sale.receiptFooter.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(sale.shopName)
                 .font(LumaTheme.sectionTitle)
                 .foregroundStyle(LumaTheme.ink)
+
+            if !trimmedHeader.isEmpty {
+                Text(trimmedHeader)
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("receipt-custom-header")
+            }
 
             Text(sale.reference)
                 .font(.headline.monospacedDigit())

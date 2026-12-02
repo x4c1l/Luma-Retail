@@ -53,6 +53,29 @@ public actor LumaStore: OnboardingStore, ProductStore, CartStore, SaleStore, Bar
         }
     }
 
+    public func saveReceiptTemplate(header: String?, footer: String?) async throws -> Shop {
+        let normalizedHeader = Shop.trimmedOrNil(header)
+        let normalizedFooter = Shop.trimmedOrNil(footer)
+        let now = Date()
+        return try connection.withWriteTransaction {
+            guard let existing = try existingShopIdentifier() else {
+                throw StoreError.shopNotConfigured
+            }
+            let statement = try connection.prepare(SQL.updateReceiptTemplate)
+            try statement.bindOptionalText(normalizedHeader, at: 1)
+            try statement.bindOptionalText(normalizedFooter, at: 2)
+            try statement.bindInt64(now.epochMilliseconds, at: 3)
+            try statement.bindText(existing.uuidString, at: 4)
+            try statement.run()
+
+            let readStatement = try connection.prepare(SQL.selectShop)
+            guard try readStatement.step() else {
+                throw StoreError.shopNotConfigured
+            }
+            return try Self.makeShop(from: readStatement)
+        }
+    }
+
     public func hasCompletedSetup() async throws -> Bool {
         try connection.scalarInt(SQL.shopCount) > 0
     }
@@ -214,6 +237,12 @@ private enum SQL {
         SET name = ?, phone = ?, time_zone = ?, ppn_enabled = ?,
             ppn_rate_basis_points = ?, receipt_header = ?, receipt_footer = ?,
             updated_at_ms = ?
+        WHERE id = ?
+        """
+
+    static let updateReceiptTemplate = """
+        UPDATE shop
+        SET receipt_header = ?, receipt_footer = ?, updated_at_ms = ?
         WHERE id = ?
         """
 
