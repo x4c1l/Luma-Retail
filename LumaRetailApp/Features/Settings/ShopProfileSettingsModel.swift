@@ -2,20 +2,18 @@ import Combine
 import Foundation
 import LumaStore
 
-/// D22 Pengaturan · Toko: the store name and the optional phone number.
+/// D22 Pengaturan · Toko: the store name, optional phone number, and explicit
+/// phone sharing consent/withdrawal backed by `PhoneRegistrationModel`.
 ///
 /// The field rules live in `LumaStore.ShopFieldValidator`, the same code
 /// onboarding uses, so an edit here can never save a profile onboarding would
 /// reject. Committed sales keep the shop name they were written with, so
 /// renaming the store never rewrites an old receipt.
-///
-/// The phone number stays on this device: V1 has no backend submission, so
-/// this screen states that instead of showing a consent toggle that could not
-/// be stored (consent is an onboarding-draft field, not a shop field).
 @MainActor
 final class ShopProfileSettingsModel: ObservableObject {
     @Published var nameText = ""
     @Published var phoneText = ""
+    @Published var phoneConsent = false
     @Published private(set) var isLoading = false
     @Published private(set) var isSaving = false
     @Published private(set) var errorMessage: String?
@@ -26,22 +24,31 @@ final class ShopProfileSettingsModel: ObservableObject {
     @Published private(set) var hasFinishedLoad = false
 
     private let store: any OnboardingStore
+    private let phoneRegistration: PhoneRegistrationModel?
     private var shop: Shop?
     /// Runs after a successful save so the session can refresh the name shown
     /// by Beranda and the settings row.
     var onSaved: ((Shop) -> Void)?
 
-    init(store: any OnboardingStore) {
+    init(store: any OnboardingStore, phoneRegistration: PhoneRegistrationModel? = nil) {
         self.store = store
+        self.phoneRegistration = phoneRegistration
+    }
+
+    var phoneConsentStatusText: String {
+        phoneRegistration?.status.ownerSummary ?? "Hanya disimpan di perangkat ini."
     }
 
     /// True once the persisted shop has been read.
     var isLoaded: Bool { shop != nil }
 
-    /// True when the fields differ from the persisted shop.
+    /// True when the fields differ from the persisted shop or consent changed.
     var hasChanges: Bool {
         guard let shop else { return false }
-        return nameText != shop.name || phoneText != (shop.phone ?? "")
+        let savedConsent = phoneRegistration?.isConsented ?? false
+        return nameText != shop.name
+            || phoneText != (shop.phone ?? "")
+            || phoneConsent != savedConsent
     }
 
     /// False while the name is blank, so Simpan stays disabled for the one
@@ -92,6 +99,15 @@ final class ShopProfileSettingsModel: ObservableObject {
                 updatedAt: Date()
             )
             try await store.saveShop(updated)
+            let effectiveConsent = updated.phone != nil && phoneConsent
+            phoneConsent = effectiveConsent
+            if let phoneRegistration {
+                if effectiveConsent {
+                    await phoneRegistration.syncPreference(phone: updated.phone, consented: true)
+                } else {
+                    await phoneRegistration.withdrawConsent()
+                }
+            }
             apply(updated)
             onSaved?(updated)
             confirmationMessage = "Profil toko tersimpan."
@@ -110,5 +126,6 @@ final class ShopProfileSettingsModel: ObservableObject {
         self.shop = shop
         nameText = shop.name
         phoneText = shop.phone ?? ""
+        phoneConsent = (shop.phone != nil) && (phoneRegistration?.isConsented ?? false)
     }
 }

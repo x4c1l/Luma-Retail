@@ -157,7 +157,7 @@ struct ShopProfileSettingsView: View {
 
                     field(
                         label: "Nomor telepon (opsional)",
-                        note: "Hanya disimpan di perangkat ini."
+                        note: "Hanya disimpan di perangkat ini kecuali Anda menyetujui pengiriman terpisah."
                     ) {
                         TextField("Contoh: 0812-3456-7890", text: $model.phoneText)
                             .focused($phoneFocused)
@@ -165,6 +165,36 @@ struct ShopProfileSettingsView: View {
                             .submitLabel(.done)
                             .accessibilityIdentifier("settings-shop-phone")
                     }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(
+                            "Kirim nomor telepon toko (opsional)",
+                            isOn: $model.phoneConsent
+                        )
+                        .font(LumaTheme.body)
+                        .tint(LumaTheme.forest)
+                        .accessibilityIdentifier("settings-shop-phone-consent")
+
+                        Text(PhoneRegistrationConsentMetadata.approvedPurposeSummary)
+                            .font(LumaTheme.helper)
+                            .foregroundStyle(LumaTheme.ink.opacity(0.75))
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if model.phoneConsent && model.phoneText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Isi nomor telepon di atas untuk mengirim, atau matikan agar tetap lokal.")
+                                .font(LumaTheme.helper)
+                                .foregroundStyle(LumaTheme.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Text(model.phoneConsentStatusText)
+                            .font(LumaTheme.helper)
+                            .foregroundStyle(LumaTheme.ink.opacity(0.65))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("settings-shop-phone-status")
+                    }
+                    .padding(12)
+                    .background(LumaTheme.sage.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)

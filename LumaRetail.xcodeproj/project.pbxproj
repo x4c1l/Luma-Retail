@@ -62,6 +62,7 @@
 		B200000000000000000000A5 /* PrinterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A4 /* PrinterSettingsView.swift */; };
 		B200000000000000000000A9 /* BackupRestoreModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A8 /* BackupRestoreModel.swift */; };
 		B200000000000000000000AB /* BackupSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000AA /* BackupSettingsView.swift */; };
+		B200000000000000000000AD /* PhoneRegistrationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000AC /* PhoneRegistrationModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -120,6 +121,7 @@
 		B200000000000000000000A4 /* PrinterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PrinterSettingsView.swift; sourceTree = "<group>"; };
 		B200000000000000000000A8 /* BackupRestoreModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/BackupRestoreModel.swift; sourceTree = "<group>"; };
 		B200000000000000000000AA /* BackupSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/BackupSettingsView.swift; sourceTree = "<group>"; };
+		B200000000000000000000AC /* PhoneRegistrationModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PhoneRegistrationModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -208,6 +210,7 @@
 				B200000000000000000000A4 /* PrinterSettingsView.swift */,
 				B200000000000000000000A8 /* BackupRestoreModel.swift */,
 				B200000000000000000000AA /* BackupSettingsView.swift */,
+				B200000000000000000000AC /* PhoneRegistrationModel.swift */,
 			);
 			path = LumaRetailApp;
 			sourceTree = "<group>";
@@ -394,6 +397,7 @@
 				B200000000000000000000A5 /* PrinterSettingsView.swift in Sources */,
 				B200000000000000000000A9 /* BackupRestoreModel.swift in Sources */,
 				B200000000000000000000AB /* BackupSettingsView.swift in Sources */,
+				B200000000000000000000AD /* PhoneRegistrationModel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

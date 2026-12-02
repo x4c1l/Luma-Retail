@@ -46,6 +46,8 @@ final class AppSession: ObservableObject {
     let printerManager: PrinterManager?
     /// Backup and restore coordinator for D01, D24, and D25.
     let backupRestore: BackupRestoreModel?
+    /// Optional consented phone transmission queue and revocation coordinator (ONB-03, TR §7).
+    let phoneRegistration: PhoneRegistrationModel?
 
     init(
         store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore & BackupStore
@@ -58,7 +60,9 @@ final class AppSession: ObservableObject {
         self.stockAlerts = StockAlertModel(store: store)
         self.scanner = store
         self.shopSettings = ShopSettingsModel(store: store)
-        let profile = ShopProfileSettingsModel(store: store)
+        let phoneReg = PhoneRegistrationModel()
+        self.phoneRegistration = phoneReg
+        let profile = ShopProfileSettingsModel(store: store, phoneRegistration: phoneReg)
         self.shopProfile = profile
         let template = ReceiptTemplateSettingsModel(store: store)
         self.receiptTemplate = template
@@ -88,6 +92,7 @@ final class AppSession: ObservableObject {
         self.receiptTemplate = nil
         self.printerManager = nil
         self.backupRestore = nil
+        self.phoneRegistration = nil
     }
 
     /// Creates the session with the production store, or a failure session when
@@ -138,10 +143,21 @@ final class AppSession: ObservableObject {
         }
     }
 
-    /// Welcome action: remember the first step and move on.
+    /// Welcome action: skip onboarding if a shop already exists; otherwise open Profil toko.
     func beginOnboarding() {
+        guard shop == nil else {
+            screen = .ready
+            return
+        }
         draft.step = .shopProfile
         screen = .shopProfile
+        scheduleDraftSave()
+    }
+
+    /// Returns from Profil toko back to Welcome so the owner can choose Pulihkan cadangan.
+    func returnToWelcome() {
+        draft.step = .shopProfile
+        screen = .welcome
         scheduleDraftSave()
     }
 
@@ -160,6 +176,8 @@ final class AppSession: ObservableObject {
     }
 
     /// Creates the shop, clears the draft and shows the shell.
+    /// Queues consented optional phone upload asynchronously without ever delaying
+    /// or blocking offline onboarding completion.
     /// Returns an error message to display, or `nil` on success.
     func finishOnboarding() async -> String? {
         guard let store else {
@@ -168,6 +186,7 @@ final class AppSession: ObservableObject {
         isSaving = true
         defer { isSaving = false }
         do {
+            let effectiveConsent = draft.phone != nil && draft.phoneConsent
             let shop = try Shop(
                 name: draft.shopName,
                 phone: draft.phone,
@@ -179,6 +198,14 @@ final class AppSession: ObservableObject {
             try await store.clearOnboardingDraft()
             self.shop = shop
             screen = .ready
+            if let phoneRegistration {
+                Task {
+                    await phoneRegistration.syncPreference(
+                        phone: shop.phone,
+                        consented: effectiveConsent
+                    )
+                }
+            }
             return nil
         } catch {
             return Self.message(for: error)
@@ -216,6 +243,7 @@ final class AppSession: ObservableObject {
         shop = restoredShop
         screen = .ready
         printerManager?.clearSavedPairing()
+        await phoneRegistration?.resetAfterRestore()
         await catalog?.refresh()
         await cart?.load()
         await salesHistory?.load()

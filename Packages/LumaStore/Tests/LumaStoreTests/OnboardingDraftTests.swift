@@ -125,4 +125,64 @@ final class OnboardingDraftTests: XCTestCase {
         XCTAssertNil(afterClear)
         await store.close()
     }
+
+    func testDefaultsLeavePhoneConsentAndPPNOff() {
+        let draft = OnboardingDraft(step: .shopProfile)
+        XCTAssertNil(draft.phone)
+        XCTAssertFalse(draft.phoneConsent)
+        XCTAssertFalse(draft.ppnEnabled)
+        XCTAssertNil(draft.ppnRateBasisPoints)
+    }
+
+    func testStoreNameAloneCompletesOfflineAndEnforcesSingleShop() async throws {
+        let database = try makeTestDatabase()
+        let first = try database.open()
+
+        // Interrupted during D03 with only store name entered.
+        try await first.saveOnboardingDraft(
+            OnboardingDraft(step: .initialSettings, shopName: "Warung Sintetis", updatedAt: fixtureDate)
+        )
+        await first.close()
+
+        // Relaunch resumes draft at initialSettings, then finishes setup with name alone.
+        let resumed = try database.open()
+        let rawDraft = try await resumed.loadOnboardingDraft()
+        let loadedDraft = try XCTUnwrap(rawDraft)
+        XCTAssertEqual(loadedDraft.step, .initialSettings)
+        XCTAssertEqual(loadedDraft.shopName, "Warung Sintetis")
+        XCTAssertFalse(loadedDraft.phoneConsent)
+        XCTAssertFalse(loadedDraft.ppnEnabled)
+
+        let shop = try Shop(
+            name: loadedDraft.shopName,
+            phone: loadedDraft.phone,
+            timeZoneIdentifier: "Asia/Jakarta",
+            ppnEnabled: loadedDraft.ppnEnabled,
+            ppnRateBasisPoints: loadedDraft.ppnRateBasisPoints ?? 0
+        )
+        try await resumed.saveShop(shop)
+        try await resumed.clearOnboardingDraft()
+        await resumed.close()
+
+        // Next launch skips onboarding straight to configured shop and rejects second shop.
+        let readySession = try database.open()
+        let completed = try await readySession.hasCompletedSetup()
+        XCTAssertTrue(completed)
+        let rawShop = try await readySession.loadShop()
+        let persistedShop = try XCTUnwrap(rawShop)
+        XCTAssertEqual(persistedShop.name, "Warung Sintetis")
+        XCTAssertEqual(persistedShop.currencyCode, "IDR")
+        XCTAssertNil(persistedShop.phone)
+        XCTAssertFalse(persistedShop.ppnEnabled)
+        let remainingDraft = try await readySession.loadOnboardingDraft()
+        XCTAssertNil(remainingDraft)
+
+        do {
+            try await readySession.saveShop(try makeShop(name: "Toko Kedua"))
+            XCTFail("Expected second shop to be rejected")
+        } catch let error as StoreError {
+            XCTAssertEqual(error, .shopAlreadyExists)
+        }
+        await readySession.close()
+    }
 }
