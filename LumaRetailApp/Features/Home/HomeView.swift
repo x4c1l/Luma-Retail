@@ -2,17 +2,25 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D04 Beranda: today's figures, the Jual Cepat primary action, and the newest
-/// transactions, in that order (UI/UX Design Brief §4, Khazana hierarchy).
+/// D04 Beranda: today's figures, the Jual Cepat primary action, the stock
+/// warning and the newest transactions, in that order (UI/UX Design Brief §4,
+/// Khazana hierarchy).
 ///
-/// The stock alert (D05) belongs to story 4.3 and is not faked here, so the
-/// space between the actions and the activity is simply empty until then.
-/// The same `SalesHistoryModel.today` feeds Penjualan, so one fixture shows one
-/// set of totals on both screens (RPT-01).
+/// The stock warning sits between the quick actions and the activity (story
+/// 4.3, STK-04): a compact D05 preview that opens the matching D08 product, and
+/// "Lihat semua" for the full alert list. It reads from the same
+/// `StockAlertModel` as D05, so resolving a balance clears both.
+///
+/// Beranda refreshes only what it shows (`SalesHistoryModel.loadHome` plus the
+/// alert read). It never reads Penjualan's window, so choosing "Semua waktu" on
+/// D20 cannot make this screen scan the whole history (Sentinel finding,
+/// stage 3). The same `SalesHistoryModel.today` feeds both screens, so one
+/// fixture cannot show two different totals (RPT-01).
 struct HomeView: View {
     let storeName: String
     let cart: CartModel
     @ObservedObject var sales: SalesHistoryModel
+    @ObservedObject var alerts: StockAlertModel
     let catalog: ProductCatalogModel
     let scanner: any BarcodeStore
 
@@ -23,6 +31,7 @@ struct HomeView: View {
     @State private var showCart = false
     @State private var showScan = false
     @State private var showCreateProduct = false
+    @State private var showStockAlerts = false
     /// Barcode typed or scanned for a product that does not exist yet.
     @State private var pendingBarcode: String?
     /// A recent transaction opened as its D17 receipt.
@@ -38,21 +47,32 @@ struct HomeView: View {
                         retry: { Task { await sales.loadToday() } }
                     )
                     quickActions
+                    StockAlertSection(alerts: alerts) { showStockAlerts = true }
                     recentActivity
                 }
                 .padding(16)
             }
             .background(LumaTheme.paper.ignoresSafeArea())
             .navigationTitle(storeName)
-            .refreshable { await sales.load() }
+            .navigationDestination(for: UUID.self) { productID in
+                ProductDetailView(
+                    catalog: catalog,
+                    productID: productID,
+                    scanner: scanner,
+                    onChanged: { Task { await alerts.load() } }
+                )
+            }
+            .refreshable { await refreshHome() }
             .onAppear {
-                // A sale or a void can happen on another tab, so Beranda reads
-                // the day again every time it comes back.
-                Task { await sales.load() }
+                // A sale or a void can happen on another tab, and a stock write
+                // can resolve an alert, so Beranda reads its own data again
+                // every time it comes back.
+                Task { await refreshHome() }
             }
             .sheet(isPresented: $showCart, onDismiss: {
-                // A completed checkout changes today's figures and the list.
-                Task { await sales.load() }
+                // A completed checkout changes today's figures, the list and,
+                // when stock ran out, the warning.
+                Task { await refreshHome() }
             }) {
                 CartView(model: cart, catalog: catalog, scanner: scanner)
             }
@@ -80,10 +100,17 @@ struct HomeView: View {
                 ) { _ in
                     pendingBarcode = nil
                     Task { await cart.load() }
+                    Task { await refreshHome() }
                 }
             }
+            .sheet(isPresented: $showStockAlerts, onDismiss: {
+                // A restock or a count posted from D05 changes the warning.
+                Task { await refreshHome() }
+            }) {
+                StockAlertsView(alerts: alerts, catalog: catalog, scanner: scanner)
+            }
             .sheet(item: $selectedSale, onDismiss: {
-                Task { await sales.load() }
+                Task { await refreshHome() }
             }) { summary in
                 ReceiptView(
                     model: sales.receiptModel(for: summary),
@@ -91,6 +118,13 @@ struct HomeView: View {
                 )
             }
         }
+    }
+
+    /// Beranda's own refresh: today's figures, the newest transactions and the
+    /// stock warning. The D20 window is not read here.
+    private func refreshHome() async {
+        await sales.loadHome()
+        await alerts.load()
     }
 
     /// After the scan sheet closes, a pending code opens D07 with the barcode

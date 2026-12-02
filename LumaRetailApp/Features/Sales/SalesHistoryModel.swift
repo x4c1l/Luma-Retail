@@ -131,6 +131,17 @@ final class SalesHistoryModel: ObservableObject {
         await loadRecent()
     }
 
+    /// Beranda's own refresh: today's figures and the newest transactions.
+    ///
+    /// It never starts a D20 read. Beranda does not show a window, so a
+    /// "Semua waktu" choice on Penjualan can no longer make the home screen
+    /// re-read the whole history every time it appears or closes a sheet
+    /// (Sentinel finding, stage 3). Penjualan keeps `load()` for its own screen.
+    func loadHome() async {
+        await loadToday()
+        await loadRecent()
+    }
+
     /// Today's figures only, shared with Beranda. A failure clears the day
     /// instead of leaving yesterday's numbers behind its own error.
     func loadToday() async {

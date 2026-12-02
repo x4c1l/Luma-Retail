@@ -30,6 +30,7 @@ struct RootTabView: View {
     let catalog: ProductCatalogModel
     let cart: CartModel
     let salesHistory: SalesHistoryModel
+    let stockAlerts: StockAlertModel
     let scanner: any BarcodeStore
     let shopSettings: ShopSettingsModel
 
@@ -48,6 +49,7 @@ struct RootTabView: View {
         catalog: ProductCatalogModel,
         cart: CartModel,
         salesHistory: SalesHistoryModel,
+        stockAlerts: StockAlertModel,
         scanner: any BarcodeStore,
         shopSettings: ShopSettingsModel,
         initialTab: RootTab = .home
@@ -56,6 +58,7 @@ struct RootTabView: View {
         self.catalog = catalog
         self.cart = cart
         self.salesHistory = salesHistory
+        self.stockAlerts = stockAlerts
         self.scanner = scanner
         self.shopSettings = shopSettings
         _selection = State(initialValue: initialTab)
@@ -68,6 +71,7 @@ struct RootTabView: View {
                 storeName: storeName,
                 cart: cart,
                 sales: salesHistory,
+                alerts: stockAlerts,
                 catalog: catalog,
                 scanner: scanner
             )

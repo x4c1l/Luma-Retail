@@ -13,6 +13,8 @@
 		B20000000000000000000032 /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000022 /* WelcomeView.swift */; };
 		B20000000000000000000033 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000023 /* RootTabView.swift */; };
 		B20000000000000000000034 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000024 /* HomeView.swift */; };
+		B200000000000000000000A6 /* StockAlertModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000096 /* StockAlertModel.swift */; };
+		B200000000000000000000A7 /* StockAlertsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000097 /* StockAlertsView.swift */; };
 		B20000000000000000000035 /* ProductsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000025 /* ProductsView.swift */; };
 		B20000000000000000000036 /* SalesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000026 /* SalesView.swift */; };
 		B20000000000000000000050 /* SalesHistoryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000051 /* SalesHistoryModel.swift */; };
@@ -60,6 +62,8 @@
 		B20000000000000000000022 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome/WelcomeView.swift; sourceTree = "<group>"; };
 		B20000000000000000000023 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shell/RootTabView.swift; sourceTree = "<group>"; };
 		B20000000000000000000024 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Home/HomeView.swift; sourceTree = "<group>"; };
+		B20000000000000000000096 /* StockAlertModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Home/StockAlertModel.swift; sourceTree = "<group>"; };
+		B20000000000000000000097 /* StockAlertsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Home/StockAlertsView.swift; sourceTree = "<group>"; };
 		B20000000000000000000025 /* ProductsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Products/ProductsView.swift; sourceTree = "<group>"; };
 		B20000000000000000000026 /* SalesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SalesView.swift; sourceTree = "<group>"; };
 		B20000000000000000000051 /* SalesHistoryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Sales/SalesHistoryModel.swift; sourceTree = "<group>"; };
@@ -139,6 +143,8 @@
 				B20000000000000000000022 /* WelcomeView.swift */,
 				B20000000000000000000023 /* RootTabView.swift */,
 				B20000000000000000000024 /* HomeView.swift */,
+				B20000000000000000000096 /* StockAlertModel.swift */,
+				B20000000000000000000097 /* StockAlertsView.swift */,
 				B20000000000000000000025 /* ProductsView.swift */,
 				B20000000000000000000026 /* SalesView.swift */,
 				B20000000000000000000051 /* SalesHistoryModel.swift */,
@@ -314,6 +320,8 @@
 				B20000000000000000000032 /* WelcomeView.swift in Sources */,
 				B20000000000000000000033 /* RootTabView.swift in Sources */,
 				B20000000000000000000034 /* HomeView.swift in Sources */,
+				B200000000000000000000A6 /* StockAlertModel.swift in Sources */,
+				B200000000000000000000A7 /* StockAlertsView.swift in Sources */,
 				B20000000000000000000035 /* ProductsView.swift in Sources */,
 				B20000000000000000000036 /* SalesView.swift in Sources */,
 				B20000000000000000000050 /* SalesHistoryModel.swift in Sources */,

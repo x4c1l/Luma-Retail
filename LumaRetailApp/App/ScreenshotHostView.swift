@@ -52,10 +52,14 @@ struct ScreenshotHostView: View {
             tabShell(session, tab: .home)
 
         case .d05:
-            unavailable(
-                code: "D05",
-                reason: "Layar peringatan stok belum ada di app. Bagian ini masuk story setelah 3.4."
-            )
+            // The seeded shop has no negative balance, so this shot proves the
+            // "Stok terkendali" state; the alert list needs a negative fixture
+            // and is captured in the runtime pass.
+            if let alerts = session.stockAlerts,
+               let catalog = session.catalog,
+               let scanner = session.scanner {
+                StockAlertsView(alerts: alerts, catalog: catalog, scanner: scanner)
+            }
 
         case .d06:
             tabShell(session, tab: .products)
@@ -114,6 +118,7 @@ struct ScreenshotHostView: View {
         if let catalog = session.catalog,
            let cart = session.cart,
            let salesHistory = session.salesHistory,
+           let stockAlerts = session.stockAlerts,
            let scanner = session.scanner,
            let shopSettings = session.shopSettings {
             RootTabView(
@@ -121,6 +126,7 @@ struct ScreenshotHostView: View {
                 catalog: catalog,
                 cart: cart,
                 salesHistory: salesHistory,
+                stockAlerts: stockAlerts,
                 scanner: scanner,
                 shopSettings: shopSettings,
                 initialTab: tab
@@ -187,6 +193,7 @@ final class ScreenshotHarness: ObservableObject {
             await session.catalog?.refresh()
             await session.cart?.load()
             await session.salesHistory?.load()
+            await session.stockAlerts?.load()
             await session.shopSettings?.load()
 
             self.session = session

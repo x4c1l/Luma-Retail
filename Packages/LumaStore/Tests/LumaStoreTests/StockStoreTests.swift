@@ -522,6 +522,81 @@ final class StockStoreTests: XCTestCase {
         await store.close()
         _ = database
     }
+
+    /// D04/D05: the list carries active products below zero only, and each row
+    /// holds the balance in the base unit and the price the alert row shows.
+    func testNegativeBalanceListCarriesBaseUnitRowsAndSkipsArchived() async throws {
+        let (database, store, product) = try await makeStore()
+        let positive = try await store.createProduct(
+            ProductDraft(
+                name: "Gula Pasir",
+                baseUnitLabel: "kg",
+                sellingPriceRupiah: 10_000,
+                openingQuantity: Quantity(thousandths: 5_000)
+            )
+        )
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 2_000)
+        _ = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: .cash))
+
+        let listed = try await store.productsWithNegativeBalance()
+        XCTAssertEqual(listed.map(\.id), [product.id])
+        XCTAssertEqual(listed.first?.balance, Quantity(thousandths: -2_000))
+        XCTAssertEqual(listed.first?.baseUnitLabel, "bungkus")
+        XCTAssertEqual(listed.first?.sellingPrice, Money(rupiah: 2_500))
+        XCTAssertTrue(listed.allSatisfy(\.isActive))
+        XCTAssertFalse(listed.contains { $0.id == positive.id })
+
+        // Archiving keeps the history but ends the live warning: the owner
+        // cannot receive or count stock on an archived product.
+        try await store.archiveProduct(id: product.id)
+        let afterArchive = try await store.productsWithNegativeBalance()
+        XCTAssertTrue(afterArchive.isEmpty)
+        await store.close()
+        _ = database
+    }
+
+    /// D05: a receipt and a count correction each close the balance, so the
+    /// alert leaves the list after the write while the history stays.
+    func testResolvedBalanceLeavesTheAlertList() async throws {
+        let (database, store, product) = try await makeStore()
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 3_000)
+        _ = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: .cash))
+        let belowZero = try await store.productsWithNegativeBalance()
+        XCTAssertEqual(belowZero.count, 1)
+
+        _ = try await store.receiveStock(
+            StockReceiptRequest(
+                productID: product.id,
+                unitID: product.baseUnitID,
+                quantityThousandths: 5_000
+            )
+        )
+        let afterReceipt = try await store.productsWithNegativeBalance()
+        XCTAssertTrue(afterReceipt.isEmpty)
+
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 10_000)
+        _ = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: .cash))
+        let belowAgain = try await store.productsWithNegativeBalance()
+        XCTAssertEqual(belowAgain.count, 1)
+
+        let correction = try await store.correctStockCount(
+            StockCountRequest(
+                productID: product.id,
+                countedThousandths: 0,
+                reason: "Hitung ulang"
+            )
+        )
+        XCTAssertNotNil(correction)
+        let afterCount = try await store.productsWithNegativeBalance()
+        XCTAssertTrue(afterCount.isEmpty)
+
+        let resolved = try await store.product(id: product.id)
+        XCTAssertEqual(resolved?.balance, .zero)
+        let history = try await store.stockMovements(productID: product.id)
+        XCTAssertEqual(history.count, 4)
+        await store.close()
+        _ = database
+    }
 }
 
 private extension StockStoreTests {

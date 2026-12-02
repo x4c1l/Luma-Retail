@@ -272,10 +272,29 @@ private struct ProductRow: View {
                     Text("Stok minus")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(LumaTheme.amber)
+                        .accessibilityIdentifier("product-stock-negative")
                 }
             }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+        // The negative marker must be readable without seeing the amber colour,
+        // so the row's voice label names the balance and says "stok minus".
+        .accessibilityLabel(rowLabel)
+    }
+
+    private var rowLabel: String {
+        var parts = [
+            summary.name,
+            MoneyDisplay.rupiah(summary.sellingPrice),
+            "stok \(ProductFormat.stock(summary.balance, unit: summary.baseUnitLabel))",
+        ]
+        if !summary.isActive {
+            parts.append("diarsipkan")
+        }
+        if summary.balance.isNegative {
+            parts.append("stok minus")
+        }
+        return parts.joined(separator: ", ")
     }
 }

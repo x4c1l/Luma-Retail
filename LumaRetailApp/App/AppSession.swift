@@ -32,6 +32,8 @@ final class AppSession: ObservableObject {
     let cart: CartModel?
     /// Newest sales for the Penjualan tab (LR-2.4).
     let salesHistory: SalesHistoryModel?
+    /// Stock warning shared by Beranda D04 and D05 (story 4.3).
+    let stockAlerts: StockAlertModel?
     /// Barcode lookup for D12 (LR-2.5).
     let scanner: (any BarcodeStore)?
     /// PPN setting for D22 (LR-3.1).
@@ -45,6 +47,7 @@ final class AppSession: ObservableObject {
         self.catalog = ProductCatalogModel(store: store)
         self.cart = CartModel(store: store)
         self.salesHistory = SalesHistoryModel(store: store)
+        self.stockAlerts = StockAlertModel(store: store)
         self.scanner = store
         self.shopSettings = ShopSettingsModel(store: store)
     }
@@ -55,6 +58,7 @@ final class AppSession: ObservableObject {
         self.catalog = nil
         self.cart = nil
         self.salesHistory = nil
+        self.stockAlerts = nil
         self.scanner = nil
         self.shopSettings = nil
     }

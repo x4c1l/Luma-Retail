@@ -66,6 +66,7 @@ struct RootView: View {
                 if let catalog = session.catalog,
                    let cart = session.cart,
                    let salesHistory = session.salesHistory,
+                   let stockAlerts = session.stockAlerts,
                    let scanner = session.scanner,
                    let shopSettings = session.shopSettings {
                     RootTabView(
@@ -73,6 +74,7 @@ struct RootView: View {
                         catalog: catalog,
                         cart: cart,
                         salesHistory: salesHistory,
+                        stockAlerts: stockAlerts,
                         scanner: scanner,
                         shopSettings: shopSettings
                     )
