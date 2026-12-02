@@ -560,6 +560,406 @@ final class PhoneRegistrationTests: XCTestCase {
         XCTAssertEqual(deletesNow.count, 2)
         XCTAssertEqual(deletesNow.map(\.idempotencyKey), [originalDeleteKey!, originalDeleteKey!])
     }
+
+    func testReConsentDuringPendingReconcileReconcilesAndDeletesOldRowBeforeCreatingNewAcrossRestart() async throws {
+        let transport = NC06TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let backoff = PhoneBackoffPolicy(baseDelaySeconds: 30, maxDelaySeconds: 60, maxJitterSeconds: 0)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let coordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: secrets,
+            backoff: backoff,
+            jitterProvider: { 0 }
+        )
+
+        let initial = await coordinator.applyPreference(
+            rawPhone: "0812-0000-0123",
+            consented: true,
+            now: t0
+        )
+        let originalMeta = initial.consentMetadata
+        let flushTask = Task {
+            await coordinator.flushIfNeeded(now: t0, ignoreBackoff: true)
+        }
+        await transport.waitUntilCreatePaused()
+
+        // Owner withdraws while POST for row A is in flight, then transport times out ambiguously.
+        _ = await coordinator.withdrawConsent(now: t0.addingTimeInterval(1))
+        await transport.resumeCreateAmbiguousTimeout()
+        let pending = await flushTask.value
+
+        XCTAssertEqual(pending.pendingAction, .reconcileCreateThenDelete)
+        XCTAssertTrue(pending.hasAmbiguousCreate)
+        XCTAssertTrue(pending.hasUnresolvedRevocation)
+        XCTAssertEqual(pending.attemptCount, 1)
+        let originalKey = try XCTUnwrap(pending.pendingIdempotencyKey)
+        let loadedOriginalNonce = await secrets.loadSecret(forKey: PhoneRegistrationCoordinator.nonceSecretKey)
+        let originalNonce = try XCTUnwrap(loadedOriginalNonce)
+        let originalRetryAtMs = try XCTUnwrap(pending.nextRetryAtMs)
+        var serverRows = await transport.activeRegistrations
+        XCTAssertEqual(serverRows, ["reg-1": "+6281200000123"])
+
+        // Owner turns consent back on (and edits phone twice) BEFORE reconciliation runs.
+        let reconsented = await coordinator.applyPreference(
+            rawPhone: "0813-0000-0456",
+            consented: true,
+            now: t0.addingTimeInterval(5)
+        )
+        let editedWhileWaiting = await coordinator.applyPreference(
+            rawPhone: "0814-0000-0789",
+            consented: true,
+            now: t0.addingTimeInterval(6)
+        )
+        XCTAssertTrue(editedWhileWaiting.isConsented)
+        XCTAssertEqual(editedWhileWaiting.canonicalPhone, "+6281400000789")
+        XCTAssertEqual(editedWhileWaiting.pendingAction, .reconcileCreateThenDelete)
+        XCTAssertEqual(editedWhileWaiting.pendingPhone, "+6281200000123")
+        XCTAssertEqual(editedWhileWaiting.pendingConsentMetadata, originalMeta)
+        XCTAssertEqual(editedWhileWaiting.pendingIdempotencyKey, originalKey)
+        XCTAssertEqual(editedWhileWaiting.attemptCount, 1)
+        XCTAssertEqual(editedWhileWaiting.nextRetryAtMs, originalRetryAtMs)
+        XCTAssertEqual(editedWhileWaiting.status, .pendingUpload(attemptCount: 1))
+        let nonceDuringWait = await secrets.loadSecret(forKey: PhoneRegistrationCoordinator.nonceSecretKey)
+        XCTAssertEqual(nonceDuringWait, originalNonce)
+
+        // Simulate process restart via snapshot serialization while inside backoff window.
+        let encoded = try JSONEncoder().encode(editedWhileWaiting)
+        let decoded = try JSONDecoder().decode(PhoneRegistrationStateSnapshot.self, from: encoded)
+        await transport.setPauseNextCreate(false)
+        let restarted = PhoneRegistrationCoordinator(
+            initialState: decoded,
+            transport: transport,
+            secretStore: secrets,
+            backoff: backoff,
+            jitterProvider: { 0 }
+        )
+
+        // Flush inside backoff does not bypass wait.
+        let blockedByBackoff = await restarted.flushIfNeeded(now: t0.addingTimeInterval(15))
+        XCTAssertEqual(blockedByBackoff.pendingAction, .reconcileCreateThenDelete)
+        let createsInsideBackoff = await transport.createRequests
+        XCTAssertEqual(createsInsideBackoff.count, 1)
+
+        // After backoff expires, coordinator reconciles reg-1 with K1/N1, deletes reg-1,
+        // and only then creates fresh reg-2 for +6281400000789 with new key/nonce.
+        let settled = await restarted.flushIfNeeded(now: t0.addingTimeInterval(40))
+        XCTAssertEqual(settled.status, .registered(revision: 1))
+        XCTAssertEqual(settled.registrationID, "reg-2")
+        XCTAssertEqual(settled.acknowledgedPhone, "+6281400000789")
+        XCTAssertFalse(settled.hasUnresolvedRevocation)
+        XCTAssertFalse(settled.hasAmbiguousCreate)
+
+        let creates = await transport.createRequests
+        let deletes = await transport.deletes
+        let events = await transport.events
+        let maxConcurrent = await transport.maxConcurrentRequests
+        serverRows = await transport.activeRegistrations
+
+        XCTAssertEqual(creates.count, 3)
+        XCTAssertEqual(creates[1].canonicalPhone, "+6281200000123")
+        XCTAssertEqual(creates[1].consentedAtMs, originalMeta?.consentedAtMs)
+        XCTAssertEqual(creates[1].idempotencyKey, originalKey)
+        XCTAssertEqual(creates[1].registrationNonceSecret, originalNonce)
+
+        XCTAssertEqual(deletes.map(\.registrationID), ["reg-1"])
+
+        XCTAssertEqual(creates[2].canonicalPhone, "+6281400000789")
+        XCTAssertNotEqual(creates[2].idempotencyKey, originalKey)
+        XCTAssertNotEqual(creates[2].registrationNonceSecret, originalNonce)
+        XCTAssertEqual(events, ["create(+6281200000123)", "create(+6281200000123)", "delete(reg-1)", "create(+6281400000789)"])
+        XCTAssertEqual(serverRows, ["reg-2": "+6281400000789"])
+        XCTAssertEqual(maxConcurrent, 1)
+        _ = reconsented
+    }
+
+    func testWithdrawAndEditDuringPendingDeleteAfterReconcileOrPendingDeleteReConsent() async throws {
+        // Subcase A: transient failure on DELETE after reconcile + re-consent, then edit and re-withdraw.
+        let transport = NC06TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let backoff = PhoneBackoffPolicy(baseDelaySeconds: 20, maxDelaySeconds: 60, maxJitterSeconds: 0)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let coordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: secrets,
+            backoff: backoff,
+            jitterProvider: { 0 }
+        )
+
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true, now: t0)
+        let flush1 = Task { await coordinator.flushIfNeeded(now: t0, ignoreBackoff: true) }
+        await transport.waitUntilCreatePaused()
+        _ = await coordinator.withdrawConsent(now: t0.addingTimeInterval(1))
+        await transport.resumeCreateAmbiguousTimeout()
+        _ = await flush1.value
+
+        _ = await coordinator.applyPreference(rawPhone: "0813-0000-0456", consented: true, now: t0.addingTimeInterval(2))
+        await transport.setPauseNextCreate(false)
+        await transport.setDeleteError(.transient("offline saat delete"))
+
+        let afterDeleteFail = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(25))
+        XCTAssertEqual(afterDeleteFail.pendingAction, .delete)
+        XCTAssertEqual(afterDeleteFail.registrationID, "reg-1")
+        XCTAssertEqual(afterDeleteFail.status, .pendingUpload(attemptCount: 1))
+        let deleteKey = try XCTUnwrap(afterDeleteFail.pendingIdempotencyKey)
+        let deleteRetryAtMs = try XCTUnwrap(afterDeleteFail.nextRetryAtMs)
+        var createsNow = await transport.createRequests
+        XCTAssertEqual(createsNow.count, 2, "must not create B before DELETE completes")
+
+        // Edit while DELETE is backing off must preserve .delete and backoff.
+        let editedDuringDelete = await coordinator.applyPreference(
+            rawPhone: "0815-0000-0999",
+            consented: true,
+            now: t0.addingTimeInterval(27)
+        )
+        XCTAssertEqual(editedDuringDelete.pendingAction, .delete)
+        XCTAssertEqual(editedDuringDelete.pendingIdempotencyKey, deleteKey)
+        XCTAssertEqual(editedDuringDelete.nextRetryAtMs, deleteRetryAtMs)
+        XCTAssertEqual(editedDuringDelete.attemptCount, 1)
+
+        // Owner withdraws again while waiting: preserves DELETE key & backoff and stops registration B.
+        let withdrawnWhileWaiting = await coordinator.withdrawConsent(now: t0.addingTimeInterval(28))
+        XCTAssertFalse(withdrawnWhileWaiting.isConsented)
+        XCTAssertEqual(withdrawnWhileWaiting.status, .pendingWithdrawal)
+        XCTAssertEqual(withdrawnWhileWaiting.pendingAction, .delete)
+        XCTAssertEqual(withdrawnWhileWaiting.pendingIdempotencyKey, deleteKey)
+        XCTAssertEqual(withdrawnWhileWaiting.nextRetryAtMs, deleteRetryAtMs)
+        XCTAssertEqual(withdrawnWhileWaiting.attemptCount, 1)
+
+        await transport.setDeleteError(nil)
+        let settled = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(60))
+        XCTAssertEqual(settled.status, .withdrawn)
+        XCTAssertNil(settled.registrationID)
+        XCTAssertFalse(settled.hasUnresolvedRevocation)
+        createsNow = await transport.createRequests
+        XCTAssertEqual(createsNow.count, 2, "re-withdrawing cancels creation of B")
+        let remainingRows = await transport.activeRegistrations
+        XCTAssertTrue(remainingRows.isEmpty)
+
+        // Subcase B: Re-consent during pending DELETE (after withdrawing registered reg) finishes DELETE first.
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true, now: t0.addingTimeInterval(70))
+        var subB = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(70), ignoreBackoff: true)
+        XCTAssertEqual(subB.registrationID, "reg-2")
+        await transport.setDeleteError(.transient("offline"))
+        _ = await coordinator.withdrawConsent(now: t0.addingTimeInterval(71))
+        subB = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(72), ignoreBackoff: true)
+        XCTAssertEqual(subB.pendingAction, .delete)
+        let subBDeleteKey = try XCTUnwrap(subB.pendingIdempotencyKey)
+        let subBRetryAtMs = try XCTUnwrap(subB.nextRetryAtMs)
+
+        let reconsentedSubB = await coordinator.applyPreference(
+            rawPhone: "0816-0000-0111",
+            consented: true,
+            now: t0.addingTimeInterval(75)
+        )
+        XCTAssertEqual(reconsentedSubB.pendingAction, .delete)
+        XCTAssertEqual(reconsentedSubB.pendingIdempotencyKey, subBDeleteKey)
+        XCTAssertEqual(reconsentedSubB.nextRetryAtMs, subBRetryAtMs)
+        XCTAssertEqual(reconsentedSubB.attemptCount, 1)
+        XCTAssertEqual(reconsentedSubB.status, .pendingUpload(attemptCount: 1))
+
+        await transport.setDeleteError(nil)
+        let settledSubB = await coordinator.flushIfNeeded(now: t0.addingTimeInterval(120))
+        XCTAssertEqual(settledSubB.status, .registered(revision: 1))
+        XCTAssertEqual(settledSubB.registrationID, "reg-3")
+        XCTAssertEqual(settledSubB.acknowledgedPhone, "+6281600000111")
+        let rowsSubB = await transport.activeRegistrations
+        XCTAssertEqual(rowsSubB, ["reg-3": "+6281600000111"])
+    }
+
+    func testTerminalErrorsDuringReconcileOrDeleteNeverBypassDeletion() async {
+        // Reconcile terminal error stops without creating B and subsequent save still reconciles A first.
+        let transport = NC06TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let coordinator = PhoneRegistrationCoordinator(transport: transport, secretStore: secrets)
+
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true)
+        let flushTask = Task { await coordinator.flushIfNeeded(ignoreBackoff: true) }
+        await transport.waitUntilCreatePaused()
+        _ = await coordinator.withdrawConsent()
+        await transport.resumeCreateAmbiguousTimeout()
+        _ = await flushTask.value
+
+        _ = await coordinator.applyPreference(rawPhone: "0813-0000-0456", consented: true)
+        await transport.setPauseNextCreate(false)
+        await transport.setNextReconcileCreateError(.terminal("reconcile ditolak"))
+
+        let reconcileTerminal = await coordinator.flushIfNeeded(ignoreBackoff: true)
+        XCTAssertEqual(reconcileTerminal.status, .failedTerminal(message: "reconcile ditolak"))
+        XCTAssertNil(reconcileTerminal.pendingAction)
+        XCTAssertTrue(reconcileTerminal.hasUnresolvedRevocation)
+        var rows = await transport.activeRegistrations
+        XCTAssertEqual(rows, ["reg-1": "+6281200000123"], "row B must not be created after terminal reconcile failure")
+
+        // Saving again re-queues reconcile (not create B), and when DELETE fails terminally it still blocks B.
+        let retryAfterReconcileTerminal = await coordinator.applyPreference(rawPhone: "0814-0000-0789", consented: true)
+        XCTAssertEqual(retryAfterReconcileTerminal.pendingAction, .reconcileCreateThenDelete)
+        await transport.setDeleteError(.terminal("hapus ditolak"))
+
+        let deleteTerminal = await coordinator.flushIfNeeded(ignoreBackoff: true)
+        XCTAssertEqual(deleteTerminal.status, .failedTerminal(message: "hapus ditolak"))
+        XCTAssertEqual(deleteTerminal.registrationID, "reg-1")
+        XCTAssertTrue(deleteTerminal.hasUnresolvedRevocation)
+        rows = await transport.activeRegistrations
+        XCTAssertEqual(rows, ["reg-1": "+6281200000123"], "row B must not be created and row A must not be updated after terminal DELETE failure")
+
+        // Saving again re-queues DELETE A (not PUT A / POST B); once DELETE succeeds, reg-2 is created.
+        let retryAfterDeleteTerminal = await coordinator.applyPreference(rawPhone: "0814-0000-0789", consented: true)
+        XCTAssertEqual(retryAfterDeleteTerminal.pendingAction, .delete)
+        await transport.setDeleteError(nil)
+
+        let settled = await coordinator.flushIfNeeded(ignoreBackoff: true)
+        XCTAssertEqual(settled.status, .registered(revision: 1))
+        XCTAssertEqual(settled.registrationID, "reg-2")
+        rows = await transport.activeRegistrations
+        XCTAssertEqual(rows, ["reg-2": "+6281400000789"])
+    }
+
+    func testRestoreDuringPendingReconcileAfterReConsentResetsAndLegacyReconcileSnapshotHonorsNC06() async throws {
+        let transport = NC06TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let coordinator = PhoneRegistrationCoordinator(transport: transport, secretStore: secrets)
+
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true)
+        let flushTask = Task { await coordinator.flushIfNeeded(ignoreBackoff: true) }
+        await transport.waitUntilCreatePaused()
+        _ = await coordinator.withdrawConsent()
+        await transport.resumeCreateAmbiguousTimeout()
+        _ = await flushTask.value
+
+        _ = await coordinator.applyPreference(rawPhone: "0813-0000-0456", consented: true)
+        await coordinator.resetForBackupRestore()
+        let reset = await coordinator.currentSnapshot()
+        XCTAssertFalse(reset.isConsented)
+        XCTAssertFalse(reset.hasUnresolvedRevocation)
+        XCTAssertNil(reset.pendingAction)
+        XCTAssertEqual(reset.status, .localOnly)
+        let nonceAfterRestore = await secrets.loadSecret(forKey: PhoneRegistrationCoordinator.nonceSecretKey)
+        XCTAssertNil(nonceAfterRestore)
+
+        // Legacy 2c6078c snapshot JSON (no `hasUnresolvedRevocation` key) with `.reconcileCreateThenDelete`
+        // and re-consent decodes cleanly with `hasUnresolvedRevocation == true`.
+        let legacyJSON = """
+        {
+          "isConsented": false,
+          "canonicalPhone": "+6281200000123",
+          "registrationID": null,
+          "revision": 0,
+          "pendingAction": "reconcileCreateThenDelete",
+          "pendingIdempotencyKey": "legacy-k1",
+          "attemptCount": 0,
+          "withdrawalEpoch": 1,
+          "hasAmbiguousCreate": true,
+          "status": { "pendingWithdrawal": {} }
+        }
+        """
+        let decoded = try JSONDecoder().decode(
+            PhoneRegistrationStateSnapshot.self,
+            from: Data(legacyJSON.utf8)
+        )
+        XCTAssertTrue(decoded.hasUnresolvedRevocation)
+    }
+}
+
+private actor NC06TrackingTransport: PhoneRegistrationTransport {
+    private var pauseNextCreate = true
+    private var createContinuation: CheckedContinuation<PhoneCreateResponse, Error>?
+    private var createPausedWaiter: CheckedContinuation<Void, Never>?
+    private var deleteError: PhoneRegistrationTransportError?
+    private var nextReconcileCreateError: PhoneRegistrationTransportError?
+
+    private var activeRequests = 0
+    private(set) var maxConcurrentRequests = 0
+    private var nextSequence = 1
+    private(set) var createRequests: [PhoneCreateRequest] = []
+    private(set) var updates: [PhoneUpdateRequest] = []
+    private(set) var deletes: [PhoneDeleteRequest] = []
+    private(set) var events: [String] = []
+    private(set) var activeRegistrations: [String: String] = [:]
+    private var idempotencyMap: [String: (id: String, cred: String, nonce: String, phone: String)] = [:]
+
+    func setPauseNextCreate(_ pause: Bool) { pauseNextCreate = pause }
+    func setDeleteError(_ error: PhoneRegistrationTransportError?) { deleteError = error }
+    func setNextReconcileCreateError(_ error: PhoneRegistrationTransportError?) { nextReconcileCreateError = error }
+
+    func waitUntilCreatePaused() async {
+        if createContinuation != nil { return }
+        await withCheckedContinuation { createPausedWaiter = $0 }
+    }
+
+    func resumeCreateAmbiguousTimeout() {
+        let req = createRequests.last!
+        let regID = "reg-\(nextSequence)"
+        let cred = "cred-\(nextSequence)"
+        nextSequence += 1
+        idempotencyMap[req.idempotencyKey] = (id: regID, cred: cred, nonce: req.registrationNonceSecret, phone: req.canonicalPhone)
+        activeRegistrations[regID] = req.canonicalPhone
+        createContinuation?.resume(throwing: PhoneRegistrationTransportError.transient("timeout ambigu"))
+        createContinuation = nil
+    }
+
+    func create(_ request: PhoneCreateRequest) async throws -> PhoneCreateResponse {
+        activeRequests += 1
+        maxConcurrentRequests = max(maxConcurrentRequests, activeRequests)
+        defer { activeRequests -= 1 }
+
+        createRequests.append(request)
+        events.append("create(\(request.canonicalPhone))")
+
+        if pauseNextCreate {
+            createPausedWaiter?.resume()
+            createPausedWaiter = nil
+            return try await withCheckedThrowingContinuation { cont in
+                createContinuation = cont
+            }
+        }
+
+        if let err = nextReconcileCreateError {
+            nextReconcileCreateError = nil
+            throw err
+        }
+
+        if let existing = idempotencyMap[request.idempotencyKey] {
+            guard existing.nonce == request.registrationNonceSecret else {
+                throw PhoneRegistrationTransportError.terminal("nonce mismatch")
+            }
+            return PhoneCreateResponse(registrationID: existing.id, updateCredential: existing.cred)
+        }
+
+        let regID = "reg-\(nextSequence)"
+        let cred = "cred-\(nextSequence)"
+        nextSequence += 1
+        idempotencyMap[request.idempotencyKey] = (id: regID, cred: cred, nonce: request.registrationNonceSecret, phone: request.canonicalPhone)
+        activeRegistrations[regID] = request.canonicalPhone
+        return PhoneCreateResponse(registrationID: regID, updateCredential: cred)
+    }
+
+    func update(_ request: PhoneUpdateRequest) async throws {
+        activeRequests += 1
+        maxConcurrentRequests = max(maxConcurrentRequests, activeRequests)
+        defer { activeRequests -= 1 }
+
+        updates.append(request)
+        events.append("update(\(request.registrationID),\(request.canonicalPhone))")
+        if activeRegistrations[request.registrationID] != nil {
+            activeRegistrations[request.registrationID] = request.canonicalPhone
+        } else {
+            throw PhoneRegistrationTransportError.notFound
+        }
+    }
+
+    func delete(_ request: PhoneDeleteRequest) async throws {
+        activeRequests += 1
+        maxConcurrentRequests = max(maxConcurrentRequests, activeRequests)
+        defer { activeRequests -= 1 }
+
+        deletes.append(request)
+        events.append("delete(\(request.registrationID))")
+        if let deleteError {
+            throw deleteError
+        }
+        activeRegistrations.removeValue(forKey: request.registrationID)
+    }
 }
 
 private actor NC04TrackingTransport: PhoneRegistrationTransport {

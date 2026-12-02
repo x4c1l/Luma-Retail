@@ -264,7 +264,29 @@ public struct PhoneRegistrationStateSnapshot: Codable, Equatable, Sendable {
     public var nextRetryAtMs: Int64?
     public var withdrawalEpoch: Int
     public var hasAmbiguousCreate: Bool
+    /// Remains true while a revoked registration's reconcile/delete lifecycle has not completed.
+    public var hasUnresolvedRevocation: Bool
     public var status: PhoneRegistrationStatus
+
+    private enum CodingKeys: String, CodingKey {
+        case isConsented
+        case canonicalPhone
+        case consentMetadata
+        case registrationID
+        case revision
+        case acknowledgedPhone
+        case pendingAction
+        case pendingPhone
+        case pendingConsentMetadata
+        case pendingRevision
+        case pendingIdempotencyKey
+        case attemptCount
+        case nextRetryAtMs
+        case withdrawalEpoch
+        case hasAmbiguousCreate
+        case hasUnresolvedRevocation
+        case status
+    }
 
     public init(
         isConsented: Bool = false,
@@ -282,6 +304,7 @@ public struct PhoneRegistrationStateSnapshot: Codable, Equatable, Sendable {
         nextRetryAtMs: Int64? = nil,
         withdrawalEpoch: Int = 0,
         hasAmbiguousCreate: Bool = false,
+        hasUnresolvedRevocation: Bool = false,
         status: PhoneRegistrationStatus = .localOnly
     ) {
         self.isConsented = isConsented
@@ -299,7 +322,37 @@ public struct PhoneRegistrationStateSnapshot: Codable, Equatable, Sendable {
         self.nextRetryAtMs = nextRetryAtMs
         self.withdrawalEpoch = withdrawalEpoch
         self.hasAmbiguousCreate = hasAmbiguousCreate
+        self.hasUnresolvedRevocation =
+            hasUnresolvedRevocation
+            || pendingAction == .delete
+            || pendingAction == .reconcileCreateThenDelete
         self.status = status
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let pendingAction = try container.decodeIfPresent(PendingAction.self, forKey: .pendingAction)
+        let explicitRevocation = try container.decodeIfPresent(Bool.self, forKey: .hasUnresolvedRevocation) ?? false
+        self.isConsented = try container.decode(Bool.self, forKey: .isConsented)
+        self.canonicalPhone = try container.decodeIfPresent(String.self, forKey: .canonicalPhone)
+        self.consentMetadata = try container.decodeIfPresent(PhoneRegistrationConsentMetadata.self, forKey: .consentMetadata)
+        self.registrationID = try container.decodeIfPresent(String.self, forKey: .registrationID)
+        self.revision = try container.decode(Int.self, forKey: .revision)
+        self.acknowledgedPhone = try container.decodeIfPresent(String.self, forKey: .acknowledgedPhone)
+        self.pendingAction = pendingAction
+        self.pendingPhone = try container.decodeIfPresent(String.self, forKey: .pendingPhone)
+        self.pendingConsentMetadata = try container.decodeIfPresent(PhoneRegistrationConsentMetadata.self, forKey: .pendingConsentMetadata)
+        self.pendingRevision = try container.decodeIfPresent(Int.self, forKey: .pendingRevision)
+        self.pendingIdempotencyKey = try container.decodeIfPresent(String.self, forKey: .pendingIdempotencyKey)
+        self.attemptCount = try container.decode(Int.self, forKey: .attemptCount)
+        self.nextRetryAtMs = try container.decodeIfPresent(Int64.self, forKey: .nextRetryAtMs)
+        self.withdrawalEpoch = try container.decode(Int.self, forKey: .withdrawalEpoch)
+        self.hasAmbiguousCreate = try container.decode(Bool.self, forKey: .hasAmbiguousCreate)
+        self.hasUnresolvedRevocation =
+            explicitRevocation
+            || pendingAction == .delete
+            || pendingAction == .reconcileCreateThenDelete
+        self.status = try container.decode(PhoneRegistrationStatus.self, forKey: .status)
     }
 }
 
@@ -318,6 +371,9 @@ public actor PhoneRegistrationCoordinator {
     private var isFlushing = false
     private var createInFlightEpoch: Int?
     private var updateInFlightEpoch: Int?
+    private var deleteInFlightEpoch: Int?
+    private var reconcileInFlightEpoch: Int?
+    private var restoreGeneration = 0
 
     public init(
         initialState: PhoneRegistrationStateSnapshot = PhoneRegistrationStateSnapshot(),
@@ -361,11 +417,55 @@ public actor PhoneRegistrationCoordinator {
             consentedAtMs: Int64(now.timeIntervalSince1970 * 1000)
         )
 
+        // NC-06: If an old registration's reconcile or DELETE has not completed yet,
+        // save the owner's new consent preference locally without replacing the
+        // pending revocation payload, key, nonce, or backoff schedule.
+        let isRevocationCleanupPending =
+            state.pendingAction == .reconcileCreateThenDelete
+            || state.pendingAction == .delete
+            || reconcileInFlightEpoch != nil
+            || deleteInFlightEpoch != nil
+            || state.hasUnresolvedRevocation
+
+        if isRevocationCleanupPending {
+            state.isConsented = true
+            state.canonicalPhone = canonical
+            state.consentMetadata = newMeta
+            state.hasUnresolvedRevocation = true
+
+            if state.pendingAction == nil && reconcileInFlightEpoch == nil && deleteInFlightEpoch == nil {
+                if state.registrationID != nil {
+                    state.pendingAction = .delete
+                    state.pendingPhone = nil
+                    state.pendingRevision = nil
+                    state.pendingConsentMetadata = nil
+                    if state.pendingIdempotencyKey == nil {
+                        state.pendingIdempotencyKey = UUID().uuidString
+                    }
+                } else {
+                    state.pendingAction = .reconcileCreateThenDelete
+                    if state.pendingPhone == nil { state.pendingPhone = canonical }
+                    if state.pendingConsentMetadata == nil { state.pendingConsentMetadata = newMeta }
+                    if state.pendingIdempotencyKey == nil {
+                        state.pendingIdempotencyKey = UUID().uuidString
+                    }
+                    if await secretStore.loadSecret(forKey: Self.nonceSecretKey) == nil {
+                        await secretStore.saveSecret(UUID().uuidString, forKey: Self.nonceSecretKey)
+                    }
+                }
+            }
+
+            state.status = .pendingUpload(attemptCount: state.attemptCount)
+            await persistSnapshot?(state)
+            return state
+        }
+
         // If already synced to this exact number and consent is still on with nothing pending,
         // avoid inventing a redundant revision/PUT on plain profile saves.
         if state.isConsented,
            state.registrationID != nil,
            state.pendingAction == nil,
+           !state.hasUnresolvedRevocation,
            state.acknowledgedPhone == canonical,
            canonical == state.canonicalPhone {
             return state
@@ -424,13 +524,45 @@ public actor PhoneRegistrationCoordinator {
     /// Immediately suppresses pending writes and queues authenticated revocation or
     /// ambiguous-create reconciliation when needed (TR §7 DELETE contract).
     /// When the installation has never consented (`status == .localOnly`), stays `.localOnly` (NC-03).
-    /// When revocation/DELETE is already pending with consent off, keeps the DELETE idempotency
-    /// key and backoff schedule untouched (NC-05).
+    /// When revocation/DELETE is already queued, keeps the existing key, nonce, payload, and
+    /// backoff schedule untouched even across repeated saves or re-consent cancellation (NC-05, NC-06).
     public func withdrawConsent(now _: Date = Date()) async -> PhoneRegistrationStateSnapshot {
-        let alreadyPendingRevocation =
-            !state.isConsented
-            && (state.pendingAction == .delete || state.pendingAction == .reconcileCreateThenDelete)
-        if alreadyPendingRevocation {
+        let hasPendingOrBlockedRevocation =
+            state.pendingAction == .delete
+            || state.pendingAction == .reconcileCreateThenDelete
+            || reconcileInFlightEpoch != nil
+            || deleteInFlightEpoch != nil
+            || state.hasUnresolvedRevocation
+
+        if hasPendingOrBlockedRevocation {
+            if !state.isConsented && state.pendingAction != nil {
+                await persistSnapshot?(state)
+                return state
+            }
+            state.isConsented = false
+            state.hasUnresolvedRevocation = true
+            if state.pendingAction == nil && reconcileInFlightEpoch == nil && deleteInFlightEpoch == nil {
+                if state.registrationID != nil {
+                    state.pendingAction = .delete
+                    state.pendingPhone = nil
+                    state.pendingRevision = nil
+                    state.pendingConsentMetadata = nil
+                    if state.pendingIdempotencyKey == nil {
+                        state.pendingIdempotencyKey = UUID().uuidString
+                    }
+                } else {
+                    state.pendingAction = .reconcileCreateThenDelete
+                    if state.pendingPhone == nil { state.pendingPhone = state.canonicalPhone }
+                    if state.pendingConsentMetadata == nil { state.pendingConsentMetadata = state.consentMetadata }
+                    if state.pendingIdempotencyKey == nil {
+                        state.pendingIdempotencyKey = UUID().uuidString
+                    }
+                    if await secretStore.loadSecret(forKey: Self.nonceSecretKey) == nil {
+                        await secretStore.saveSecret(UUID().uuidString, forKey: Self.nonceSecretKey)
+                    }
+                }
+            }
+            state.status = .pendingWithdrawal
             await persistSnapshot?(state)
             return state
         }
@@ -455,6 +587,7 @@ public actor PhoneRegistrationCoordinator {
         state.withdrawalEpoch += 1
 
         if state.registrationID != nil {
+            state.hasUnresolvedRevocation = true
             state.pendingAction = .delete
             state.pendingPhone = nil
             state.pendingRevision = nil
@@ -464,9 +597,11 @@ public actor PhoneRegistrationCoordinator {
         } else if createInFlightEpoch != nil || state.hasAmbiguousCreate {
             // Preserve original pendingPhone, idempotencyKey, and nonce so ambiguous create
             // is reconciled and deleted cleanly before discarding the queue item.
+            state.hasUnresolvedRevocation = true
             state.pendingAction = .reconcileCreateThenDelete
             state.status = .pendingWithdrawal
         } else {
+            state.hasUnresolvedRevocation = false
             state.pendingAction = nil
             state.pendingPhone = nil
             state.pendingRevision = nil
@@ -485,10 +620,16 @@ public actor PhoneRegistrationCoordinator {
     /// Clears installation registration queue and credentials after a `.lumabackup` restore
     /// so restored backups keep consent OFF until explicitly granted again (TR §6.4).
     public func resetForBackupRestore() async {
-        state = PhoneRegistrationStateSnapshot(status: .localOnly)
-        state.withdrawalEpoch += 1
+        restoreGeneration += 1
+        let nextWithdrawalEpoch = state.withdrawalEpoch + 1
+        state = PhoneRegistrationStateSnapshot(
+            withdrawalEpoch: nextWithdrawalEpoch,
+            status: .localOnly
+        )
         createInFlightEpoch = nil
         updateInFlightEpoch = nil
+        deleteInFlightEpoch = nil
+        reconcileInFlightEpoch = nil
         await secretStore.deleteSecret(forKey: Self.nonceSecretKey)
         await secretStore.deleteSecret(forKey: Self.credentialSecretKey)
         await persistSnapshot?(state)
@@ -605,6 +746,7 @@ public actor PhoneRegistrationCoordinator {
             // Anti-resurrection invariant: if consent was withdrawn while create was
             // in flight, transition straight to authenticated DELETE, never `.registered`.
             if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
+                state.hasUnresolvedRevocation = true
                 state.pendingAction = .delete
                 state.pendingPhone = nil
                 state.pendingRevision = nil
@@ -612,7 +754,7 @@ public actor PhoneRegistrationCoordinator {
                 state.pendingIdempotencyKey = UUID().uuidString
                 state.nextRetryAtMs = nil
                 state.attemptCount = 0
-                state.status = .pendingWithdrawal
+                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
                 return
             }
 
@@ -644,14 +786,15 @@ public actor PhoneRegistrationCoordinator {
             case .transient:
                 state.hasAmbiguousCreate = true
                 if withdrawnInFlight {
+                    state.hasUnresolvedRevocation = true
                     state.pendingAction = .reconcileCreateThenDelete
-                    state.status = .pendingWithdrawal
+                    state.status = state.isConsented ? .pendingUpload(attemptCount: state.attemptCount) : .pendingWithdrawal
                 }
                 scheduleRetry(nowMs: nowMs)
             case .terminal(let message):
                 state.hasAmbiguousCreate = false
                 if withdrawnInFlight {
-                    await finalizeWithdrawalCleanup()
+                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
                 } else {
                     state.pendingAction = nil
                     state.pendingPhone = nil
@@ -664,7 +807,7 @@ public actor PhoneRegistrationCoordinator {
             case .notFound:
                 if withdrawnInFlight {
                     state.hasAmbiguousCreate = false
-                    await finalizeWithdrawalCleanup()
+                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
                 } else {
                     scheduleRetry(nowMs: nowMs)
                 }
@@ -672,8 +815,9 @@ public actor PhoneRegistrationCoordinator {
         } catch {
             state.hasAmbiguousCreate = true
             if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
+                state.hasUnresolvedRevocation = true
                 state.pendingAction = .reconcileCreateThenDelete
-                state.status = .pendingWithdrawal
+                state.status = state.isConsented ? .pendingUpload(attemptCount: state.attemptCount) : .pendingWithdrawal
             }
             scheduleRetry(nowMs: nowMs)
         }
@@ -725,6 +869,7 @@ public actor PhoneRegistrationCoordinator {
 
             // Delayed update response must never resurrect a revoked registration.
             if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
+                state.hasUnresolvedRevocation = true
                 state.pendingAction = .delete
                 state.pendingPhone = nil
                 state.pendingRevision = nil
@@ -732,7 +877,7 @@ public actor PhoneRegistrationCoordinator {
                 state.pendingIdempotencyKey = UUID().uuidString
                 state.nextRetryAtMs = nil
                 state.attemptCount = 0
-                state.status = .pendingWithdrawal
+                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
                 return
             }
 
@@ -762,9 +907,10 @@ public actor PhoneRegistrationCoordinator {
             let withdrawnInFlight = !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch
             if withdrawnInFlight {
                 if case .notFound = error {
-                    await finalizeWithdrawalCleanup()
+                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
                     return
                 }
+                state.hasUnresolvedRevocation = true
                 state.pendingAction = .delete
                 state.pendingPhone = nil
                 state.pendingRevision = nil
@@ -774,7 +920,7 @@ public actor PhoneRegistrationCoordinator {
                 }
                 state.nextRetryAtMs = nil
                 state.attemptCount = 0
-                state.status = .pendingWithdrawal
+                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
                 return
             }
             switch error {
@@ -818,6 +964,7 @@ public actor PhoneRegistrationCoordinator {
             }
         } catch {
             if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
+                state.hasUnresolvedRevocation = true
                 state.pendingAction = .delete
                 state.pendingPhone = nil
                 state.pendingRevision = nil
@@ -827,7 +974,7 @@ public actor PhoneRegistrationCoordinator {
                 }
                 state.nextRetryAtMs = nil
                 state.attemptCount = 0
-                state.status = .pendingWithdrawal
+                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
             } else {
                 promoteEditedUpdateIfSuperseded(sentPhone: phone, sentRevision: targetRevision)
                 scheduleRetry(nowMs: nowMs)
@@ -836,14 +983,24 @@ public actor PhoneRegistrationCoordinator {
     }
 
     private func performReconcileCreateThenDelete(nowMs: Int64) async {
+        let startedRestoreGeneration = restoreGeneration
         guard
             let phone = state.pendingPhone ?? state.canonicalPhone,
             let meta = state.pendingConsentMetadata ?? state.consentMetadata,
             let idempotencyKey = state.pendingIdempotencyKey,
             let nonce = await secretStore.loadSecret(forKey: Self.nonceSecretKey)
         else {
-            await finalizeWithdrawalCleanup()
+            if restoreGeneration == startedRestoreGeneration {
+                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+            }
             return
+        }
+
+        reconcileInFlightEpoch = startedRestoreGeneration
+        defer {
+            if reconcileInFlightEpoch == startedRestoreGeneration {
+                reconcileInFlightEpoch = nil
+            }
         }
 
         do {
@@ -862,6 +1019,7 @@ public actor PhoneRegistrationCoordinator {
                 forKey: Self.credentialSecretKey
             )
             state.hasAmbiguousCreate = false
+            state.hasUnresolvedRevocation = true
             state.pendingAction = .delete
             state.pendingPhone = nil
             state.pendingRevision = nil
@@ -869,29 +1027,49 @@ public actor PhoneRegistrationCoordinator {
             state.pendingIdempotencyKey = UUID().uuidString
             state.attemptCount = 0
             state.nextRetryAtMs = nil
+            state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
         } catch let error as PhoneRegistrationTransportError {
+            guard restoreGeneration == startedRestoreGeneration else { return }
             switch error {
             case .transient:
                 scheduleRetry(nowMs: nowMs)
-            case .terminal, .notFound:
-                await finalizeWithdrawalCleanup()
+            case .notFound:
+                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+            case .terminal(let message):
+                // Do not bypass ambiguous registration cleanup on a terminal reconcile error.
+                state.hasAmbiguousCreate = true
+                state.hasUnresolvedRevocation = true
+                state.pendingAction = nil
+                state.nextRetryAtMs = nil
+                state.status = .failedTerminal(message: message)
             }
         } catch {
+            guard restoreGeneration == startedRestoreGeneration else { return }
             scheduleRetry(nowMs: nowMs)
         }
     }
 
     private func performDelete(nowMs: Int64) async {
+        let startedRestoreGeneration = restoreGeneration
         guard
             let registrationID = state.registrationID,
             let credential = await secretStore.loadSecret(forKey: Self.credentialSecretKey)
         else {
-            await finalizeWithdrawalCleanup()
+            if restoreGeneration == startedRestoreGeneration {
+                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+            }
             return
         }
 
         let key = state.pendingIdempotencyKey ?? UUID().uuidString
         state.pendingIdempotencyKey = key
+
+        deleteInFlightEpoch = startedRestoreGeneration
+        defer {
+            if deleteInFlightEpoch == startedRestoreGeneration {
+                deleteInFlightEpoch = nil
+            }
+        }
 
         do {
             try await transport.delete(
@@ -901,15 +1079,21 @@ public actor PhoneRegistrationCoordinator {
                     idempotencyKey: key
                 )
             )
-            await finalizeWithdrawalCleanup()
+            if restoreGeneration == startedRestoreGeneration {
+                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+            }
         } catch let error as PhoneRegistrationTransportError {
+            guard restoreGeneration == startedRestoreGeneration else { return }
             switch error {
             case .notFound:
-                await finalizeWithdrawalCleanup()
+                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
             case .transient:
                 scheduleRetry(nowMs: nowMs)
-                state.status = .pendingWithdrawal
+                if !state.isConsented {
+                    state.status = .pendingWithdrawal
+                }
             case .terminal(let message):
+                state.hasUnresolvedRevocation = true
                 state.pendingAction = nil
                 state.pendingPhone = nil
                 state.pendingRevision = nil
@@ -918,8 +1102,11 @@ public actor PhoneRegistrationCoordinator {
                 state.status = .failedTerminal(message: message)
             }
         } catch {
+            guard restoreGeneration == startedRestoreGeneration else { return }
             scheduleRetry(nowMs: nowMs)
-            state.status = .pendingWithdrawal
+            if !state.isConsented {
+                state.status = .pendingWithdrawal
+            }
         }
     }
 
@@ -934,20 +1121,35 @@ public actor PhoneRegistrationCoordinator {
         state.pendingIdempotencyKey = UUID().uuidString
     }
 
-    private func finalizeWithdrawalCleanup() async {
+    private func finalizeDeletionAndContinueIfConsented(nowMs: Int64) async {
         state.registrationID = nil
         state.acknowledgedPhone = nil
-        state.pendingAction = nil
-        state.pendingPhone = nil
-        state.pendingRevision = nil
-        state.pendingConsentMetadata = nil
-        state.pendingIdempotencyKey = nil
+        state.revision = 0
         state.hasAmbiguousCreate = false
+        state.hasUnresolvedRevocation = false
         state.nextRetryAtMs = nil
         state.attemptCount = 0
         await secretStore.deleteSecret(forKey: Self.nonceSecretKey)
         await secretStore.deleteSecret(forKey: Self.credentialSecretKey)
-        state.status = .withdrawn
+
+        if state.isConsented, let desiredPhone = state.canonicalPhone {
+            let meta = state.consentMetadata ?? PhoneRegistrationConsentMetadata(consentedAtMs: nowMs)
+            state.consentMetadata = meta
+            state.pendingAction = .create
+            state.pendingPhone = desiredPhone
+            state.pendingConsentMetadata = meta
+            state.pendingRevision = nil
+            state.pendingIdempotencyKey = UUID().uuidString
+            await secretStore.saveSecret(UUID().uuidString, forKey: Self.nonceSecretKey)
+            state.status = .pendingUpload(attemptCount: 0)
+        } else {
+            state.pendingAction = nil
+            state.pendingPhone = nil
+            state.pendingRevision = nil
+            state.pendingConsentMetadata = nil
+            state.pendingIdempotencyKey = nil
+            state.status = .withdrawn
+        }
     }
 
     private func scheduleRetry(nowMs: Int64) {
