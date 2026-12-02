@@ -128,10 +128,13 @@ public struct StagedBackupPreview: Equatable, Sendable {
     }
 }
 
-/// Fault injection points for deterministic interruption/rollback testing.
+/// Fault injection points for deterministic interruption, commit-marker,
+/// and cleanup-failure testing.
 public enum RestoreFaultPoint: Sendable {
     case duringFileCopy
     case duringVerificationAfterSwap
+    case duringFinalCommitMarker
+    case duringRollbackCleanup
 }
 
 /// Errors surfaced during `.lumabackup` export, validation, and restore.

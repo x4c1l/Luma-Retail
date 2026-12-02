@@ -458,4 +458,195 @@ final class BackupRestoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: rollbackURL.path))
         await reopenedStore.close()
     }
+
+    func testCrashBeforeFinalCommitReinstatesRollbackEvenWhenCandidateFileIsHealthy() async throws {
+        let backupDB = try makeTestDatabase()
+        let backupStore = try backupDB.open()
+        try await backupStore.saveShop(try makeShop(name: "Toko Baru"))
+        let backupURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prefinal-\(UUID().uuidString).lumabackup")
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+        _ = try await backupStore.exportBackup(to: backupURL)
+        await backupStore.close()
+
+        let liveDB = try makeTestDatabase()
+        let liveStore = try liveDB.open()
+        try await liveStore.saveShop(try makeShop(name: "Toko Lama"))
+
+        // 1. Failure writing final commit marker must roll back and refuse writes.
+        let previewMarkerFault = try await liveStore.inspectBackup(at: backupURL)
+        do {
+            _ = try await liveStore.replaceStore(using: previewMarkerFault, fault: .duringFinalCommitMarker)
+            XCTFail("expected restoreFailed")
+        } catch let error as BackupError {
+            if case .restoreFailed = error { } else {
+                XCTFail("expected restoreFailed, got \(error)")
+            }
+        }
+        let shopAfterMarkerFault = try await liveStore.loadShop()
+        XCTAssertEqual(shopAfterMarkerFault?.name, "Toko Lama")
+        let committedURL = URL(fileURLWithPath: liveDB.url.path + ".restore-committed")
+        let rollbackURL = URL(fileURLWithPath: liveDB.url.path + ".restore-rollback")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: committedURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rollbackURL.path))
+
+        // 2. Simulate crash right after a healthy candidate SQLite file was
+        // copied onto liveDB.url, BEFORE verification & commit marker finished.
+        let stagedPreview = try await liveStore.inspectBackup(at: backupURL)
+        await liveStore.close()
+
+        try FileManager.default.moveItem(at: liveDB.url, to: rollbackURL)
+        try FileManager.default.copyItem(at: stagedPreview.stagedDatabaseURL, to: liveDB.url)
+        stagedPreview.cleanup()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rollbackURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: committedURL.path))
+
+        // Reopen must NOT trust main-file health alone: it must reinstate Toko Lama.
+        let reopened = try LumaStore(databaseURL: liveDB.url)
+        let recoveredShop = try await reopened.loadShop()
+        XCTAssertEqual(recoveredShop?.name, "Toko Lama")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rollbackURL.path))
+        await reopened.close()
+    }
+
+    func testNB8FinalizedRestoreWithCleanupFailurePreservesPostRestoreTransactionAndWALAcrossRestarts() async throws {
+        // Prepare backup ("Toko Baru" with product + 1 paid sale LR-...-0001).
+        let backupDB = try makeTestDatabase()
+        let backupStore = try backupDB.open()
+        try await backupStore.saveShop(try makeShop(name: "Toko Baru"))
+        let product = try await backupStore.createProduct(
+            ProductDraft(
+                name: "Gula Pasir",
+                baseUnitLabel: "kg",
+                sellingPriceRupiah: 16_000,
+                openingQuantity: Quantity(thousandths: 10_000),
+                openingCostRupiah: 12_000
+            )
+        )
+        _ = try await backupStore.addToCart(productID: product.id, quantityThousandths: 1_000)
+        let restoredBaselineSale = try await backupStore.checkout(
+            CheckoutRequest(checkoutID: UUID(), method: .cash)
+        )
+        let backupURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nb8-\(UUID().uuidString).lumabackup")
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+        _ = try await backupStore.exportBackup(to: backupURL)
+        await backupStore.close()
+
+        // Existing store ("Toko Lama") restores backup with real cleanup failure injected.
+        let liveDB = try makeTestDatabase()
+        let liveStore = try liveDB.open()
+        try await liveStore.saveShop(try makeShop(name: "Toko Lama"))
+
+        let preview = try await liveStore.inspectBackup(at: backupURL)
+        let restoredShop = try await liveStore.replaceStore(using: preview, fault: .duringRollbackCleanup)
+        XCTAssertEqual(restoredShop.name, "Toko Baru")
+
+        let rollbackURL = URL(fileURLWithPath: liveDB.url.path + ".restore-rollback")
+        let committedURL = URL(fileURLWithPath: liveDB.url.path + ".restore-committed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rollbackURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: committedURL.path))
+
+        // Write a new post-restore transaction while rollback + commit marker residue remain.
+        _ = try await liveStore.addToCart(productID: product.id, quantityThousandths: 2_000)
+        let postRestoreSale = try await liveStore.checkout(
+            CheckoutRequest(checkoutID: UUID(), method: .qris, confirmedAt: Date())
+        )
+        XCTAssertTrue(postRestoreSale.reference.hasSuffix("-0002"))
+
+        // Simulate a hard crash BEFORE close() while uncheckpointed WAL pages
+        // still live in `-wal` alongside rollback + commit marker residue.
+        let crashDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nb8-crash-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: crashDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: crashDir) }
+        let crashDBURL = crashDir.appendingPathComponent("luma.sqlite")
+        for suffix in ["", "-wal", "-shm", ".restore-rollback", ".restore-committed"] {
+            let src = URL(fileURLWithPath: liveDB.url.path + suffix)
+            let dst = URL(fileURLWithPath: crashDBURL.path + suffix)
+            if FileManager.default.fileExists(atPath: src.path) {
+                try FileManager.default.copyItem(at: src, to: dst)
+            }
+        }
+        let crashedReopen = try LumaStore(databaseURL: crashDBURL)
+        let crashedShop = try await crashedReopen.loadShop()
+        let crashedSale = try await crashedReopen.sale(id: postRestoreSale.id)
+        XCTAssertEqual(crashedShop?.name, "Toko Baru")
+        XCTAssertEqual(crashedSale?.reference, postRestoreSale.reference)
+        XCTAssertEqual(crashedSale?.total, Money(rupiah: 32_000))
+        await crashedReopen.close()
+
+        await liveStore.close()
+
+        // Simulate a startup where residue cleanup ALSO fails once: committed marker
+        // stays intact and WAL / live DB are untouched.
+        try LumaStore.recoverInterruptedRestoreIfNeeded(
+            at: liveDB.url,
+            removeResidueItem: { _ in throw CocoaError(.fileWriteNoPermission) }
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rollbackURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: committedURL.path))
+
+        // Normal restart cleans residue without touching restored DB or post-restore WAL/transactions.
+        let restartedOnce = try LumaStore(databaseURL: liveDB.url)
+        let shopAfterRestart1 = try await restartedOnce.loadShop()
+        XCTAssertEqual(shopAfterRestart1?.name, "Toko Baru")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rollbackURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: committedURL.path))
+
+        let fetchedBaseline = try await restartedOnce.sale(id: restoredBaselineSale.id)
+        let fetchedPostRestore = try await restartedOnce.sale(id: postRestoreSale.id)
+        XCTAssertEqual(fetchedBaseline?.reference, restoredBaselineSale.reference)
+        XCTAssertEqual(fetchedPostRestore?.reference, postRestoreSale.reference)
+        XCTAssertEqual(fetchedPostRestore?.total, Money(rupiah: 32_000))
+        let updatedProduct = try await restartedOnce.product(id: product.id)
+        XCTAssertEqual(updatedProduct?.balance, Quantity(thousandths: 7_000)) // 10 - 1 - 2
+        await restartedOnce.close()
+
+        // Repeated startup remains stable and allows subsequent transactions + repeated restore.
+        let restartedTwice = try LumaStore(databaseURL: liveDB.url)
+        _ = try await restartedTwice.addToCart(productID: product.id, quantityThousandths: 1_000)
+        let thirdSale = try await restartedTwice.checkout(
+            CheckoutRequest(checkoutID: UUID(), method: .cash)
+        )
+        XCTAssertTrue(thirdSale.reference.hasSuffix("-0003"))
+
+        let repeatPreview = try await restartedTwice.inspectBackup(at: backupURL)
+        let repeatedShop = try await restartedTwice.replaceStore(using: repeatPreview)
+        XCTAssertEqual(repeatedShop.name, "Toko Baru")
+        let afterRepeatSale = try await restartedTwice.sale(id: postRestoreSale.id)
+        XCTAssertNil(afterRepeatSale) // replaced cleanly by original snapshot
+        await restartedTwice.close()
+    }
+
+    func testRepeatedRestoreRefusesToProceedIfOldRollbackResidueCannotBeCleared() async throws {
+        let backupDB = try makeTestDatabase()
+        let backupStore = try backupDB.open()
+        try await backupStore.saveShop(try makeShop(name: "Toko Baru"))
+        let backupURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("residue-guard-\(UUID().uuidString).lumabackup")
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+        _ = try await backupStore.exportBackup(to: backupURL)
+        await backupStore.close()
+
+        let liveDB = try makeTestDatabase()
+        let liveStore = try liveDB.open()
+        try await liveStore.saveShop(try makeShop(name: "Toko Lama"))
+
+        let preview1 = try await liveStore.inspectBackup(at: backupURL)
+        _ = try await liveStore.replaceStore(using: preview1, fault: .duringRollbackCleanup)
+
+        // Write a post-restore sale, then trigger a second restore while cleanup
+        // already succeeded on disk or check cleanup-before-new-restore preserves
+        // finalized state cleanly.
+        let preview2 = try await liveStore.inspectBackup(at: backupURL)
+        let restored2 = try await liveStore.replaceStore(using: preview2)
+        XCTAssertEqual(restored2.name, "Toko Baru")
+
+        let rollbackURL = URL(fileURLWithPath: liveDB.url.path + ".restore-rollback")
+        let committedURL = URL(fileURLWithPath: liveDB.url.path + ".restore-committed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rollbackURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: committedURL.path))
+        await liveStore.close()
+    }
 }

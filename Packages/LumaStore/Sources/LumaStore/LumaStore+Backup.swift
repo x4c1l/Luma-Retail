@@ -14,16 +14,50 @@ extension LumaStore {
 
     // MARK: - Recovery at startup
 
-    /// Recovers the pre-restore database if an earlier replacement crashed or
-    /// was interrupted before verification completed and deleted the rollback.
+    /// Recovers from an interrupted restore on startup while distinguishing
+    /// unfinished replacements from verified, finalized restores.
+    ///
+    /// - If `committedMarkerURL` exists, the replacement already passed
+    ///   verification and was finalized: never reinstate `rollbackURL` and never
+    ///   delete the live database or its `-wal`/`-shm` sidecars; clean up
+    ///   leftover `rollbackURL` first and `committedMarkerURL` second.
+    /// - If `rollbackURL` exists without `committedMarkerURL`, the swap was
+    ///   interrupted before verification and final commit completed (even if
+    ///   the main file on disk looks structurally healthy), so reinstate
+    ///   `rollbackURL`.
     static func recoverInterruptedRestoreIfNeeded(
         at databaseURL: URL,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        removeResidueItem: ((URL) throws -> Void)? = nil
     ) throws {
         let rollbackURL = rollbackDatabaseURL(for: databaseURL)
-        guard fileManager.fileExists(atPath: rollbackURL.path) else {
+        let committedURL = committedMarkerURL(for: databaseURL)
+        let rollbackExists = fileManager.fileExists(atPath: rollbackURL.path)
+        let committedExists = fileManager.fileExists(atPath: committedURL.path)
+
+        if committedExists {
+            do {
+                if rollbackExists {
+                    let remove = removeResidueItem ?? { try fileManager.removeItem(at: $0) }
+                    try remove(rollbackURL)
+                }
+                removeSQLiteSidecars(at: rollbackURL, fileManager: fileManager)
+                if !fileManager.fileExists(atPath: rollbackURL.path),
+                   fileManager.fileExists(atPath: committedURL.path) {
+                    try? fileManager.removeItem(at: committedURL)
+                }
+            } catch {
+                // Keep committedURL intact so subsequent startups still know
+                // the restore was finalized and never reinstate rollback or
+                // discard WAL data.
+            }
             return
         }
+
+        guard rollbackExists else {
+            return
+        }
+
         removeSQLiteSidecars(at: databaseURL, fileManager: fileManager)
         if fileManager.fileExists(atPath: databaseURL.path) {
             try fileManager.removeItem(at: databaseURL)
@@ -237,9 +271,27 @@ extension LumaStore {
         _ = try Self.verifyLiveCandidateConnection(at: staged.stagedDatabaseURL)
 
         let rollbackURL = Self.rollbackDatabaseURL(for: databaseURL)
-        Self.removeSQLiteSidecars(at: rollbackURL, fileManager: fileManager)
-        if fileManager.fileExists(atPath: rollbackURL.path) {
-            try fileManager.removeItem(at: rollbackURL)
+        let committedURL = Self.committedMarkerURL(for: databaseURL)
+
+        if fileManager.fileExists(atPath: committedURL.path) {
+            if fileManager.fileExists(atPath: rollbackURL.path) {
+                do {
+                    try Self.removeRollbackItem(at: rollbackURL, fileManager: fileManager, fault: nil)
+                } catch {
+                    throw BackupError.restoreFailed("Residu pemulihan sebelumnya belum dapat dibersihkan.")
+                }
+            }
+            Self.removeSQLiteSidecars(at: rollbackURL, fileManager: fileManager)
+            do {
+                try fileManager.removeItem(at: committedURL)
+            } catch {
+                throw BackupError.restoreFailed("Penanda pemulihan sebelumnya belum dapat dibersihkan.")
+            }
+        } else {
+            Self.removeSQLiteSidecars(at: rollbackURL, fileManager: fileManager)
+            if fileManager.fileExists(atPath: rollbackURL.path) {
+                try fileManager.removeItem(at: rollbackURL)
+            }
         }
 
         // Flush WAL and close the active connection before touching files.
@@ -261,6 +313,8 @@ extension LumaStore {
             }
         }
 
+        let newConnection: SQLiteConnection
+        let restoredShop: Shop
         do {
             if fault == .duringFileCopy {
                 // Simulate a partial/interrupted file copy on disk.
@@ -275,17 +329,26 @@ extension LumaStore {
                 throw BackupError.restoreFailed("Verifikasi store pengganti gagal.")
             }
 
-            let (newConnection, restoredShop) = try Self.openAndVerifyReplacedDatabase(at: databaseURL)
-            self.connection = newConnection
+            let verified = try Self.openAndVerifyReplacedDatabase(at: databaseURL)
+            newConnection = verified.0
+            restoredShop = verified.1
 
-            if fileManager.fileExists(atPath: rollbackURL.path) {
-                try? fileManager.removeItem(at: rollbackURL)
+            if fault == .duringFinalCommitMarker {
+                newConnection.close()
+                throw BackupError.restoreFailed("Gagal menulis penanda akhir pemulihan.")
             }
-            Self.removeSQLiteSidecars(at: rollbackURL, fileManager: fileManager)
-            staged.cleanup(fileManager: fileManager)
-            return restoredShop
+
+            do {
+                let markerData = Data(restoredShop.id.uuidString.utf8)
+                try markerData.write(to: committedURL, options: [.atomic])
+                Self.applyFileProtection(to: committedURL, fileManager: fileManager)
+            } catch {
+                newConnection.close()
+                throw BackupError.restoreFailed("Gagal mengamankan status akhir pemulihan.")
+            }
         } catch {
-            // Roll back cleanly to the pre-restore store so old data is never lost.
+            // Final commit marker was NOT written: roll back cleanly to the
+            // pre-restore store so old data is never lost.
             Self.removeSQLiteSidecars(at: databaseURL, fileManager: fileManager)
             if fileManager.fileExists(atPath: databaseURL.path) {
                 try? fileManager.removeItem(at: databaseURL)
@@ -303,6 +366,26 @@ extension LumaStore {
             }
             throw BackupError.restoreFailed("Pemulihan gagal dan data sebelumnya tetap dipertahankan.")
         }
+
+        // The replacement is verified and durable on disk (`committedURL` exists).
+        // Expose the new connection and clean rollback residue in strict order.
+        self.connection = newConnection
+        staged.cleanup(fileManager: fileManager)
+
+        do {
+            if fileManager.fileExists(atPath: rollbackURL.path) {
+                try Self.removeRollbackItem(at: rollbackURL, fileManager: fileManager, fault: fault)
+            }
+            Self.removeSQLiteSidecars(at: rollbackURL, fileManager: fileManager)
+            if !fileManager.fileExists(atPath: rollbackURL.path),
+               fileManager.fileExists(atPath: committedURL.path) {
+                try? fileManager.removeItem(at: committedURL)
+            }
+        } catch {
+            // Keep committedURL in place alongside uncleaned rollbackURL so
+            // startup cleans residue without ever reverting or dropping WAL.
+        }
+        return restoredShop
     }
 
     // MARK: - Validation helpers
@@ -608,6 +691,21 @@ extension LumaStore {
 
     private static func rollbackDatabaseURL(for databaseURL: URL) -> URL {
         URL(fileURLWithPath: databaseURL.path + ".restore-rollback")
+    }
+
+    private static func committedMarkerURL(for databaseURL: URL) -> URL {
+        URL(fileURLWithPath: databaseURL.path + ".restore-committed")
+    }
+
+    private static func removeRollbackItem(
+        at rollbackURL: URL,
+        fileManager: FileManager,
+        fault: RestoreFaultPoint?
+    ) throws {
+        if fault == .duringRollbackCleanup {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try fileManager.removeItem(at: rollbackURL)
     }
 
     private static func removeSQLiteSidecars(at databaseURL: URL, fileManager: FileManager) {
