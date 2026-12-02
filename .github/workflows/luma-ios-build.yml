@@ -157,18 +157,31 @@ jobs:
               (out / "index.txt").write_text("manifest.json tidak ada di result bundle\n")
               raise SystemExit(0)
           rows = []
+          used = set()
+          for stale in out.glob("*.png"):
+              stale.unlink()
           for test in json.loads(manifest.read_text()):
               for attachment in test.get("attachments", []):
                   exported = attachment.get("exportedFileName")
-                  name = attachment.get("suggestedHumanReadableName") or exported
+                  raw_name = attachment.get("suggestedHumanReadableName") or exported
                   if not exported or not exported.lower().endswith(".png"):
                       continue
                   source = raw / exported
                   if not source.exists():
                       continue
-                  shutil.copyfile(source, out / f"{name}.png")
-                  rows.append(f"{name}\t{test.get('testIdentifier', '')}")
-          (out / "index.txt").write_text("\n".join(sorted(rows)) + "\n")
+                  base = pathlib.Path(raw_name).name
+                  stem = base[:-4] if base.lower().endswith(".png") else base
+                  if not stem:
+                      stem = pathlib.Path(exported).stem
+                  target = f"{stem}.png"
+                  suffix = 2
+                  while target in used:
+                      target = f"{stem}-{suffix}.png"
+                      suffix += 1
+                  used.add(target)
+                  shutil.copyfile(source, out / target)
+                  rows.append(f"{target}\t{test.get('testIdentifier', '')}")
+          (out / "index.txt").write_text(("\n".join(sorted(rows)) + "\n") if rows else "")
           print(f"{len(rows)} screenshot langkah diekspor")
           PY
           ls -l screens-e2e
