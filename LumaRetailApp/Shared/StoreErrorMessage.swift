@@ -8,6 +8,9 @@ import LumaStore
 /// fallback sentence because retrying is the only useful action.
 enum StoreErrorMessage {
     static func text(for error: Error, fallback: String) -> String {
+        if let backupError = error as? BackupError {
+            return backupError.userMessage
+        }
         guard let storeError = error as? StoreError else {
             return fallback
         }

@@ -16,6 +16,7 @@ struct SettingsView: View {
     @ObservedObject var shopProfile: ShopProfileSettingsModel
     @ObservedObject var receiptTemplate: ReceiptTemplateSettingsModel
     @ObservedObject var printerManager: PrinterManager
+    @ObservedObject var backupRestore: BackupRestoreModel
 
     private let groups = [
         "Toko",
@@ -68,7 +69,7 @@ struct SettingsView: View {
         case "Printer":
             return printerManager.settingsRowDetail
         case "Data":
-            return "Belum tersedia"
+            return backupRestore.rowDetail
         case "Tentang":
             return "Versi \(AboutSettingsView.versionText)"
         default:
@@ -92,12 +93,7 @@ struct SettingsView: View {
                 sample: receiptTemplate.sampleReceipt
             )
         case "Data":
-            SettingsStateView(
-                title: "Data",
-                iconName: "externaldrive.badge.timemachine",
-                message: "Cadangan dan pemulihan belum tersedia.",
-                detail: "Data toko, produk, dan penjualan saat ini hanya tersimpan di perangkat ini."
-            )
+            BackupSettingsView(model: backupRestore)
         default:
             AboutSettingsView()
         }

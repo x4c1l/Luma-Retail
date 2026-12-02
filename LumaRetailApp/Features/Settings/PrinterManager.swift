@@ -95,6 +95,13 @@ final class PrinterManager: ObservableObject {
         lastPrintOutcome = nil
     }
 
+    func clearSavedPairing() {
+        lastPrintOutcome = nil
+        lastSavedProfile = nil
+        profileStore.clear()
+        transport.disconnect()
+    }
+
     /// Prints a committed sale strictly from its stored snapshots (RCP-01, RCP-03).
     func printReceipt(for sale: Sale) async {
         let document = ReceiptPrintConverter.fromSale(sale)

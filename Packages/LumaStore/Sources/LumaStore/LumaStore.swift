@@ -7,13 +7,18 @@ import Foundation
 /// reads are bounded to a single statement at a time. Multi-statement work runs
 /// inside `BEGIN IMMEDIATE`. Foreign keys and the journal configuration are set
 /// on every open (Technical Requirements §2).
-public actor LumaStore: OnboardingStore, ProductStore, CartStore, SaleStore, BarcodeStore, StockStore {
+public actor LumaStore: OnboardingStore, ProductStore, CartStore, SaleStore, BarcodeStore, StockStore, BackupStore {
+    /// Location of the active database file, used for recovery-safe restore.
+    public let databaseURL: URL
     /// One connection for every reader and writer of this database file.
-    let connection: SQLiteConnection
+    var connection: SQLiteConnection
 
-    /// Opens (or creates) the database at `databaseURL`, applies pending
-    /// migrations, then serves reads and writes.
+    /// Opens (or creates) the database at `databaseURL`, recovers any
+    /// interrupted restore if needed, applies pending migrations, then serves
+    /// reads and writes.
     public init(databaseURL: URL) throws {
+        self.databaseURL = databaseURL
+        try Self.recoverInterruptedRestoreIfNeeded(at: databaseURL)
         let opened = try SQLiteConnection(path: databaseURL.path)
         try Self.configure(opened)
         try Migration.migrate(opened)
@@ -173,7 +178,7 @@ public actor LumaStore: OnboardingStore, ProductStore, CartStore, SaleStore, Bar
 
     // MARK: - Row mapping
 
-    private static func makeShop(from statement: SQLiteStatement) throws -> Shop {
+    static func makeShop(from statement: SQLiteStatement) throws -> Shop {
         guard
             let rawID = statement.columnText(0),
             let id = UUID(uuidString: rawID)

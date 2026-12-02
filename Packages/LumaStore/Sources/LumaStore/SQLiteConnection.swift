@@ -106,4 +106,5 @@ final class SQLiteConnection {
     }
 
     var isOpen: Bool { handle != nil }
+    var rawHandle: OpaquePointer? { handle }
 }

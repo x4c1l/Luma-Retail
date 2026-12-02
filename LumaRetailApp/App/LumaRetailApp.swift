@@ -54,7 +54,14 @@ struct RootView: View {
                     .background(LumaTheme.paper.ignoresSafeArea())
 
             case .welcome:
-                WelcomeView(onStart: { session.beginOnboarding() })
+                if let backupRestore = session.backupRestore {
+                    WelcomeView(
+                        onStart: { session.beginOnboarding() },
+                        backupRestore: backupRestore
+                    )
+                } else {
+                    StorageFailureView(message: "Penyimpanan lokal tidak tersedia.")
+                }
 
             case .shopProfile:
                 ShopProfileStepView(session: session)
@@ -71,7 +78,8 @@ struct RootView: View {
                    let shopSettings = session.shopSettings,
                    let shopProfile = session.shopProfile,
                    let receiptTemplate = session.receiptTemplate,
-                   let printerManager = session.printerManager {
+                   let printerManager = session.printerManager,
+                   let backupRestore = session.backupRestore {
                     RootTabView(
                         storeName: session.storeName,
                         catalog: catalog,
@@ -82,7 +90,8 @@ struct RootView: View {
                         shopSettings: shopSettings,
                         shopProfile: shopProfile,
                         receiptTemplate: receiptTemplate,
-                        printerManager: printerManager
+                        printerManager: printerManager,
+                        backupRestore: backupRestore
                     )
                 } else {
                     StorageFailureView(message: "Penyimpanan lokal tidak tersedia.")

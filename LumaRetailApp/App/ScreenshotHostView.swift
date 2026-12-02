@@ -37,7 +37,9 @@ struct ScreenshotHostView: View {
     private func content(_ session: AppSession) -> some View {
         switch screen {
         case .welcome:
-            WelcomeView(onStart: {})
+            if let backupRestore = session.backupRestore {
+                WelcomeView(onStart: {}, backupRestore: backupRestore)
+            }
 
         case .onboardingShop:
             ShopProfileStepView(session: session)
@@ -129,6 +131,32 @@ struct ScreenshotHostView: View {
                     )
                 }
             }
+
+        case .d24:
+            if let backupRestore = session.backupRestore {
+                NavigationStack {
+                    BackupSettingsView(model: backupRestore)
+                }
+            }
+
+        case .d25:
+            RestoreReviewSheet(
+                preview: StagedBackupPreview(
+                    shopName: session.storeName,
+                    exportedAt: Date(),
+                    formatVersion: BackupEnvelope.currentFormatVersion,
+                    schemaVersion: 9,
+                    productCount: 12,
+                    saleCount: 8,
+                    stockMovementCount: 24,
+                    stagedDatabaseURL: URL(fileURLWithPath: "/tmp/screenshot-staged.sqlite"),
+                    stagingDirectoryURL: URL(fileURLWithPath: "/tmp/screenshot-staged")
+                ),
+                hasExistingShop: true,
+                isRestoring: false,
+                onConfirm: {},
+                onCancel: {}
+            )
         }
     }
 
@@ -149,7 +177,8 @@ struct ScreenshotHostView: View {
            let shopSettings = session.shopSettings,
            let shopProfile = session.shopProfile,
            let receiptTemplate = session.receiptTemplate,
-           let printerManager = session.printerManager {
+           let printerManager = session.printerManager,
+           let backupRestore = session.backupRestore {
             RootTabView(
                 storeName: session.storeName,
                 catalog: catalog,
@@ -161,6 +190,7 @@ struct ScreenshotHostView: View {
                 shopProfile: shopProfile,
                 receiptTemplate: receiptTemplate,
                 printerManager: printerManager,
+                backupRestore: backupRestore,
                 initialTab: tab
             )
         }

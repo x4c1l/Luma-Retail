@@ -23,7 +23,7 @@ final class AppSession: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var isSaving = false
 
-    private let store: (any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore)?
+    private let store: (any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore & BackupStore)?
     private let startupError: String?
     private var didLoad = false
     /// Catalog state shared by the product screens once setup is complete.
@@ -44,9 +44,11 @@ final class AppSession: ObservableObject {
     let receiptTemplate: ReceiptTemplateSettingsModel?
     /// Shared Bluetooth printer coordinator for D23, D19, D17, and D18.
     let printerManager: PrinterManager?
+    /// Backup and restore coordinator for D01, D24, and D25.
+    let backupRestore: BackupRestoreModel?
 
     init(
-        store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore
+        store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore & BackupStore
     ) {
         self.store = store
         self.startupError = nil
@@ -61,11 +63,16 @@ final class AppSession: ObservableObject {
         let template = ReceiptTemplateSettingsModel(store: store)
         self.receiptTemplate = template
         self.printerManager = PrinterManager()
+        let backup = BackupRestoreModel(store: store)
+        self.backupRestore = backup
         // A saved name or template must reach Beranda and settings rows, which
         // read this session's shop. Wired after the last stored property so the
         // closure may capture self.
         profile.onSaved = { [weak self] shop in self?.shop = shop }
         template.onSaved = { [weak self] shop in self?.shop = shop }
+        backup.onRestored = { [weak self] restoredShop in
+            await self?.refreshAfterRestore(restoredShop)
+        }
     }
 
     init(startupError: String) {
@@ -80,6 +87,7 @@ final class AppSession: ObservableObject {
         self.shopProfile = nil
         self.receiptTemplate = nil
         self.printerManager = nil
+        self.backupRestore = nil
     }
 
     /// Creates the session with the production store, or a failure session when
@@ -199,6 +207,22 @@ final class AppSession: ObservableObject {
 
     private func scheduleDraftSave() {
         Task { await persistDraft() }
+    }
+
+    /// Refreshes all session state after a verified `.lumabackup` restore so
+    /// Beranda, Produk, Keranjang, Penjualan, and Pengaturan show the restored
+    /// store immediately without carrying old printer pairing.
+    private func refreshAfterRestore(_ restoredShop: Shop) async {
+        shop = restoredShop
+        screen = .ready
+        printerManager?.clearSavedPairing()
+        await catalog?.refresh()
+        await cart?.load()
+        await salesHistory?.load()
+        await stockAlerts?.load()
+        await shopSettings?.load()
+        await shopProfile?.load()
+        await receiptTemplate?.load()
     }
 
     static func message(for error: Error) -> String {

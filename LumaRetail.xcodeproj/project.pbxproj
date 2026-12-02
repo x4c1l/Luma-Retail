@@ -60,6 +60,8 @@
 		B200000000000000000000A1 /* PrinterManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A0 /* PrinterManager.swift */; };
 		B200000000000000000000A3 /* ReceiptPrintConverter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A2 /* ReceiptPrintConverter.swift */; };
 		B200000000000000000000A5 /* PrinterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A4 /* PrinterSettingsView.swift */; };
+		B200000000000000000000A9 /* BackupRestoreModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A8 /* BackupRestoreModel.swift */; };
+		B200000000000000000000AB /* BackupSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000AA /* BackupSettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -116,6 +118,8 @@
 		B200000000000000000000A0 /* PrinterManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PrinterManager.swift; sourceTree = "<group>"; };
 		B200000000000000000000A2 /* ReceiptPrintConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ReceiptPrintConverter.swift; sourceTree = "<group>"; };
 		B200000000000000000000A4 /* PrinterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PrinterSettingsView.swift; sourceTree = "<group>"; };
+		B200000000000000000000A8 /* BackupRestoreModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/BackupRestoreModel.swift; sourceTree = "<group>"; };
+		B200000000000000000000AA /* BackupSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/BackupSettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -202,6 +206,8 @@
 				B200000000000000000000A0 /* PrinterManager.swift */,
 				B200000000000000000000A2 /* ReceiptPrintConverter.swift */,
 				B200000000000000000000A4 /* PrinterSettingsView.swift */,
+				B200000000000000000000A8 /* BackupRestoreModel.swift */,
+				B200000000000000000000AA /* BackupSettingsView.swift */,
 			);
 			path = LumaRetailApp;
 			sourceTree = "<group>";
@@ -386,6 +392,8 @@
 				B200000000000000000000A1 /* PrinterManager.swift in Sources */,
 				B200000000000000000000A3 /* ReceiptPrintConverter.swift in Sources */,
 				B200000000000000000000A5 /* PrinterSettingsView.swift in Sources */,
+				B200000000000000000000A9 /* BackupRestoreModel.swift in Sources */,
+				B200000000000000000000AB /* BackupSettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
