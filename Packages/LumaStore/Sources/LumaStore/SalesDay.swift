@@ -109,6 +109,13 @@ public struct SalesDay: Equatable, Sendable {
     public var isQuiet: Bool {
         saleCount == 0 && voids.isEmpty
     }
+
+    /// True when the day only holds cancellations: nothing was recorded, but
+    /// something was reversed. "Hari ini" uses the same rule as a longer window,
+    /// so D20 shows one void-only notice in every period.
+    public var isVoidOnly: Bool {
+        saleCount == 0 && !voids.isEmpty
+    }
 }
 
 /// The window Penjualan (D20) shows, chosen on D21.
@@ -227,9 +234,10 @@ public struct SalesPeriodSummary: Equatable, Sendable {
     }
 
     /// True when the window only holds cancellations: no sale was recorded, but
-    /// at least one was reversed.
+    /// at least one was reversed. The rule is the day's, so a one-day window and
+    /// a longer one cannot disagree about being void-only.
     public var isVoidOnly: Bool {
-        recordedCount == 0 && !voids.isEmpty
+        cardDay.isVoidOnly
     }
 
     /// The same shape the card renders on Beranda, so one component shows a

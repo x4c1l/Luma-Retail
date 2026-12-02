@@ -33,7 +33,7 @@ struct SalesView: View {
                         cancellationTitle: sales.cardCancellationTitle,
                         quietMessage: sales.cardQuietMessage,
                         errorMessage: sales.cardError,
-                        retry: { Task { await sales.load() } }
+                        retry: { Task { await sales.retryCard() } }
                     )
 
                     if sales.isVoidOnlyPeriod {
@@ -61,6 +61,12 @@ struct SalesView: View {
                 Task { await sales.load() }
             }
             .refreshable { await sales.load() }
+            // A keystroke changes the list's intent at once, so rows for the
+            // previous query cannot stay under the new text while the debounce
+            // waits. The read itself happens in the task below.
+            .onChange(of: sales.searchText) { _, _ in
+                sales.noteQueryChanged()
+            }
             // One debounced re-read per search change; a cancelled task never
             // touches the store. A period change reloads on its own.
             .task(id: sales.searchText) {
@@ -175,7 +181,7 @@ struct SalesView: View {
 
     private var voidOnlyNotice: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Periode ini hanya berisi pembatalan")
+            Text(sales.voidOnlyTitle)
                 .font(LumaTheme.helper.weight(.semibold))
                 .foregroundStyle(LumaTheme.amber)
             Text("Tidak ada penjualan tercatat. Angka di atas adalah pengurangan dari transaksi yang dibatalkan.")
@@ -190,7 +196,7 @@ struct SalesView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if sales.isLoadingActivity && sales.summary == nil {
+        if sales.isLoadingActivity {
             ProgressView("Memuat penjualan…")
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 24)
@@ -258,7 +264,7 @@ struct SalesView: View {
 
     private var retryButton: some View {
         Button("Coba lagi") {
-            Task { await sales.load() }
+            Task { await sales.retryActivity() }
         }
         .buttonStyle(.bordered)
         .tint(LumaTheme.forest)

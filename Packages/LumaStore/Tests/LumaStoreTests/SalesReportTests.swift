@@ -489,6 +489,39 @@ final class SalesReportTests: XCTestCase {
         await store.close()
     }
 
+    /// "Hari ini" is a window like the others: when the only event today is a
+    /// cancellation, D20 must show the same void-only state it shows for a week
+    /// or a month, without inventing a sale.
+    func testTodayIsVoidOnlyWhenTheOnlyEventIsACancellation() async throws {
+        let (database, store, product) = try await makeStore()
+        let sale = try await sell(store, product: product, method: .cash)
+        let today = sale.businessDate
+        let yesterday = shifted(today, by: -1)
+        try moveSale(database, saleID: sale.id, to: yesterday)
+        _ = try await store.voidSale(
+            VoidSaleRequest(saleID: sale.id, operationKey: UUID(), reason: "Salah input")
+        )
+
+        let day = try await store.salesDay(today)
+        let range = try await store.salesPeriodRange(.today)
+        let summary = try await store.salesSummary(range)
+
+        XCTAssertEqual(day.saleCount, 0)
+        XCTAssertTrue(day.isVoidOnly, "D20's Hari ini shows the void-only notice")
+        XCTAssertTrue(summary.isVoidOnly)
+        XCTAssertEqual(day.isVoidOnly, summary.isVoidOnly, "one rule for a day and a window")
+        XCTAssertEqual(summary.recordedCount, 0, "no recorded sale is invented")
+        XCTAssertEqual(day.netSales, Money(rupiah: -9_000))
+        XCTAssertEqual(day.cashTotal, Money(rupiah: -9_000))
+
+        // A quiet day is neither void-only nor a sale.
+        let quiet = try await store.salesDay(shifted(today, by: -30))
+        XCTAssertFalse(quiet.isVoidOnly)
+        XCTAssertTrue(quiet.isQuiet)
+
+        await store.close()
+    }
+
     func testSearchFiltersRowsWithoutChangingTotals() async throws {
         let (_, store, coffee) = try await makeStore(price: 9_000)
         let sugar = try await addProduct(store, name: "Gula Pasir", price: 10_000)

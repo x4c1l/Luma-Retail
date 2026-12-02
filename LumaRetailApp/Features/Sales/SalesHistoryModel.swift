@@ -6,11 +6,13 @@ import LumaStore
 ///
 /// One model owns three reads:
 /// - `today`: today in the shop's time zone, the same value D04 shows.
-/// - `summary` + `activity`: the selected D21 window and its date-grouped rows.
-///   Search filters the rows only; the totals never change with a query.
+/// - `board`: the selected D21 window, its totals and its date-grouped rows.
+///   The board binds every shown value to the period and query it was read for,
+///   so a slow or failed read can never put one period's money under another
+///   period's title, and a typed query can never change a valid total.
 /// - `summaries`: the newest sales for Beranda's activity strip.
 ///
-/// Changing `period` never touches `today`, so a different Penjualan window
+/// Changing the period never touches `today`, so a different Penjualan window
 /// cannot move D04's numbers.
 @MainActor
 final class SalesHistoryModel: ObservableObject {
@@ -26,22 +28,16 @@ final class SalesHistoryModel: ObservableObject {
 
     // MARK: D20 window (D21)
 
-    @Published private(set) var period: SalesPeriod = .today
+    /// Everything D20 shows, already bound to the intent it was read for.
+    @Published private(set) var board = SalesPeriodBoard()
+
+    /// The search field's text. It becomes the list's intent only once the
+    /// view's debounce has settled, so typing does not read on every keystroke.
     @Published var searchText = ""
-    @Published private(set) var range: SalesPeriodRange?
-    @Published private(set) var summary: SalesPeriodSummary?
-    @Published private(set) var activity: [SalesActivityDay] = []
-    @Published private(set) var periodError: String?
-    @Published private(set) var activityError: String?
-    @Published private(set) var isLoadingActivity = false
 
     private let store: any SaleStore
     private var todayGeneration = 0
-    private var activityGeneration = 0
     private var recentGeneration = 0
-    /// The query the current `activity` was read for, so a view task that fires
-    /// with an unchanged search text does not re-read the window.
-    private var activityQuery: String? = ""
 
     /// Enough rows for Beranda's five-item strip.
     private let pageSize = 50
@@ -50,21 +46,34 @@ final class SalesHistoryModel: ObservableObject {
         self.store = store
     }
 
-    /// True when the owner typed something into D20's search field.
+    // MARK: - What the screen shows
+
+    var period: SalesPeriod { board.period }
+
+    var activity: [SalesActivityDay] { board.activity }
+
+    var activityError: String? { board.activityError }
+
+    var isLoadingActivity: Bool { board.isLoadingActivity }
+
+    /// True when the shown rows answer a search, which decides the "no matches"
+    /// copy. It follows the applied query, not the field, so the message cannot
+    /// describe text that was never read.
     var hasSearch: Bool {
-        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !board.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// What D20's card renders: today's shared day for `Hari ini`, otherwise
-    /// the selected window in the same shape.
+    /// the selected window in the same shape. The window is `nil` while it loads
+    /// and after a failure, so the card never shows another period's money.
     var cardDay: SalesDay? {
-        period == .today ? today : summary?.cardDay
+        period == .today ? today : board.summary?.cardDay
     }
 
-    /// A failed first read reaches the card, so it cannot spin forever
-    /// (Sentinel finding on the stage-2 candidate).
+    /// A failed read reaches the card, so it cannot spin forever and cannot keep
+    /// the previous period's figures next to its own error.
     var cardError: String? {
-        period == .today ? todayError : periodError
+        period == .today ? todayError : board.summaryError
     }
 
     var cardTitle: String { period.cardTitle }
@@ -80,32 +89,50 @@ final class SalesHistoryModel: ObservableObject {
     var cardDateLabel: String? {
         switch period {
         case .today:
-            guard let key = today?.businessDate ?? range?.startDate else { return nil }
+            guard let key = today?.businessDate else { return nil }
             return SalesDayCard.dayText(key)
         case .week, .month:
-            guard let range else { return nil }
+            guard let range = board.summary?.range else { return nil }
             return "\(SalesDayCard.dayText(range.startDate)) – \(SalesDayCard.dayText(range.endDate))"
         case .all:
-            guard let range, range.startDate != range.endDate else { return nil }
+            guard let range = board.summary?.range, range.startDate != range.endDate else {
+                return nil
+            }
             return "Sejak \(SalesDayCard.dayText(range.startDate))"
         }
     }
 
+    /// True when the shown window holds cancellations and no recorded sale.
+    /// "Hari ini" uses the same rule as a longer window, so D20 shows one notice
+    /// in every period without inventing a sale.
     var isVoidOnlyPeriod: Bool {
-        period != .today && (summary?.isVoidOnly ?? false)
+        let shown = period == .today ? today : board.summary?.cardDay
+        return shown?.isVoidOnly ?? false
     }
 
-    // MARK: Loading
+    var voidOnlyTitle: String {
+        period == .today ? "Hari ini hanya berisi pembatalan" : "Periode ini hanya berisi pembatalan"
+    }
+
+    // MARK: - Loading
 
     /// Reads every part D04 and D20 need. Called on appear, pull-to-refresh and
     /// after a sale, a void or a period change.
+    ///
+    /// Both D20 tickets are claimed before the first await, so the view's
+    /// debounced search task sees a read already running for this period and
+    /// this query instead of starting a second one.
     func load() async {
+        let summaryTicket = board.beginSummaryRead()
+        let activityTicket = board.beginActivityRead()
         await loadToday()
-        await loadPeriod()
+        await readSummary(summaryTicket)
+        await readActivity(activityTicket)
         await loadRecent()
     }
 
-    /// Today's figures only, shared with Beranda.
+    /// Today's figures only, shared with Beranda. A failure clears the day
+    /// instead of leaving yesterday's numbers behind its own error.
     func loadToday() async {
         todayGeneration += 1
         let token = todayGeneration
@@ -116,6 +143,7 @@ final class SalesHistoryModel: ObservableObject {
             todayError = nil
         } catch {
             guard token == todayGeneration else { return }
+            today = nil
             todayError = StoreErrorMessage.text(
                 for: error,
                 fallback: "Ringkasan hari ini gagal dimuat. Coba lagi."
@@ -123,38 +151,47 @@ final class SalesHistoryModel: ObservableObject {
         }
     }
 
-    /// The D21 window, its totals and its date-grouped activity.
-    func loadPeriod() async {
-        activityGeneration += 1
-        let token = activityGeneration
-        let selectedPeriod = period
-        let query = searchText
-        activityQuery = query
-        isLoadingActivity = true
-        defer {
-            if token == activityGeneration {
-                isLoadingActivity = false
-            }
-        }
+    /// Totals for the current period. The board drops the result when the
+    /// period changed while the read was running.
+    func loadPeriodSummary() async {
+        await readSummary(board.beginSummaryRead())
+    }
 
+    private func readSummary(_ ticket: SalesPeriodBoard.SummaryTicket) async {
         do {
-            let foundRange = try await store.salesPeriodRange(selectedPeriod, now: Date())
-            let foundSummary = try await store.salesSummary(foundRange)
-            let foundActivity = try await store.salesActivity(foundRange, matching: query)
-            guard token == activityGeneration else { return }
-            range = foundRange
-            summary = foundSummary
-            activity = foundActivity
-            periodError = nil
-            activityError = nil
+            let range = try await store.salesPeriodRange(ticket.period, now: Date())
+            let found = try await store.salesSummary(range)
+            board.finishSummaryRead(ticket, with: found)
         } catch {
-            guard token == activityGeneration else { return }
-            let message = StoreErrorMessage.text(
-                for: error,
-                fallback: "Daftar penjualan gagal dimuat. Coba lagi."
+            board.failSummaryRead(
+                ticket,
+                message: StoreErrorMessage.text(
+                    for: error,
+                    fallback: "Ringkasan periode gagal dimuat. Coba lagi."
+                )
             )
-            periodError = message
-            activityError = message
+        }
+    }
+
+    /// Rows for the current period and applied query. The totals are read by
+    /// `loadPeriodSummary`, so a search never reaches them.
+    func loadPeriodActivity() async {
+        await readActivity(board.beginActivityRead())
+    }
+
+    private func readActivity(_ ticket: SalesPeriodBoard.ActivityTicket) async {
+        do {
+            let range = try await activityRange(for: ticket.period)
+            let rows = try await store.salesActivity(range, matching: ticket.query)
+            board.finishActivityRead(ticket, with: rows)
+        } catch {
+            board.failActivityRead(
+                ticket,
+                message: StoreErrorMessage.text(
+                    for: error,
+                    fallback: "Daftar penjualan gagal dimuat. Coba lagi."
+                )
+            )
         }
     }
 
@@ -182,19 +219,62 @@ final class SalesHistoryModel: ObservableObject {
         }
     }
 
-    /// D21 selection. Dismissing the sheet without a choice changes nothing,
-    /// and this never touches `today`, so D04 keeps its own numbers.
+    // MARK: - Intent
+
+    /// D21 selection. The board drops the shown figures at once, so the card and
+    /// the list render their loading state instead of the previous window's
+    /// money. Dismissing the sheet without a choice changes nothing, and this
+    /// never touches `today`, so D04 keeps its own numbers.
     func selectPeriod(_ newPeriod: SalesPeriod) {
-        guard newPeriod != period else { return }
-        period = newPeriod
-        Task { await loadPeriod() }
+        guard board.select(period: newPeriod) else { return }
+        Task {
+            await loadPeriodSummary()
+            await loadPeriodActivity()
+        }
     }
 
-    /// Re-reads after a typed query, once the view's debounce has settled. An
+    /// Called on every keystroke, before the debounce. The rows shown belonged to
+    /// the previous query, so they leave at once and no read that started before
+    /// the text changed can publish into the new query's list.
+    func noteQueryChanged() {
+        board.search(searchText)
+    }
+
+    /// Reads the list for the applied query once the view's debounce settles. An
     /// unchanged query is skipped: the list is already the answer for it.
     func applySearch() async {
-        guard searchText != activityQuery else { return }
-        await loadPeriod()
+        guard board.needsActivityRead else { return }
+        await loadPeriodActivity()
+    }
+
+    // MARK: - Retry
+
+    /// Repeats the active period, through the same read the screen uses. For
+    /// "Hari ini" that is the shared day D04 reads.
+    func retryCard() async {
+        if period == .today {
+            await loadToday()
+        } else {
+            await loadPeriodSummary()
+        }
+        await loadPeriodActivity()
+    }
+
+    /// Repeats the list for the active period and applied query, leaving the
+    /// valid totals where they are.
+    func retryActivity() async {
+        await loadPeriodActivity()
+    }
+
+    // MARK: - Rows
+
+    /// The window already on screen when it belongs to the same period, so the
+    /// rows and the totals describe one window; otherwise ask the store for it.
+    private func activityRange(for period: SalesPeriod) async throws -> SalesPeriodRange {
+        if let shown = board.summary?.range, shown.period == period {
+            return shown
+        }
+        return try await store.salesPeriodRange(period, now: Date())
     }
 
     func receiptModel(for summary: SaleSummary) -> ReceiptModel {
