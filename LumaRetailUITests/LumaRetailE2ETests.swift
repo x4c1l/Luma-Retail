@@ -143,7 +143,12 @@ final class LumaRetailE2ETests: XCTestCase {
         )
 
         // 9 · D15. Diskon nominal Rp1.000.
-        tapToolbar("cart-discount-open", label: "Diskon", "D14 tombol Diskon tidak muncul")
+        tapToolbar(
+            "cart-discount-open",
+            label: "Diskon",
+            "D14 tombol Diskon tidak muncul",
+            opening: "discount-kind"
+        )
         let kind = waitFor("discount-kind", "D15 pilihan jenis diskon tidak muncul")
         let rupiah = kind.buttons["Rp"]
         XCTAssertTrue(rupiah.waitForExistence(timeout: 10), "D15 pilihan Rp tidak muncul")
@@ -212,23 +217,29 @@ final class LumaRetailE2ETests: XCTestCase {
         }
     }
 
-    /// Toolbar buttons can lose their accessibility identifier while the search
-    /// field is active (iOS 26 dropped D14's `cart-close`), so fall back to the
-    /// label the app itself writes.
+    /// Toolbar buttons lose their accessibility identifier while the search
+    /// field is active, and the element that still carries the identifier can
+    /// sit outside the screen: run 46700158153 tapped `cart-discount-open` at
+    /// {-1, -1} and the sheet never opened, while a tap on the visible `Tutup`
+    /// label worked. So try the label the bar shows first, then the identifier,
+    /// and when the caller names what the tap must reveal, require it.
     private func tapToolbar(
         _ identifier: String,
         label: String,
         _ message: String,
+        opening expected: String? = nil,
         timeout: TimeInterval = 15
     ) {
-        let byIdentifier = element(identifier)
-        if byIdentifier.waitForExistence(timeout: timeout) {
-            byIdentifier.tap()
+        for candidate in [app.navigationBars.buttons[label], element(identifier)] {
+            guard candidate.waitForExistence(timeout: timeout) else { continue }
+            guard candidate.frame.width > 0, candidate.frame.height > 0 else { continue }
+            candidate.tap()
+            if let expected {
+                guard element(expected).waitForExistence(timeout: 10) else { continue }
+            }
             return
         }
-        let byLabel = app.navigationBars.buttons[label]
-        XCTAssertTrue(byLabel.waitForExistence(timeout: timeout), message)
-        byLabel.tap()
+        XCTFail(message)
     }
 
     /// One PNG per step. The name is the artifact file name after export.

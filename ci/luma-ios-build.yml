@@ -4,7 +4,8 @@
 #
 # ci/e2e menambah dua langkah: alur V1 end to end lewat target LumaRetailUITests
 # (12 langkah, satu PNG per langkah) dan ekspor attachment ke screens-e2e/.
-# Galeri 15 layar di bawah tetap jalan dan tetap jadi bukti per halaman.
+# Galeri 17 layar di bawah (termasuk tiga kondisi Beranda: D04, D04-empty,
+# D04-first-sale) tetap jalan dan tetap jadi bukti per halaman.
 name: Luma Retail Xcode build and tests
 
 on:
