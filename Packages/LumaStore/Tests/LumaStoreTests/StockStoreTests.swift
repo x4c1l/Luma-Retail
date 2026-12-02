@@ -357,6 +357,69 @@ final class StockStoreTests: XCTestCase {
         _ = database
     }
 
+    /// STK-01: selling 3 at a balance of 1 leaves −2, and a later receipt of
+    /// 5 brings the stock back to 3; the history keeps both movements with
+    /// their sources and the alert list lets go.
+    func testReceiptAfterANegativeSaleBringsTheStockBackToPositive() async throws {
+        let (database, store, product) = try await makeStore(
+            opening: Quantity(thousandths: 1_000)
+        )
+
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 3_000)
+        _ = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: .cash))
+        let belowZero = try await requireProduct(store, product.id)
+        XCTAssertEqual(belowZero.balance, Quantity(thousandths: -2_000))
+        let negativeAfterSale = try await store.productsWithNegativeBalance()
+        XCTAssertEqual(negativeAfterSale.map(\.id), [product.id])
+
+        let receipt = try await store.receiveStock(
+            StockReceiptRequest(
+                productID: product.id,
+                unitID: product.baseUnitID,
+                quantityThousandths: 5_000,
+                supplier: "CV Sumber Makmur",
+                sourceReference: "Nota 009"
+            )
+        )
+        XCTAssertEqual(receipt.kind, .receipt)
+        XCTAssertEqual(receipt.balanceBefore, Quantity(thousandths: -2_000))
+        XCTAssertEqual(receipt.balanceAfter, Quantity(thousandths: 3_000))
+
+        let recovered = try await requireProduct(store, product.id)
+        XCTAssertEqual(recovered.balance, Quantity(thousandths: 3_000))
+        let negativeAfterReceipt = try await store.productsWithNegativeBalance()
+        XCTAssertTrue(negativeAfterReceipt.isEmpty)
+
+        let history = try await store.stockMovements(productID: product.id)
+        XCTAssertEqual(history.map(\.kind), [.opening, .sale, .receipt])
+        XCTAssertEqual(history.last?.supplier, "CV Sumber Makmur")
+        XCTAssertEqual(history.last?.sourceReference, "Nota 009")
+        await store.close()
+        _ = database
+    }
+
+    /// STK-03: a fractional kilo sale reduces the balance by exactly the
+    /// fraction sold, here 0,5 kg.
+    func testFractionalKiloSaleReducesTheBalanceByHalfAKilo() async throws {
+        let (database, store, product) = try await makeStore(
+            unitLabel: "kg",
+            increment: Quantity(thousandths: 500),
+            opening: Quantity(thousandths: 2_000)
+        )
+
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 500)
+        _ = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: .cash))
+
+        let updated = try await requireProduct(store, product.id)
+        XCTAssertEqual(updated.balance, Quantity(thousandths: 1_500))
+        let movements = try await store.stockMovements(productID: product.id)
+        XCTAssertEqual(movements.last?.kind, .sale)
+        XCTAssertEqual(movements.last?.quantityDelta, Quantity(thousandths: -500))
+        XCTAssertEqual(movements.last?.balanceAfter, Quantity(thousandths: 1_500))
+        await store.close()
+        _ = database
+    }
+
     // MARK: - One writer, one balance
 
     /// Opening, receipt, sale and count all land in the same tables through the

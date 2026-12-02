@@ -199,6 +199,12 @@ struct ProductDetailView: View {
                             product.balance.isNegative ? LumaTheme.amber : LumaTheme.ink
                         )
                         .accessibilityIdentifier("product-detail-balance")
+                    if product.balance.isNegative {
+                        Text("Stok minus")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(LumaTheme.amber)
+                            .accessibilityIdentifier("product-detail-stock-negative")
+                    }
                 }
             }
 

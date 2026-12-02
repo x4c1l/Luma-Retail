@@ -96,7 +96,7 @@ struct UnitFormView: View {
 
                     labeledField(
                         "Harga per satuan (opsional)",
-                        helper: "Kosongkan bila satuan ini hanya untuk hitung stok, bukan untuk dijual."
+                        helper: "Kosongkan bila satuan ini hanya untuk hitung stok, bukan untuk dijual. Tanpa harga, satuan tetap bisa dipakai terima stok."
                     ) {
                         TextField("38.000", text: $priceText)
                             .keyboardType(.numberPad)
