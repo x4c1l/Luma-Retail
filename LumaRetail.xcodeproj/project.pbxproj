@@ -56,6 +56,10 @@
 		B20000000000000000000099 /* ShopProfileSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000098 /* ShopProfileSettingsModel.swift */; };
 		B2000000000000000000009B /* ReceiptTemplateSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000009A /* ReceiptTemplateSettingsModel.swift */; };
 		B2000000000000000000009D /* ReceiptTemplateSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000009C /* ReceiptTemplateSettingsView.swift */; };
+		B2000000000000000000009F /* PrinterTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000009E /* PrinterTransport.swift */; };
+		B200000000000000000000A1 /* PrinterManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A0 /* PrinterManager.swift */; };
+		B200000000000000000000A3 /* ReceiptPrintConverter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A2 /* ReceiptPrintConverter.swift */; };
+		B200000000000000000000A5 /* PrinterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A4 /* PrinterSettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -108,6 +112,10 @@
 		B20000000000000000000098 /* ShopProfileSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ShopProfileSettingsModel.swift; sourceTree = "<group>"; };
 		B2000000000000000000009A /* ReceiptTemplateSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ReceiptTemplateSettingsModel.swift; sourceTree = "<group>"; };
 		B2000000000000000000009C /* ReceiptTemplateSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ReceiptTemplateSettingsView.swift; sourceTree = "<group>"; };
+		B2000000000000000000009E /* PrinterTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PrinterTransport.swift; sourceTree = "<group>"; };
+		B200000000000000000000A0 /* PrinterManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PrinterManager.swift; sourceTree = "<group>"; };
+		B200000000000000000000A2 /* ReceiptPrintConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/ReceiptPrintConverter.swift; sourceTree = "<group>"; };
+		B200000000000000000000A4 /* PrinterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PrinterSettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -190,6 +198,10 @@
 				B20000000000000000000098 /* ShopProfileSettingsModel.swift */,
 				B2000000000000000000009A /* ReceiptTemplateSettingsModel.swift */,
 				B2000000000000000000009C /* ReceiptTemplateSettingsView.swift */,
+				B2000000000000000000009E /* PrinterTransport.swift */,
+				B200000000000000000000A0 /* PrinterManager.swift */,
+				B200000000000000000000A2 /* ReceiptPrintConverter.swift */,
+				B200000000000000000000A4 /* PrinterSettingsView.swift */,
 			);
 			path = LumaRetailApp;
 			sourceTree = "<group>";
@@ -370,6 +382,10 @@
 				B20000000000000000000099 /* ShopProfileSettingsModel.swift in Sources */,
 				B2000000000000000000009B /* ReceiptTemplateSettingsModel.swift in Sources */,
 				B2000000000000000000009D /* ReceiptTemplateSettingsView.swift in Sources */,
+				B2000000000000000000009F /* PrinterTransport.swift in Sources */,
+				B200000000000000000000A1 /* PrinterManager.swift in Sources */,
+				B200000000000000000000A3 /* ReceiptPrintConverter.swift in Sources */,
+				B200000000000000000000A5 /* PrinterSettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

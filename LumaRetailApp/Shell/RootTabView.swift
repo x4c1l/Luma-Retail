@@ -35,6 +35,7 @@ struct RootTabView: View {
     let shopSettings: ShopSettingsModel
     let shopProfile: ShopProfileSettingsModel
     let receiptTemplate: ReceiptTemplateSettingsModel
+    let printerManager: PrinterManager
 
     @State private var selection: RootTab
     /// The last real destination. Scan returns here, never to the empty tab.
@@ -56,6 +57,7 @@ struct RootTabView: View {
         shopSettings: ShopSettingsModel,
         shopProfile: ShopProfileSettingsModel,
         receiptTemplate: ReceiptTemplateSettingsModel,
+        printerManager: PrinterManager,
         initialTab: RootTab = .home
     ) {
         self.storeName = storeName
@@ -67,6 +69,7 @@ struct RootTabView: View {
         self.shopSettings = shopSettings
         self.shopProfile = shopProfile
         self.receiptTemplate = receiptTemplate
+        self.printerManager = printerManager
         _selection = State(initialValue: initialTab)
         _destination = State(initialValue: initialTab)
     }
@@ -103,11 +106,13 @@ struct RootTabView: View {
                 storeName: storeName,
                 shopSettings: shopSettings,
                 shopProfile: shopProfile,
-                receiptTemplate: receiptTemplate
+                receiptTemplate: receiptTemplate,
+                printerManager: printerManager
             )
                 .tabItem { Label("Pengaturan", systemImage: "gearshape") }
                 .tag(RootTab.settings)
         }
+        .environmentObject(printerManager)
         .tint(LumaTheme.forest)
         .onChange(of: selection) { _, selected in
             guard let next = selected.destination else {

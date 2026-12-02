@@ -11,6 +11,7 @@ import LumaStore
 /// next-sale shortcut.
 struct ReceiptView: View {
     @StateObject private var model: ReceiptModel
+    @EnvironmentObject private var printerManager: PrinterManager
 
     private let onDone: () -> Void
 
@@ -51,7 +52,7 @@ struct ReceiptView: View {
             VStack(alignment: .leading, spacing: 16) {
                 ReceiptDocument(sale: sale)
 
-                actions
+                actions(sale)
             }
             .padding(16)
         }
@@ -59,22 +60,36 @@ struct ReceiptView: View {
 
     // MARK: - Actions
 
-    private var actions: some View {
+    private func actions(_ sale: Sale) -> some View {
         VStack(spacing: 12) {
-            Button {} label: {
-                Label("Cetak struk", systemImage: "printer")
+            Button {
+                Task { await printerManager.printReceipt(for: sale) }
+            } label: {
+                if printerManager.isPrinting {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget + 4)
+                } else {
+                    Label(
+                        printButtonTitle,
+                        systemImage: "printer"
+                    )
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget + 4)
+                }
             }
             .buttonStyle(.bordered)
             .tint(LumaTheme.forest)
-            .disabled(true)
-            .accessibilityHint("Pencetakan masuk tahap berikutnya")
+            .disabled(!printerManager.isReady || printerManager.isPrinting)
+            .accessibilityIdentifier("receipt-print-button")
 
-            Text("Pencetakan masuk tahap berikutnya. Struk ini bisa dibuka tanpa printer.")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                .multilineTextAlignment(.center)
+            if let outcome = printerManager.lastPrintOutcome {
+                printOutcomeView(outcome)
+            } else if !printerManager.isReady {
+                Text("Printer belum tersambung (\(printerManager.settingsRowDetail)). Struk tetap tersimpan dan bisa dicetak ulang nanti.")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .multilineTextAlignment(.center)
+            }
 
             Button(action: onDone) {
                 Text("Selesai")
@@ -85,6 +100,42 @@ struct ReceiptView: View {
             .tint(LumaTheme.forest)
         }
         .padding(.top, 8)
+    }
+
+    private var printButtonTitle: String {
+        if case .failed = printerManager.lastPrintOutcome {
+            return "Coba cetak lagi"
+        }
+        return "Cetak struk"
+    }
+
+    @ViewBuilder
+    private func printOutcomeView(_ outcome: PrintJobOutcome) -> some View {
+        switch outcome {
+        case .confirmed(_, let message):
+            Label(message, systemImage: "checkmark.circle")
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.forest)
+                .multilineTextAlignment(.center)
+        case .sentUnconfirmed(_, let message):
+            Label(message, systemImage: "paperplane.circle")
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.forest)
+                .multilineTextAlignment(.center)
+        case .failed(let message, let shouldCheckPaper):
+            VStack(spacing: 4) {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.amber)
+                    .multilineTextAlignment(.center)
+                if shouldCheckPaper {
+                    Text("Periksa kertas dan daya printer sebelum mencoba ulang. Penjualan tetap tersimpan.")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                        .multilineTextAlignment(.center)
+                }
+            }
+        }
     }
 
     private var unavailable: some View {

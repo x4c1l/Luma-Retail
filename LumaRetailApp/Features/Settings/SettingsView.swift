@@ -15,6 +15,7 @@ struct SettingsView: View {
     @ObservedObject var shopSettings: ShopSettingsModel
     @ObservedObject var shopProfile: ShopProfileSettingsModel
     @ObservedObject var receiptTemplate: ReceiptTemplateSettingsModel
+    @ObservedObject var printerManager: PrinterManager
 
     private let groups = [
         "Toko",
@@ -64,7 +65,9 @@ struct SettingsView: View {
             guard shopSettings.isLoaded else { return nil }
             if !shopSettings.ppnEnabled { return "PPN mati" }
             return shopSettings.rateText.isEmpty ? "PPN aktif" : "PPN \(shopSettings.rateText)%"
-        case "Printer", "Data":
+        case "Printer":
+            return printerManager.settingsRowDetail
+        case "Data":
             return "Belum tersedia"
         case "Tentang":
             return "Versi \(AboutSettingsView.versionText)"
@@ -81,11 +84,12 @@ struct SettingsView: View {
         case "Penjualan dan struk":
             SalesSettingsView(model: shopSettings, receiptTemplate: receiptTemplate)
         case "Printer":
-            SettingsStateView(
-                title: "Printer",
-                iconName: "printer",
-                message: "Printer belum tersedia.",
-                detail: "Penyambungan printer struk 58 mm menyusul. Struk tetap bisa dibuat dan dilihat tanpa printer."
+            PrinterSettingsView(
+                model: printerManager,
+                shopName: storeName,
+                headerText: receiptTemplate.trimmedHeader,
+                footerText: receiptTemplate.trimmedFooter,
+                sample: receiptTemplate.sampleReceipt
             )
         case "Data":
             SettingsStateView(

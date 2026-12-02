@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Kamera dipakai untuk memindai barcode produk. Gambar tidak disimpan dan tidak dikirim.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Bluetooth dipakai untuk mencari dan menyambung ke printer struk thermal 58 mm.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

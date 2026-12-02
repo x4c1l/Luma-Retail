@@ -27,6 +27,7 @@ enum ScreenshotScreen: String, CaseIterable {
     case d19 = "D19"
     case d20 = "D20"
     case d22 = "D22"
+    case d23 = "D23"
 
     static let argument = "-lumaScreenshot"
 

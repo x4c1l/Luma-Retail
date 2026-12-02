@@ -6,6 +6,7 @@ import LumaStore
 /// realistic 58 mm thermal paper preview.
 struct ReceiptTemplateSettingsView: View {
     @ObservedObject var model: ReceiptTemplateSettingsModel
+    @EnvironmentObject private var printerManager: PrinterManager
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedField: Field?
 
@@ -50,9 +51,7 @@ struct ReceiptTemplateSettingsView: View {
                     .font(LumaTheme.helper)
                     .foregroundStyle(LumaTheme.ink.opacity(0.7))
 
-                Text("Tes cetak ke printer 58 mm tersedia setelah printer disambungkan di Pengaturan > Printer.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                testPrintSection
 
                 if let confirmation = model.confirmationMessage {
                     Label(confirmation, systemImage: "checkmark.circle")
@@ -197,6 +196,55 @@ struct ReceiptTemplateSettingsView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var testPrintSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                let doc = ReceiptPrintConverter.fromTemplateSample(
+                    shopName: model.shopName,
+                    headerText: model.trimmedHeader,
+                    footerText: model.trimmedFooter,
+                    sample: model.sampleReceipt
+                )
+                Task { await printerManager.printSample(doc) }
+            } label: {
+                if printerManager.isPrinting {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                } else {
+                    Label("Tes cetak 58 mm", systemImage: "printer")
+                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                }
+            }
+            .buttonStyle(.bordered)
+            .tint(LumaTheme.forest)
+            .disabled(!printerManager.isReady || printerManager.isPrinting)
+            .accessibilityIdentifier("settings-receipt-test-print")
+
+            if !printerManager.isReady {
+                Text("Sambungkan printer 58 mm di Pengaturan > Printer untuk tes cetak.")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+            }
+
+            if let outcome = printerManager.lastPrintOutcome {
+                switch outcome {
+                case .confirmed(_, let message):
+                    Label(message, systemImage: "checkmark.circle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.forest)
+                case .sentUnconfirmed(_, let message):
+                    Label(message, systemImage: "paperplane.circle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.forest)
+                case .failed(let message, _):
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.amber)
+                }
+            }
+        }
     }
 
     private func field<Content: View>(

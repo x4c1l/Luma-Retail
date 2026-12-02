@@ -11,6 +11,7 @@ import LumaStore
 /// buyer happens outside the app, so the confirmation says so in plain words.
 struct SaleDetailView: View {
     @StateObject private var model: SaleDetailModel
+    @EnvironmentObject private var printerManager: PrinterManager
     let onDone: () -> Void
 
     @State private var showReceipt = false
@@ -130,6 +131,45 @@ struct SaleDetailView: View {
             }
             .buttonStyle(.bordered)
             .tint(LumaTheme.forest)
+
+            Button {
+                Task { await printerManager.printReceipt(for: sale) }
+            } label: {
+                if printerManager.isPrinting {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget + 4)
+                } else {
+                    Label("Cetak ulang struk", systemImage: "printer")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget + 4)
+                }
+            }
+            .buttonStyle(.bordered)
+            .tint(LumaTheme.forest)
+            .disabled(!printerManager.isReady || printerManager.isPrinting)
+            .accessibilityIdentifier("sale-detail-reprint-button")
+
+            if let outcome = printerManager.lastPrintOutcome {
+                switch outcome {
+                case .confirmed(_, let message):
+                    Label(message, systemImage: "checkmark.circle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.forest)
+                case .sentUnconfirmed(_, let message):
+                    Label(message, systemImage: "paperplane.circle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.forest)
+                case .failed(let message, _):
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.amber)
+                }
+            } else if !printerManager.isReady {
+                Text("Sambungkan printer 58 mm di Pengaturan > Printer untuk cetak ulang.")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .multilineTextAlignment(.center)
+            }
 
             if sale.status == .paid {
                 Button(role: .destructive) {

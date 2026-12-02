@@ -42,6 +42,8 @@ final class AppSession: ObservableObject {
     let shopProfile: ShopProfileSettingsModel?
     /// Receipt header/footer template editing for D19.
     let receiptTemplate: ReceiptTemplateSettingsModel?
+    /// Shared Bluetooth printer coordinator for D23, D19, D17, and D18.
+    let printerManager: PrinterManager?
 
     init(
         store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore
@@ -58,6 +60,7 @@ final class AppSession: ObservableObject {
         self.shopProfile = profile
         let template = ReceiptTemplateSettingsModel(store: store)
         self.receiptTemplate = template
+        self.printerManager = PrinterManager()
         // A saved name or template must reach Beranda and settings rows, which
         // read this session's shop. Wired after the last stored property so the
         // closure may capture self.
@@ -76,6 +79,7 @@ final class AppSession: ObservableObject {
         self.shopSettings = nil
         self.shopProfile = nil
         self.receiptTemplate = nil
+        self.printerManager = nil
     }
 
     /// Creates the session with the production store, or a failure session when

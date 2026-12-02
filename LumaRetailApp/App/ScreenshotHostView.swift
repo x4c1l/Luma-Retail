@@ -94,14 +94,19 @@ struct ScreenshotHostView: View {
             }
 
         case .d17:
-            if let cart = session.cart, let sale = harness.sale {
+            if let cart = session.cart,
+               let sale = harness.sale,
+               let printerManager = session.printerManager {
                 ReceiptView(model: cart.receiptModel(for: sale), onDone: {})
+                    .environmentObject(printerManager)
             }
 
         case .d19:
-            if let receiptTemplate = session.receiptTemplate {
+            if let receiptTemplate = session.receiptTemplate,
+               let printerManager = session.printerManager {
                 NavigationStack {
                     ReceiptTemplateSettingsView(model: receiptTemplate)
+                        .environmentObject(printerManager)
                 }
             }
 
@@ -110,6 +115,20 @@ struct ScreenshotHostView: View {
 
         case .d22:
             tabShell(session, tab: .settings)
+
+        case .d23:
+            if let printerManager = session.printerManager,
+               let receiptTemplate = session.receiptTemplate {
+                NavigationStack {
+                    PrinterSettingsView(
+                        model: printerManager,
+                        shopName: session.storeName,
+                        headerText: receiptTemplate.trimmedHeader,
+                        footerText: receiptTemplate.trimmedFooter,
+                        sample: receiptTemplate.sampleReceipt
+                    )
+                }
+            }
         }
     }
 
@@ -129,7 +148,8 @@ struct ScreenshotHostView: View {
            let scanner = session.scanner,
            let shopSettings = session.shopSettings,
            let shopProfile = session.shopProfile,
-           let receiptTemplate = session.receiptTemplate {
+           let receiptTemplate = session.receiptTemplate,
+           let printerManager = session.printerManager {
             RootTabView(
                 storeName: session.storeName,
                 catalog: catalog,
@@ -140,6 +160,7 @@ struct ScreenshotHostView: View {
                 shopSettings: shopSettings,
                 shopProfile: shopProfile,
                 receiptTemplate: receiptTemplate,
+                printerManager: printerManager,
                 initialTab: tab
             )
         }

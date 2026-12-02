@@ -70,7 +70,8 @@ struct RootView: View {
                    let scanner = session.scanner,
                    let shopSettings = session.shopSettings,
                    let shopProfile = session.shopProfile,
-                   let receiptTemplate = session.receiptTemplate {
+                   let receiptTemplate = session.receiptTemplate,
+                   let printerManager = session.printerManager {
                     RootTabView(
                         storeName: session.storeName,
                         catalog: catalog,
@@ -80,7 +81,8 @@ struct RootView: View {
                         scanner: scanner,
                         shopSettings: shopSettings,
                         shopProfile: shopProfile,
-                        receiptTemplate: receiptTemplate
+                        receiptTemplate: receiptTemplate,
+                        printerManager: printerManager
                     )
                 } else {
                     StorageFailureView(message: "Penyimpanan lokal tidak tersedia.")
