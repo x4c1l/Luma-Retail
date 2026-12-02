@@ -53,9 +53,9 @@ public struct PrinterProfile: Codable, Equatable, Sendable, Identifiable {
         self.usablePixelWidth = usablePixelWidth
         self.characterColumns = characterColumns
         self.supportsRaster = supportsRaster
-        self.serviceUUID = serviceUUID
-        self.writeCharacteristicUUID = writeCharacteristicUUID
-        self.notifyCharacteristicUUID = notifyCharacteristicUUID
+        self.serviceUUID = Self.normalizedIdentifier(serviceUUID)
+        self.writeCharacteristicUUID = Self.normalizedIdentifier(writeCharacteristicUUID)
+        self.notifyCharacteristicUUID = Self.normalizedIdentifier(notifyCharacteristicUUID)
         self.chunkSizeBytes = max(20, chunkSizeBytes)
         self.usesFlowControl = usesFlowControl
         self.isProtocolVerified = isProtocolVerified
@@ -67,11 +67,19 @@ public struct PrinterProfile: Codable, Equatable, Sendable, Identifiable {
     public var canSendPrintCommands: Bool {
         guard isProtocolVerified else { return false }
         if transport == .fixture { return true }
-        guard let serviceUUID, !serviceUUID.isEmpty,
-              let writeCharacteristicUUID, !writeCharacteristicUUID.isEmpty else {
+        guard
+            Self.normalizedIdentifier(serviceUUID) != nil,
+            Self.normalizedIdentifier(writeCharacteristicUUID) != nil
+        else {
             return false
         }
         return true
+    }
+
+    private static func normalizedIdentifier(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 
