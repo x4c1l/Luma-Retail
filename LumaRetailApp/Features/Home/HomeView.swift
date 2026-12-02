@@ -144,9 +144,12 @@ struct HomeView: View {
         }
     }
 
-    /// Beranda's own refresh: active catalog readiness, today's figures, the
-    /// newest transactions, and the stock warning. The D20 window is not read here.
+    /// Beranda's own refresh: persisted cart draft, active catalog readiness,
+    /// today's figures, the newest transactions, and the stock warning.
+    /// Loading `cart` here ensures relaunches with an open draft show the exact
+    /// line count on D04 before opening D14, via the single shared `CartModel`.
     private func refreshHome() async {
+        await cart.load()
         await catalog.loadHomeCatalogStatus()
         await sales.loadHome()
         await alerts.load()
@@ -245,9 +248,10 @@ struct HomeView: View {
                 guidanceCard(
                     icon: "sparkles",
                     title: "Siap catat penjualan pertama",
-                    message: cart.isEmpty
-                        ? "\(activeCount) produk aktif siap dijual. Masukkan barang ke keranjang untuk mencatat penjualan pertama."
-                        : "Ada \(cart.lines.count) baris di keranjang aktif. Lanjutkan untuk menyelesaikan penjualan pertama.",
+                    message: HomeJourneyBoard.firstSaleHelperText(
+                        activeProductCount: activeCount,
+                        cartLineCount: cart.lines.count
+                    ),
                     buttonTitle: "Buat penjualan pertama",
                     buttonIcon: "cart.fill",
                     identifier: "home-first-sale"

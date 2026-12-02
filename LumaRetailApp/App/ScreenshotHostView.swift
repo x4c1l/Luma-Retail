@@ -50,7 +50,7 @@ struct ScreenshotHostView: View {
         case .d03:
             InitialSettingsStepView(session: session)
 
-        case .d04:
+        case .d04, .d04Empty, .d04FirstSale:
             tabShell(session, tab: .home)
 
         case .d05:
@@ -234,7 +234,15 @@ final class ScreenshotHarness: ObservableObject {
 
         do {
             let store = try Self.openSeedDatabase()
-            sale = try await Self.seed(store: store)
+            switch screen {
+            case .d04Empty:
+                try await Self.seedShopOnly(store: store)
+            case .d04FirstSale:
+                try await Self.seedShopOnly(store: store)
+                _ = try await Self.seedCatalog(store: store)
+            default:
+                sale = try await Self.seed(store: store)
+            }
 
             let session = AppSession(store: store)
             session.draft = OnboardingDraft(
@@ -292,14 +300,7 @@ final class ScreenshotHarness: ObservableObject {
 
     // MARK: - Seed
 
-    /// Fixed shop, three fixed products, one paid sale and a two-line cart.
-    ///
-    /// Names, prices, opening stock, costs and cart quantities are constants so
-    /// two runs differ only in the sale timestamp, which the store stamps from
-    /// the clock. The sale is what D17 and D20 need; the cart is what D14 and
-    /// D16 need at the same time. Each product carries a cost so D04 and D20
-    /// show a real estimated gross profit instead of the "no cost" state.
-    private static func seed(store: LumaStore) async throws -> Sale {
+    private static func seedShopOnly(store: LumaStore) async throws {
         try await store.saveShop(
             Shop(
                 name: "Luma",
@@ -308,7 +309,9 @@ final class ScreenshotHarness: ObservableObject {
                 ppnRateBasisPoints: 1_100
             )
         )
+    }
 
+    private static func seedCatalog(store: LumaStore) async throws -> (coffee: Product, sugar: Product) {
         let coffee = try await store.createProduct(
             ProductDraft(
                 name: "Kopi Bubuk",
@@ -340,6 +343,19 @@ final class ScreenshotHarness: ObservableObject {
                 openingCostRupiah: 1_500
             )
         )
+        return (coffee, sugar)
+    }
+
+    /// Fixed shop, three fixed products, one paid sale and a two-line cart.
+    ///
+    /// Names, prices, opening stock, costs and cart quantities are constants so
+    /// two runs differ only in the sale timestamp, which the store stamps from
+    /// the clock. The sale is what D17 and D20 need; the cart is what D14 and
+    /// D16 need at the same time. Each product carries a cost so D04 and D20
+    /// show a real estimated gross profit instead of the "no cost" state.
+    private static func seed(store: LumaStore) async throws -> Sale {
+        try await seedShopOnly(store: store)
+        let (coffee, sugar) = try await seedCatalog(store: store)
 
         // The paid sale first: 1 kg gula plus 2 bungkus kopi, cash.
         _ = try await store.addToCart(productID: sugar.id, quantityThousandths: 1_000)

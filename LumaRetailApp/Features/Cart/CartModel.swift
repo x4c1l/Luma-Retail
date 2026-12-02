@@ -67,13 +67,15 @@ final class CartModel: ObservableObject {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Loads the persisted draft. A stale response never overwrites a newer one.
+    /// Loads the persisted draft. A stale response or a read overlapped by an
+    /// active cart mutation never overwrites the newer draft.
     func load() async {
+        guard !isBusy, !isCheckingOut else { return }
         loadGeneration += 1
         let generation = loadGeneration
         do {
             let loaded = try await store.currentCart()
-            guard generation == loadGeneration else { return }
+            guard generation == loadGeneration, !isBusy, !isCheckingOut else { return }
             draft = loaded
             needsCartReload = false
             errorMessage = nil
@@ -81,7 +83,7 @@ final class CartModel: ObservableObject {
             // discount dropped before the reload must not come back.
             discountNotice = nil
         } catch {
-            guard generation == loadGeneration else { return }
+            guard generation == loadGeneration, !isBusy, !isCheckingOut else { return }
             errorMessage = StoreErrorMessage.text(
                 for: error,
                 fallback: "Keranjang gagal dimuat. Coba lagi."
@@ -140,7 +142,8 @@ final class CartModel: ObservableObject {
     }
 
     private func addOne(_ product: ProductSummary) async -> String? {
-        guard !isBusy else { return "Tunggu sebentar." }
+        guard !isBusy, !isCheckingOut else { return "Tunggu sebentar." }
+        loadGeneration += 1
         isBusy = true
         defer { isBusy = false }
         discountNotice = nil
@@ -176,7 +179,8 @@ final class CartModel: ObservableObject {
 
     /// Sets an exact quantity. Returns the message to show on the row, or nil.
     func setQuantity(lineID: UUID, thousandths: Int64) async -> String? {
-        guard !isBusy else { return "Tunggu sebentar." }
+        guard !isBusy, !isCheckingOut else { return "Tunggu sebentar." }
+        loadGeneration += 1
         isBusy = true
         defer { isBusy = false }
         discountNotice = nil
@@ -206,7 +210,8 @@ final class CartModel: ObservableObject {
     /// sale books. Returns the row message, or nil.
     func setUnit(_ line: CartLine, unitID: UUID) async -> String? {
         guard line.productUnitID != unitID else { return nil }
-        guard !isBusy else { return "Tunggu sebentar." }
+        guard !isBusy, !isCheckingOut else { return "Tunggu sebentar." }
+        loadGeneration += 1
         isBusy = true
         defer { isBusy = false }
         discountNotice = nil
@@ -233,7 +238,8 @@ final class CartModel: ObservableObject {
     }
 
     func remove(_ line: CartLine) async {
-        guard !isBusy else { return }
+        guard !isBusy, !isCheckingOut else { return }
+        loadGeneration += 1
         isBusy = true
         defer { isBusy = false }
         discountNotice = nil
@@ -251,7 +257,8 @@ final class CartModel: ObservableObject {
     /// Applies a validated discount selection and returns the row message, or
     /// nil. The store recomputes the total; the screen never does.
     func applyDiscount(_ discount: Discount) async -> String? {
-        guard !isBusy else { return "Tunggu sebentar." }
+        guard !isBusy, !isCheckingOut else { return "Tunggu sebentar." }
+        loadGeneration += 1
         isBusy = true
         defer { isBusy = false }
         discountNotice = nil
@@ -274,7 +281,8 @@ final class CartModel: ObservableObject {
 
     /// The owner confirmed the recalculated total after a price or PPN change.
     func confirmPricing() async -> String? {
-        guard !isBusy else { return "Tunggu sebentar." }
+        guard !isBusy, !isCheckingOut else { return "Tunggu sebentar." }
+        loadGeneration += 1
         isBusy = true
         defer { isBusy = false }
         discountNotice = nil
@@ -302,6 +310,7 @@ final class CartModel: ObservableObject {
         guard !isCheckingOut else {
             return .failed("Penyimpanan masih berjalan. Tunggu sebentar.")
         }
+        loadGeneration += 1
         isCheckingOut = true
         defer { isCheckingOut = false }
 
@@ -332,7 +341,8 @@ final class CartModel: ObservableObject {
     }
 
     func clear() async {
-        guard !isBusy else { return }
+        guard !isBusy, !isCheckingOut else { return }
+        loadGeneration += 1
         isBusy = true
         defer { isBusy = false }
         discountNotice = nil

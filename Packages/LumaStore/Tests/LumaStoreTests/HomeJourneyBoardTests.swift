@@ -235,4 +235,76 @@ final class HomeJourneyBoardTests: XCTestCase {
         XCTAssertTrue(board.finishSalesRead(sales4, recentSales: recent4, today: today4))
         XCTAssertEqual(board.stage, .activeShop)
     }
+
+    func testFirstSaleHelperTextDistinguishesEmptyAndNonEmptyCartAndSurvivesRelaunch() async throws {
+        XCTAssertEqual(
+            HomeJourneyBoard.firstSaleHelperText(activeProductCount: 2, cartLineCount: 0),
+            "2 produk aktif siap dijual. Masukkan barang ke keranjang untuk mencatat penjualan pertama."
+        )
+        XCTAssertEqual(
+            HomeJourneyBoard.firstSaleHelperText(activeProductCount: 2, cartLineCount: 1),
+            "Ada 1 baris di keranjang aktif. Lanjutkan untuk menyelesaikan penjualan pertama."
+        )
+
+        let db = try makeTestDatabase()
+        do {
+            let store = try db.open()
+            try await store.saveShop(try makeShop(name: "Toko Rintis"))
+            let coffee = try await store.createProduct(
+                ProductDraft(
+                    name: "Kopi",
+                    baseUnitLabel: "bungkus",
+                    sellingPriceRupiah: 2_500,
+                    openingQuantity: Quantity(thousandths: 10_000)
+                )
+            )
+            let sugar = try await store.createProduct(
+                ProductDraft(
+                    name: "Gula",
+                    baseUnitLabel: "kg",
+                    sellingPriceRupiah: 12_000,
+                    openingQuantity: Quantity(thousandths: 5_000)
+                )
+            )
+            let initialDraft = try await store.addToCart(productID: coffee.id, quantityThousandths: 1_000)
+            let updatedDraft = try await store.addToCart(productID: sugar.id, quantityThousandths: 1_000)
+            XCTAssertEqual(updatedDraft.id, initialDraft.id)
+            XCTAssertEqual(updatedDraft.lines.count, 2)
+        }
+
+        // Simulate app relaunch against the same single SQLite cart row before any sale exists.
+        let reopenedStore = try db.open()
+        let reloadedCart = try await reopenedStore.currentCart()
+        XCTAssertEqual(reloadedCart.lines.count, 2)
+        let activeProducts = try await reopenedStore.listProducts(ProductQuery(search: "", filter: .all))
+        let recentSales = try await reopenedStore.recentSales(limit: 50)
+        let today = try await reopenedStore.todaysSalesDay()
+
+        var board = HomeJourneyBoard()
+        let cat = board.beginCatalogRead()
+        let sales = board.beginSalesRead()
+        XCTAssertTrue(board.finishCatalogRead(cat, products: activeProducts))
+        XCTAssertTrue(board.finishSalesRead(sales, recentSales: recentSales, today: today))
+        XCTAssertEqual(board.stage, .readyForFirstSale(activeProductCount: 2))
+        XCTAssertEqual(
+            HomeJourneyBoard.firstSaleHelperText(
+                activeProductCount: 2,
+                cartLineCount: reloadedCart.lines.count
+            ),
+            "Ada 2 baris di keranjang aktif. Lanjutkan untuk menyelesaikan penjualan pertama."
+        )
+
+        // Clearing the single cart and relaunching restores the empty-cart copy.
+        _ = try await reopenedStore.clearCart()
+        let relaunchedEmpty = try db.open()
+        let emptyCart = try await relaunchedEmpty.currentCart()
+        XCTAssertTrue(emptyCart.isEmpty)
+        XCTAssertEqual(
+            HomeJourneyBoard.firstSaleHelperText(
+                activeProductCount: 2,
+                cartLineCount: emptyCart.lines.count
+            ),
+            "2 produk aktif siap dijual. Masukkan barang ke keranjang untuk mencatat penjualan pertama."
+        )
+    }
 }

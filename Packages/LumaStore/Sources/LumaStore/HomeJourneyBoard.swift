@@ -105,6 +105,15 @@ public struct HomeJourneyBoard: Equatable, Sendable {
         return hasRecordedSales ? .activeShop : .readyForFirstSale(activeProductCount: catalogSummary.active)
     }
 
+    /// Helper copy for `.readyForFirstSale` so tests and Beranda share one source
+    /// distinguishing an empty cart from a persisted multi-line draft.
+    public static func firstSaleHelperText(activeProductCount: Int, cartLineCount: Int) -> String {
+        if cartLineCount > 0 {
+            return "Ada \(cartLineCount) baris di keranjang aktif. Lanjutkan untuk menyelesaikan penjualan pertama."
+        }
+        return "\(activeProductCount) produk aktif siap dijual. Masukkan barang ke keranjang untuk mencatat penjualan pertama."
+    }
+
     public mutating func beginCatalogRead() -> CatalogTicket {
         catalogGeneration += 1
         if catalogSummary == nil {

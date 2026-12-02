@@ -16,6 +16,8 @@ enum ScreenshotScreen: String, CaseIterable {
     case onboardingStep = "onboarding-step"
     case d03 = "D03"
     case d04 = "D04"
+    case d04Empty = "D04-empty"
+    case d04FirstSale = "D04-first-sale"
     case d05 = "D05"
     case d06 = "D06"
     case d07 = "D07"

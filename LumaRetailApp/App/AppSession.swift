@@ -127,6 +127,7 @@ final class AppSession: ObservableObject {
         do {
             if let existing = try await store.loadShop() {
                 shop = existing
+                await cart?.load()
                 screen = .ready
                 phoneRegistration?.scheduleFlush()
                 return
