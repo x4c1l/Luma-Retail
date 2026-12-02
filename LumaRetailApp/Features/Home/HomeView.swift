@@ -32,7 +32,11 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    SalesDayCard(day: sales.today)
+                    SalesDayCard(
+                        day: sales.today,
+                        errorMessage: sales.todayError,
+                        retry: { Task { await sales.loadToday() } }
+                    )
                     quickActions
                     recentActivity
                 }

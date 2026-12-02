@@ -20,8 +20,8 @@ public protocol SaleStore: Sendable {
     /// recalculated. A repeated `operationKey` returns the recorded void.
     func voidSale(_ request: VoidSaleRequest) async throws -> Sale
 
-    /// Newest first, for the Penjualan list that opens a receipt. Period
-    /// filters and summaries arrive in 4.1.
+    /// Newest first, for Beranda's recent activity. Penjualan reads the
+    /// period-filtered activity below.
     func recentSales(limit: Int) async throws -> [SaleSummary]
 
     /// One business day of recorded sales and the voids posted on it, for the
@@ -31,4 +31,19 @@ public protocol SaleStore: Sendable {
     /// The same figures for today in the shop's time zone, so Beranda and
     /// Penjualan cannot disagree about the day. Read-only.
     func todaysSalesDay() async throws -> SalesDay
+
+    /// The inclusive business-date window for D21, in the shop's time zone with
+    /// a Monday week start. Read-only.
+    func salesPeriodRange(_ period: SalesPeriod, now: Date) async throws -> SalesPeriodRange
+
+    /// Recorded sales and posted voids for one window, using the same money
+    /// rules as `salesDay`. Read-only.
+    func salesSummary(_ range: SalesPeriodRange) async throws -> SalesPeriodSummary
+
+    /// D20 activity grouped by business date. `search` filters the rows only
+    /// and never changes the window totals. Read-only.
+    func salesActivity(
+        _ range: SalesPeriodRange,
+        matching search: String?
+    ) async throws -> [SalesActivityDay]
 }

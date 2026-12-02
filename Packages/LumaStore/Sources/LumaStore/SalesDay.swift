@@ -110,3 +110,157 @@ public struct SalesDay: Equatable, Sendable {
         saleCount == 0 && voids.isEmpty
     }
 }
+
+/// The window Penjualan (D20) shows, chosen on D21.
+///
+/// A week starts on Monday and every boundary uses the shop's own time zone
+/// (story 4.1). `all` covers every recorded business date, including voids.
+public enum SalesPeriod: String, CaseIterable, Equatable, Sendable, Identifiable {
+    case today
+    case week
+    case month
+    case all
+
+    public var id: String { rawValue }
+
+    /// Indonesian label used by D21 and the period control.
+    public var displayName: String {
+        switch self {
+        case .today: return "Hari ini"
+        case .week: return "Minggu ini"
+        case .month: return "Bulan ini"
+        case .all: return "Semua waktu"
+        }
+    }
+
+    /// Card title for the selected window.
+    public var cardTitle: String {
+        switch self {
+        case .today: return "Penjualan hari ini"
+        case .week: return "Penjualan minggu ini"
+        case .month: return "Penjualan bulan ini"
+        case .all: return "Semua penjualan"
+        }
+    }
+
+    /// Heading above the window's cancellation lines.
+    public var cancellationTitle: String {
+        switch self {
+        case .today: return "Dibatalkan hari ini"
+        case .week: return "Dibatalkan minggu ini"
+        case .month: return "Dibatalkan bulan ini"
+        case .all: return "Dibatalkan"
+        }
+    }
+}
+
+/// An inclusive window of business dates, `yyyy-MM-dd` in the shop's time zone.
+public struct SalesPeriodRange: Equatable, Sendable {
+    public var period: SalesPeriod
+    public var startDate: String
+    public var endDate: String
+
+    public init(period: SalesPeriod, startDate: String, endDate: String) {
+        self.period = period
+        self.startDate = startDate
+        self.endDate = endDate
+    }
+
+    /// True when `businessDate` falls inside the window. Both sides are
+    /// zero-padded `yyyy-MM-dd` keys, so text order is date order.
+    public func contains(_ businessDate: String) -> Bool {
+        businessDate >= startDate && businessDate <= endDate
+    }
+}
+
+/// Recorded sales plus the voids posted inside one window (RPT-01).
+///
+/// The figures use exactly the same rules as `SalesDay`: net item revenue is
+/// after discount and before PPN, Tunai and QRIS are the recorded payments
+/// including PPN, and a void reverses the original amounts on the date it was
+/// posted. `recordedCount` counts every sale recorded in the window, including
+/// sales that were cancelled later, which is why the screen labels it
+/// "Transaksi tercatat".
+public struct SalesPeriodSummary: Equatable, Sendable {
+    public var range: SalesPeriodRange
+    public var netSales: Money
+    public var cashTotal: Money
+    public var qrisTotal: Money
+    public var recordedCount: Int
+    /// Voids posted inside the window, newest first.
+    public var voids: [VoidedSale]
+
+    public init(
+        range: SalesPeriodRange,
+        netSales: Money,
+        cashTotal: Money,
+        qrisTotal: Money,
+        recordedCount: Int,
+        voids: [VoidedSale]
+    ) {
+        self.range = range
+        self.netSales = netSales
+        self.cashTotal = cashTotal
+        self.qrisTotal = qrisTotal
+        self.recordedCount = recordedCount
+        self.voids = voids
+    }
+
+    public var recordedTotal: Money {
+        cashTotal.adding(qrisTotal)
+    }
+
+    public var voidCount: Int { voids.count }
+
+    /// What the window's voids took back, including any PPN they reversed.
+    public var voidedTotal: Money {
+        var total = Money.zero
+        for voided in voids {
+            total = total.adding(voided.total)
+        }
+        return total
+    }
+
+    /// True when nothing was sold and nothing was cancelled in the window.
+    public var isQuiet: Bool {
+        recordedCount == 0 && voids.isEmpty
+    }
+
+    /// True when the window only holds cancellations: no sale was recorded, but
+    /// at least one was reversed.
+    public var isVoidOnly: Bool {
+        recordedCount == 0 && !voids.isEmpty
+    }
+
+    /// The same shape the card renders on Beranda, so one component shows a
+    /// day and a window without two sets of money rules.
+    public var cardDay: SalesDay {
+        SalesDay(
+            businessDate: range.endDate,
+            netSales: netSales,
+            cashTotal: cashTotal,
+            qrisTotal: qrisTotal,
+            saleCount: recordedCount,
+            voids: voids
+        )
+    }
+}
+
+/// One business date of D20 activity: the sales recorded that date and the
+/// voids posted that date. A next-morning void therefore sits on the
+/// cancellation date while the original sale stays under its own date.
+public struct SalesActivityDay: Equatable, Sendable, Identifiable {
+    public var businessDate: String
+    public var sales: [SaleSummary]
+    public var voids: [VoidedSale]
+
+    public init(businessDate: String, sales: [SaleSummary], voids: [VoidedSale]) {
+        self.businessDate = businessDate
+        self.sales = sales
+        self.voids = voids
+    }
+
+    public var id: String { businessDate }
+
+    public var isEmpty: Bool { sales.isEmpty && voids.isEmpty }
+}
