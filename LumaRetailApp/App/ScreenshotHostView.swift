@@ -230,10 +230,11 @@ final class ScreenshotHarness: ObservableObject {
 
     /// Fixed shop, three fixed products, one paid sale and a two-line cart.
     ///
-    /// Names, prices, opening stock and cart quantities are constants so two
-    /// runs differ only in the sale timestamp, which the store stamps from the
-    /// clock. The sale is what D17 and D20 need; the cart is what D14 and D16
-    /// need at the same time.
+    /// Names, prices, opening stock, costs and cart quantities are constants so
+    /// two runs differ only in the sale timestamp, which the store stamps from
+    /// the clock. The sale is what D17 and D20 need; the cart is what D14 and
+    /// D16 need at the same time. Each product carries a cost so D04 and D20
+    /// show a real estimated gross profit instead of the "no cost" state.
     private static func seed(store: LumaStore) async throws -> Sale {
         try await store.saveShop(
             Shop(
@@ -250,7 +251,8 @@ final class ScreenshotHarness: ObservableObject {
                 baseUnitLabel: "bungkus",
                 sellingPriceRupiah: 2_000,
                 barcode: "8990001",
-                openingQuantity: Quantity(thousandths: 100_000)
+                openingQuantity: Quantity(thousandths: 100_000),
+                openingCostRupiah: 1_000
             )
         )
         let sugar = try await store.createProduct(
@@ -260,7 +262,8 @@ final class ScreenshotHarness: ObservableObject {
                 baseIncrement: Quantity(thousandths: 500),
                 sellingPriceRupiah: 10_000,
                 barcode: "8990002",
-                openingQuantity: Quantity(thousandths: 5_000)
+                openingQuantity: Quantity(thousandths: 5_000),
+                openingCostRupiah: 5_000
             )
         )
         _ = try await store.createProduct(
@@ -269,7 +272,8 @@ final class ScreenshotHarness: ObservableObject {
                 baseUnitLabel: "bungkus",
                 sellingPriceRupiah: 3_000,
                 barcode: "8990003",
-                openingQuantity: Quantity(thousandths: 60_000)
+                openingQuantity: Quantity(thousandths: 60_000),
+                openingCostRupiah: 1_500
             )
         )
 

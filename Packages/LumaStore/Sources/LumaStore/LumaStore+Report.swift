@@ -55,13 +55,25 @@ extension LumaStore {
             qris: qrisTotal
         )
 
+        // The estimate uses the same window as the totals, so a void the next
+        // morning reverses its revenue and its cost together.
+        let profit = try grossProfit(
+            paidFrom: businessDate,
+            paidTo: businessDate,
+            voidedFrom: businessDate,
+            voidedTo: businessDate,
+            recordedSaleCount: saleCount,
+            voidCount: voids.count
+        )
+
         return SalesDay(
             businessDate: businessDate,
             netSales: netSales,
             cashTotal: cashTotal,
             qrisTotal: qrisTotal,
             saleCount: saleCount,
-            voids: voids
+            voids: voids,
+            grossProfit: profit
         )
     }
 
@@ -125,7 +137,8 @@ extension LumaStore {
                 cashTotal: day.cashTotal,
                 qrisTotal: day.qrisTotal,
                 recordedCount: day.saleCount,
-                voids: day.voids
+                voids: day.voids,
+                grossProfit: day.grossProfit
             )
         }
 
@@ -160,13 +173,23 @@ extension LumaStore {
             qris: qrisTotal
         )
 
+        let profit = try grossProfit(
+            paidFrom: range.startDate,
+            paidTo: range.endDate,
+            voidedFrom: range.startDate,
+            voidedTo: range.endDate,
+            recordedSaleCount: recordedCount,
+            voidCount: voids.count
+        )
+
         return SalesPeriodSummary(
             range: range,
             netSales: netSales,
             cashTotal: cashTotal,
             qrisTotal: qrisTotal,
             recordedCount: recordedCount,
-            voids: voids
+            voids: voids,
+            grossProfit: profit
         )
     }
 
@@ -339,6 +362,129 @@ extension LumaStore {
             }
         }
         return (netSales, cashTotal, qrisTotal)
+    }
+
+    /// The window's estimated gross profit (RPT-02).
+    ///
+    /// The SQL does the grouping, because "distinct products" and "every line
+    /// event of that product" cannot be answered from a single total. Each line
+    /// contributes its revenue after the stored discount allocation and, when
+    /// the sale captured one, its cost. Cost is recomputed from the snapshot at
+    /// the same half-up rule the checkout used (`unit cost × base quantity`,
+    /// rounded once per line), so a later restock or price change cannot move an
+    /// old estimate.
+    ///
+    /// A void reverses the original line events on the date it was posted: the
+    /// same rows arrive once with a negative sign, so a same-day void nets to
+    /// zero while a next-morning void lands on its own day, exactly like the
+    /// money totals.
+    private func grossProfit(
+        paidFrom: String,
+        paidTo: String,
+        voidedFrom: String,
+        voidedTo: String,
+        recordedSaleCount: Int,
+        voidCount: Int
+    ) throws -> GrossProfit {
+        // One row per eligible line event, positive for a sale and negative for
+        // a reversal. The extended cost is computed here with the same half-up
+        // function checkout uses, not in SQL, so the rounding rule has one
+        // implementation and an impossible value fails loudly instead of
+        // turning into a float.
+        let statement = try connection.prepare("""
+            SELECT COALESCE(l.product_id, l.id) AS product_key,
+                   l.quantity_thousandths,
+                   l.unit_cost_rupiah,
+                   l.line_gross_rupiah - l.allocated_discount_rupiah AS revenue,
+                   1 AS direction
+            FROM sale s
+            JOIN sale_line l ON l.sale_id = s.id
+            WHERE s.business_date BETWEEN ? AND ?
+            UNION ALL
+            SELECT COALESCE(l.product_id, l.id),
+                   l.quantity_thousandths,
+                   l.unit_cost_rupiah,
+                   l.line_gross_rupiah - l.allocated_discount_rupiah,
+                   -1
+            FROM sale_void v
+            JOIN sale_line l ON l.sale_id = v.sale_id
+            WHERE v.business_date BETWEEN ? AND ?
+            """)
+        try statement.bindText(paidFrom, at: 1)
+        try statement.bindText(paidTo, at: 2)
+        try statement.bindText(voidedFrom, at: 3)
+        try statement.bindText(voidedTo, at: 4)
+
+        /// Per product: was every eligible line event costed?
+        struct Tally {
+            var events = 0
+            var uncosted = 0
+            var costed = 0
+        }
+
+        var tallies: [String: Tally] = [:]
+        var amount: Int64 = 0
+        var costedLineEvents = 0
+
+        while try statement.step() {
+            let key = statement.columnText(0) ?? ""
+            let quantity = statement.columnInt64(1)
+            let direction = statement.columnInt64(4)
+            let revenue = statement.columnInt64(3) * direction
+
+            var tally = tallies[key] ?? Tally()
+            tally.events += 1
+
+            if statement.isNull(2) {
+                tally.uncosted += 1
+            } else {
+                tally.costed += 1
+                costedLineEvents += 1
+
+                let unitCost = statement.columnInt64(2)
+                let cost: Money
+                do {
+                    cost = try CartMath.lineGross(
+                        unitPriceRupiah: unitCost,
+                        quantityThousandths: quantity
+                    )
+                } catch {
+                    throw StoreError.invalidValue(
+                        "Biaya per baris tidak bisa dihitung untuk estimasi laba kotor."
+                    )
+                }
+
+                let contribution = revenue - cost.rupiah * direction
+                let (next, overflow) = amount.addingReportingOverflow(contribution)
+                guard !overflow else {
+                    throw StoreError.invalidValue("Estimasi laba kotor melebihi batas angka.")
+                }
+                amount = next
+            }
+
+            tallies[key] = tally
+        }
+
+        var mixedLineCoverage = false
+        var costedProducts = 0
+        for tally in tallies.values {
+            if tally.uncosted == 0 {
+                costedProducts += 1
+            } else if tally.costed > 0 && tally.uncosted < tally.events {
+                // The same product sold once with a cost and once without it:
+                // the window is mixed even though every product here is known.
+                mixedLineCoverage = true
+            }
+        }
+
+        return GrossProfit(
+            amount: costedLineEvents > 0 ? Money(rupiah: amount) : nil,
+            costedProductCount: costedProducts,
+            eligibleProductCount: tallies.count,
+            hasMixedLineCoverage: mixedLineCoverage,
+            hasEligibleLines: !tallies.isEmpty,
+            isReversalOnly: recordedSaleCount == 0 && voidCount > 0
+        )
     }
 
     /// The oldest and newest recorded business date across sales and voids.

@@ -446,8 +446,11 @@ struct VoidedSaleRow: View {
 ///
 /// Net item revenue is before PPN; the Tunai and QRIS figures are the recorded
 /// payments, PPN included, which is why they can add up to more than the item
-/// total. Voids are shown separately with their original reference, because
-/// their money is already subtracted from the figures above.
+/// total. The estimated gross profit (RPT-02) sits under the payment figures:
+/// discounted revenue less the cost captured on each line, with a coverage
+/// sentence only when part of the window has no recorded cost. Voids are shown
+/// separately with their original reference, because their money is already
+/// subtracted from the figures above.
 ///
 /// `errorMessage` reaches the card itself: a failed first read shows a retry
 /// instead of a permanent spinner (Sentinel finding on the stage-2 candidate).
@@ -497,6 +500,8 @@ struct SalesDayCard: View {
                     metric("QRIS", day.qrisTotal, identifier: "summary-qris")
                 }
 
+                profitSection(day)
+
                 Text(transactionText(day.saleCount))
                     .font(LumaTheme.helper.monospacedDigit())
                     .foregroundStyle(LumaTheme.ink.opacity(0.75))
@@ -531,6 +536,51 @@ struct SalesDayCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+    }
+
+    /// Estimated gross profit (RPT-02, story 4.2). The amount is nil when the
+    /// window cannot be estimated: no eligible line at all, or none with a
+    /// captured cost. Both render "—" and their own sentence, never Rp0.
+    private func profitSection(_ day: SalesDay) -> some View {
+        let profit = day.grossProfit
+        let amountText = profit.amount.map(MoneyDisplay.rupiah) ?? "—"
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Estimasi laba kotor")
+                    .font(.caption)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.55))
+                Spacer(minLength: 8)
+                Text(amountText)
+                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(LumaTheme.ink)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Estimasi laba kotor \(amountText)")
+            .accessibilityIdentifier("summary-profit")
+
+            if let coverage = profit.coverageText {
+                Text(coverage)
+                    .font(.caption2)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.55))
+                    .accessibilityIdentifier("summary-profit-coverage")
+            }
+
+            if let note = profitNote(profit, day: day) {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(
+                        profit.hasNoRecordedCost ? LumaTheme.amber : LumaTheme.ink.opacity(0.55)
+                    )
+                    .accessibilityIdentifier("summary-profit-note")
+            }
+        }
+    }
+
+    /// The sentence under the amount. An empty window already says it in the
+    /// card's own quiet line, so the note is not repeated twice.
+    private func profitNote(_ profit: GrossProfit, day: SalesDay) -> String? {
+        guard !day.isQuiet else { return nil }
+        return profit.noteText
     }
 
     private var failureRow: some View {

@@ -72,6 +72,8 @@ public struct SalesDay: Equatable, Sendable {
     public var saleCount: Int
     /// Voids posted on the day, newest first.
     public var voids: [VoidedSale]
+    /// Estimated gross profit for the same day (RPT-02), with its cost coverage.
+    public var grossProfit: GrossProfit
 
     public init(
         businessDate: String,
@@ -79,7 +81,8 @@ public struct SalesDay: Equatable, Sendable {
         cashTotal: Money,
         qrisTotal: Money,
         saleCount: Int,
-        voids: [VoidedSale]
+        voids: [VoidedSale],
+        grossProfit: GrossProfit = .unknown
     ) {
         self.businessDate = businessDate
         self.netSales = netSales
@@ -87,6 +90,7 @@ public struct SalesDay: Equatable, Sendable {
         self.qrisTotal = qrisTotal
         self.saleCount = saleCount
         self.voids = voids
+        self.grossProfit = grossProfit
     }
 
     /// Both recorded payment totals, tax included.
@@ -196,6 +200,8 @@ public struct SalesPeriodSummary: Equatable, Sendable {
     public var recordedCount: Int
     /// Voids posted inside the window, newest first.
     public var voids: [VoidedSale]
+    /// Estimated gross profit for the same window (RPT-02), with its coverage.
+    public var grossProfit: GrossProfit
 
     public init(
         range: SalesPeriodRange,
@@ -203,7 +209,8 @@ public struct SalesPeriodSummary: Equatable, Sendable {
         cashTotal: Money,
         qrisTotal: Money,
         recordedCount: Int,
-        voids: [VoidedSale]
+        voids: [VoidedSale],
+        grossProfit: GrossProfit = .unknown
     ) {
         self.range = range
         self.netSales = netSales
@@ -211,6 +218,7 @@ public struct SalesPeriodSummary: Equatable, Sendable {
         self.qrisTotal = qrisTotal
         self.recordedCount = recordedCount
         self.voids = voids
+        self.grossProfit = grossProfit
     }
 
     public var recordedTotal: Money {
@@ -249,7 +257,8 @@ public struct SalesPeriodSummary: Equatable, Sendable {
             cashTotal: cashTotal,
             qrisTotal: qrisTotal,
             saleCount: recordedCount,
-            voids: voids
+            voids: voids,
+            grossProfit: grossProfit
         )
     }
 }
