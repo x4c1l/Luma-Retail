@@ -5,11 +5,15 @@ import LumaStore
 /// D22 Pengaturan with the grouped sections from the design brief: Toko,
 /// Penjualan dan struk, Printer, Data, Tentang.
 ///
-/// The store row shows the persisted shop name; Penjualan dan struk holds the
-/// PPN setting (LR-3.1). The remaining subscreens arrive in later stories.
+/// Toko edits the real shop profile and Penjualan dan struk holds the PPN
+/// setting (LR-3.1). The receipt template (D19), printer (D23) and backup
+/// (D24-D25) screens arrive in later stories, so those rows open a state
+/// screen that says what is available instead of a dead action, and Tentang
+/// shows the installed build.
 struct SettingsView: View {
     let storeName: String
     @ObservedObject var shopSettings: ShopSettingsModel
+    @ObservedObject var shopProfile: ShopProfileSettingsModel
 
     private let groups = [
         "Toko",
@@ -30,8 +34,8 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(group)
                                     .font(LumaTheme.body)
-                                if group == "Toko" {
-                                    Text(storeName)
+                                if let detail = detail(for: group) {
+                                    Text(detail)
                                         .font(LumaTheme.helper)
                                         .foregroundStyle(LumaTheme.ink.opacity(0.6))
                                 }
@@ -43,15 +47,202 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(LumaTheme.paper.ignoresSafeArea())
             .navigationTitle("Pengaturan")
+            .task { await shopSettings.load() }
+        }
+    }
+
+    /// The current value shown under each group row.
+    private func detail(for group: String) -> String? {
+        switch group {
+        case "Toko":
+            return storeName
+        case "Penjualan dan struk":
+            guard shopSettings.isLoaded else { return nil }
+            if !shopSettings.ppnEnabled { return "PPN mati" }
+            return shopSettings.rateText.isEmpty ? "PPN aktif" : "PPN \(shopSettings.rateText)%"
+        case "Printer", "Data":
+            return "Belum tersedia"
+        case "Tentang":
+            return "Versi \(AboutSettingsView.versionText)"
+        default:
+            return nil
         }
     }
 
     @ViewBuilder
     private func destination(for group: String) -> some View {
-        if group == "Penjualan dan struk" {
+        switch group {
+        case "Toko":
+            ShopProfileSettingsView(model: shopProfile)
+        case "Penjualan dan struk":
             SalesSettingsView(model: shopSettings)
-        } else {
-            SettingsGroupDetailView(title: group, storeName: storeName)
+        case "Printer":
+            SettingsStateView(
+                title: "Printer",
+                iconName: "printer",
+                message: "Printer belum tersedia.",
+                detail: "Penyambungan printer struk 58 mm menyusul. Struk tetap bisa dibuat dan dilihat tanpa printer."
+            )
+        case "Data":
+            SettingsStateView(
+                title: "Data",
+                iconName: "externaldrive.badge.timemachine",
+                message: "Cadangan dan pemulihan belum tersedia.",
+                detail: "Data toko, produk, dan penjualan saat ini hanya tersimpan di perangkat ini."
+            )
+        default:
+            AboutSettingsView()
+        }
+    }
+}
+
+/// D22 · Toko: edit the store name and the optional phone number.
+///
+/// The same field rules as onboarding apply, the phone stays on the device,
+/// and a saved name reaches Beranda through the session. Leaving without
+/// Simpan discards the edits, like the PPN screen.
+struct ShopProfileSettingsView: View {
+    @ObservedObject var model: ShopProfileSettingsModel
+    @FocusState private var nameFocused: Bool
+    @FocusState private var phoneFocused: Bool
+
+    var body: some View {
+        Group {
+            if model.isLoaded {
+                editor
+            } else if model.isLoading || !model.hasFinishedLoad {
+                ProgressView("Memuat profil…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                unavailable
+            }
+        }
+        .background(LumaTheme.paper.ignoresSafeArea())
+        .navigationTitle("Toko")
+        .task { await model.load() }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Selesai") {
+                    nameFocused = false
+                    phoneFocused = false
+                }
+                .tint(LumaTheme.forest)
+            }
+        }
+    }
+
+    private var editor: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 20) {
+                    field(
+                        label: "Nama toko",
+                        note: "Wajib. Muncul di Beranda dan struk."
+                    ) {
+                        TextField("Contoh: Warung Bu Sari", text: $model.nameText)
+                            .focused($nameFocused)
+                            .textInputAutocapitalization(.words)
+                            .submitLabel(.next)
+                            .onSubmit { phoneFocused = true }
+                            .accessibilityIdentifier("settings-shop-name")
+                    }
+
+                    field(
+                        label: "Nomor telepon (opsional)",
+                        note: "Hanya disimpan di perangkat ini."
+                    ) {
+                        TextField("Contoh: 0812-3456-7890", text: $model.phoneText)
+                            .focused($phoneFocused)
+                            .keyboardType(.phonePad)
+                            .submitLabel(.done)
+                            .accessibilityIdentifier("settings-shop-phone")
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
+                        .stroke(LumaTheme.ink.opacity(0.1))
+                )
+
+                Text("Perubahan nama berlaku untuk Beranda dan struk berikutnya. Penjualan dan struk yang sudah tersimpan tidak berubah.")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+
+                if let confirmation = model.confirmationMessage {
+                    Label(confirmation, systemImage: "checkmark.circle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.forest)
+                }
+
+                if let errorMessage = model.errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.amber)
+                }
+
+                Button {
+                    nameFocused = false
+                    phoneFocused = false
+                    Task { _ = await model.save() }
+                } label: {
+                    if model.isSaving {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                    } else {
+                        Text("Simpan profil")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(LumaTheme.forest)
+                .disabled(model.isSaving || !model.hasChanges || !model.isNameFilled)
+                .accessibilityIdentifier("settings-shop-save")
+            }
+            .padding(16)
+        }
+    }
+
+    /// Shown when the shop profile cannot be read, so the owner never edits
+    /// fields that have nothing behind them.
+    private var unavailable: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "storefront")
+                .font(.system(size: 36))
+                .foregroundStyle(LumaTheme.ink.opacity(0.4))
+            Text(model.errorMessage ?? "Profil toko belum ada di perangkat ini.")
+                .font(LumaTheme.body)
+                .foregroundStyle(LumaTheme.ink.opacity(0.75))
+                .multilineTextAlignment(.center)
+            Button("Coba lagi") {
+                Task { await model.load() }
+            }
+            .buttonStyle(.bordered)
+            .tint(LumaTheme.forest)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func field<Content: View>(
+        label: String,
+        note: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(LumaTheme.helper.weight(.semibold))
+                .foregroundStyle(LumaTheme.ink)
+            content()
+                .font(LumaTheme.body)
+                .padding(12)
+                .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: 12))
+            Text(note)
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.ink.opacity(0.6))
         }
     }
 }
@@ -112,6 +303,10 @@ struct SalesSettingsView: View {
                     .font(LumaTheme.helper)
                     .foregroundStyle(LumaTheme.ink.opacity(0.7))
 
+                Text("Template struk belum bisa diatur di sini; penyusunannya menyusul. Struk memakai nama toko dan pengaturan yang tersimpan.")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+
                 if let confirmation = model.confirmationMessage {
                     Label(confirmation, systemImage: "checkmark.circle")
                         .font(LumaTheme.helper)
@@ -140,6 +335,7 @@ struct SalesSettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(LumaTheme.forest)
                 .disabled(model.isSaving || !model.hasChanges || !model.isRateValid)
+                .accessibilityIdentifier("settings-ppn-save")
             }
             .padding(16)
         }
@@ -156,25 +352,83 @@ struct SalesSettingsView: View {
     }
 }
 
-/// Placeholder detail for one settings group.
-struct SettingsGroupDetailView: View {
+/// The screen for a settings group whose feature arrives in a later story.
+/// It states the real availability (SET-01) instead of wiring a dead action.
+struct SettingsStateView: View {
     let title: String
-    let storeName: String
+    let iconName: String
+    let message: String
+    let detail: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if title == "Toko" {
-                Text(storeName)
-                    .font(LumaTheme.sectionTitle)
-                    .foregroundStyle(LumaTheme.ink)
-            }
-            Text("Bagian \(title) tersedia di story berikutnya.")
+        VStack(spacing: 12) {
+            Image(systemName: iconName)
+                .font(.system(size: 36))
+                .foregroundStyle(LumaTheme.ink.opacity(0.4))
+            Text(message)
+                .font(LumaTheme.sectionTitle)
+                .foregroundStyle(LumaTheme.ink)
+                .multilineTextAlignment(.center)
+            Text(detail)
                 .font(LumaTheme.body)
                 .foregroundStyle(LumaTheme.ink.opacity(0.75))
+                .multilineTextAlignment(.center)
         }
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(LumaTheme.paper.ignoresSafeArea())
         .navigationTitle(title)
+    }
+}
+
+/// D22 · Tentang: the installed build and where the data lives.
+struct AboutSettingsView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
+                    aboutRow(label: "Aplikasi", value: "Luma Retail")
+                    aboutRow(label: "Versi", value: Self.versionText)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
+                        .stroke(LumaTheme.ink.opacity(0.1))
+                )
+
+                Text("Data toko, produk, dan penjualan tersimpan lokal di perangkat ini.")
+                    .font(LumaTheme.helper)
+                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+            }
+            .padding(16)
+        }
+        .background(LumaTheme.paper.ignoresSafeArea())
+        .navigationTitle("Tentang")
+    }
+
+    private func aboutRow(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+            Text(value)
+                .font(LumaTheme.body)
+                .foregroundStyle(LumaTheme.ink)
+        }
+    }
+
+    /// The installed version and build, or an honest placeholder when the
+    /// bundle carries none (for example under the screenshot harness).
+    static var versionText: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        switch (version, build) {
+        case let (v?, b?): return "\(v) (\(b))"
+        case let (v?, nil): return v
+        case let (nil, b?): return b
+        default: return "belum tersedia"
+        }
     }
 }

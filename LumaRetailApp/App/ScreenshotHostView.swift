@@ -120,7 +120,8 @@ struct ScreenshotHostView: View {
            let salesHistory = session.salesHistory,
            let stockAlerts = session.stockAlerts,
            let scanner = session.scanner,
-           let shopSettings = session.shopSettings {
+           let shopSettings = session.shopSettings,
+           let shopProfile = session.shopProfile {
             RootTabView(
                 storeName: session.storeName,
                 catalog: catalog,
@@ -129,6 +130,7 @@ struct ScreenshotHostView: View {
                 stockAlerts: stockAlerts,
                 scanner: scanner,
                 shopSettings: shopSettings,
+                shopProfile: shopProfile,
                 initialTab: tab
             )
         }

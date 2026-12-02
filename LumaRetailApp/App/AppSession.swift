@@ -38,6 +38,8 @@ final class AppSession: ObservableObject {
     let scanner: (any BarcodeStore)?
     /// PPN setting for D22 (LR-3.1).
     let shopSettings: ShopSettingsModel?
+    /// Shop profile editing for D22 Toko.
+    let shopProfile: ShopProfileSettingsModel?
 
     init(
         store: any OnboardingStore & ProductStore & CartStore & SaleStore & BarcodeStore & StockStore
@@ -50,6 +52,12 @@ final class AppSession: ObservableObject {
         self.stockAlerts = StockAlertModel(store: store)
         self.scanner = store
         self.shopSettings = ShopSettingsModel(store: store)
+        let profile = ShopProfileSettingsModel(store: store)
+        self.shopProfile = profile
+        // A saved name must reach Beranda and the settings row, which read
+        // this session's shop. Wired after the last stored property so the
+        // closure may capture self.
+        profile.onSaved = { [weak self] shop in self?.shop = shop }
     }
 
     init(startupError: String) {
@@ -61,6 +69,7 @@ final class AppSession: ObservableObject {
         self.stockAlerts = nil
         self.scanner = nil
         self.shopSettings = nil
+        self.shopProfile = nil
     }
 
     /// Creates the session with the production store, or a failure session when
