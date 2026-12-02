@@ -43,6 +43,8 @@ struct RootTabView: View {
     @State private var destination: RootTab
     @State private var showScan = false
     @State private var showCreateProduct = false
+    @State private var showCart = false
+    @State private var pendingOpenCart = false
     /// Barcode scanned for a product that does not exist yet.
     @State private var pendingBarcode: String?
 
@@ -131,7 +133,7 @@ struct RootTabView: View {
             }
             destination = next
         }
-        .fullScreenCover(isPresented: $showScan, onDismiss: openPendingProductForm) {
+        .fullScreenCover(isPresented: $showScan, onDismiss: handleScanDismiss) {
             ScanView(
                 store: scanner,
                 mode: .sale,
@@ -141,8 +143,15 @@ struct RootTabView: View {
                     showScan = false
                 },
                 onOpenProduct: { _ in },
-                onCaptured: { _ in }
+                onCaptured: { _ in },
+                onOpenCart: {
+                    pendingOpenCart = true
+                    showScan = false
+                }
             )
+        }
+        .sheet(isPresented: $showCart) {
+            CartView(model: cart, catalog: catalog, scanner: scanner)
         }
         // The scanned code is spent on the form this dismissal asked for.
         // Batal and Buang close D07 without calling onSaved, so clearing it
@@ -160,10 +169,17 @@ struct RootTabView: View {
         }
     }
 
-    /// After the camera closes, a code that matched no product opens D07 with
-    /// the barcode already filled in, the same hand-off D04 and D06 use.
-    private func openPendingProductForm() {
-        guard pendingBarcode != nil else { return }
-        showCreateProduct = true
+    /// After the camera closes, either open D07 with a prefilled unknown
+    /// barcode or open the active cart if the owner tapped Buka keranjang.
+    private func handleScanDismiss() {
+        if pendingBarcode != nil {
+            pendingOpenCart = false
+            showCreateProduct = true
+            return
+        }
+        if pendingOpenCart {
+            pendingOpenCart = false
+            showCart = true
+        }
     }
 }

@@ -79,7 +79,8 @@ struct ScreenshotHostView: View {
                     cart: cart,
                     onAddProduct: { _ in },
                     onOpenProduct: { _ in },
-                    onCaptured: { _ in }
+                    onCaptured: { _ in },
+                    onOpenCart: {}
                 )
             }
 

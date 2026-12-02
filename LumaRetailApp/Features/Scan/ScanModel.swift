@@ -57,7 +57,13 @@ final class ScanModel: ObservableObject {
     enum Outcome: Equatable {
         case idle
         /// Sale mode: one increment was added to the cart.
-        case added(name: String, quantityText: String, unitLabel: String)
+        case added(
+            name: String,
+            quantityText: String,
+            unitLabel: String,
+            cartQuantityText: String,
+            cartLineCount: Int
+        )
         /// Lookup mode: the product exists and should be opened.
         case matched(productID: UUID, name: String)
         /// Capture mode: the code goes into the form field.
@@ -103,6 +109,9 @@ final class ScanModel: ObservableObject {
     func handleDetection(_ codes: [String]) {
         guard !isWorking else { return }
         guard let code = gate.record(codes, at: clock()) else { return }
+        if mode.catalogMode != nil {
+            isWorking = true
+        }
         Task { await resolve(code, fromCamera: true) }
     }
 
@@ -132,15 +141,17 @@ final class ScanModel: ObservableObject {
     }
 
     private func resolve(_ code: String, fromCamera: Bool) async {
-        guard !isWorking else { return }
-
         guard let catalogMode = mode.catalogMode else {
             // Capture returns the text to the form; no catalog read is needed.
+            isWorking = false
             outcome = .captured(code: code)
             errorMessage = nil
             return
         }
 
+        if !fromCamera && isWorking {
+            return
+        }
         isWorking = true
         defer { isWorking = false }
 
@@ -180,10 +191,15 @@ final class ScanModel: ObservableObject {
                 return
             }
             errorMessage = nil
+            let cartQuantityText = cart.draft.lines
+                .first { $0.productID == product.id && $0.factor.thousandths == 1_000 }?
+                .quantity.displayText ?? product.baseIncrement.displayText
             outcome = .added(
                 name: product.name,
                 quantityText: product.baseIncrement.displayText,
-                unitLabel: product.baseUnitLabel
+                unitLabel: product.baseUnitLabel,
+                cartQuantityText: cartQuantityText,
+                cartLineCount: cart.draft.lines.count
             )
         case .lookup:
             errorMessage = nil

@@ -146,7 +146,8 @@ struct CartView: View {
                     showScan = false
                 },
                 onOpenProduct: { _ in },
-                onCaptured: { _ in }
+                onCaptured: { _ in },
+                onOpenCart: { showScan = false }
             )
         }
         // Batal and Buang close D07 without onSaved, so the scanned code is

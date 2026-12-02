@@ -34,6 +34,8 @@ struct HomeView: View {
     @State private var showStockAlerts = false
     /// Barcode typed or scanned for a product that does not exist yet.
     @State private var pendingBarcode: String?
+    /// True when the cashier asks to jump from D12 straight to D10.
+    @State private var pendingOpenCart = false
     /// A recent transaction opened as its D17 receipt.
     @State private var selectedSale: SaleSummary?
 
@@ -76,7 +78,7 @@ struct HomeView: View {
             }) {
                 CartView(model: cart, catalog: catalog, scanner: scanner)
             }
-            .sheet(isPresented: $showScan, onDismiss: openPendingProductForm) {
+            .sheet(isPresented: $showScan, onDismiss: handleScanDismiss) {
                 ScanView(
                     store: scanner,
                     mode: .sale,
@@ -86,7 +88,11 @@ struct HomeView: View {
                         showScan = false
                     },
                     onOpenProduct: { _ in },
-                    onCaptured: { _ in }
+                    onCaptured: { _ in },
+                    onOpenCart: {
+                        pendingOpenCart = true
+                        showScan = false
+                    }
                 )
             }
             // Batal and Buang close D07 without onSaved, so the scanned code
@@ -127,9 +133,15 @@ struct HomeView: View {
         await alerts.load()
     }
 
-    /// After the scan sheet closes, a pending code opens D07 with the barcode
-    /// already filled in.
-    private func openPendingProductForm() {
+    /// After the scan sheet closes, route either to D10 (open cart) or D07
+    /// (add unknown barcode).
+    private func handleScanDismiss() {
+        if pendingOpenCart {
+            pendingOpenCart = false
+            pendingBarcode = nil
+            showCart = true
+            return
+        }
         guard pendingBarcode != nil else { return }
         showCreateProduct = true
     }

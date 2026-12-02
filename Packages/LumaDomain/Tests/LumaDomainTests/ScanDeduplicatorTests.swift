@@ -56,4 +56,12 @@ final class ScanDeduplicatorTests: XCTestCase {
         XCTAssertEqual(gate.record(["0896123"], at: 0.5), "0896123")
         XCTAssertNil(gate.record(["012345", "0896123"], at: 1.0))
     }
+
+    func testLeadingZerosPreservedAndRapidDuplicatesIgnored() {
+        var gate = ScanDeduplicator(absenceWindow: 2)
+        XCTAssertEqual(gate.record(["  0012345  "], at: 0.0), "0012345")
+        XCTAssertNil(gate.record(["0012345"], at: 0.05))
+        XCTAssertNil(gate.record(["0012345\n"], at: 0.10))
+        XCTAssertNil(gate.record(["0012345", "0012345"], at: 0.15))
+    }
 }
