@@ -27,7 +27,14 @@ public enum ShopFieldValidator {
         guard trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
             throw StoreError.invalidValue("Nomor telepon hanya boleh berisi angka dan tanda hubung.")
         }
+        let plusCount = trimmed.filter { $0 == "+" }.count
+        guard plusCount == 0 || (plusCount == 1 && trimmed.hasPrefix("+")) else {
+            throw StoreError.invalidValue("Tanda + hanya boleh di awal nomor telepon.")
+        }
         let digits = trimmed.filter(\.isNumber)
+        if trimmed.hasPrefix("+"), digits.hasPrefix("0") {
+            throw StoreError.invalidValue("Nomor telepon internasional tidak boleh diawali +0.")
+        }
         guard (6...maximumPhoneDigits).contains(digits.count) else {
             throw StoreError.invalidValue("Nomor telepon harus 6 sampai \(maximumPhoneDigits) angka.")
         }

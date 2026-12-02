@@ -25,6 +25,7 @@ final class ShopProfileSettingsModel: ObservableObject {
 
     private let store: any OnboardingStore
     private let phoneRegistration: PhoneRegistrationModel?
+    private var phoneCancellable: AnyCancellable?
     private var shop: Shop?
     /// Runs after a successful save so the session can refresh the name shown
     /// by Beranda and the settings row.
@@ -33,6 +34,9 @@ final class ShopProfileSettingsModel: ObservableObject {
     init(store: any OnboardingStore, phoneRegistration: PhoneRegistrationModel? = nil) {
         self.store = store
         self.phoneRegistration = phoneRegistration
+        self.phoneCancellable = phoneRegistration?.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     var phoneConsentStatusText: String {
@@ -102,11 +106,7 @@ final class ShopProfileSettingsModel: ObservableObject {
             let effectiveConsent = updated.phone != nil && phoneConsent
             phoneConsent = effectiveConsent
             if let phoneRegistration {
-                if effectiveConsent {
-                    await phoneRegistration.syncPreference(phone: updated.phone, consented: true)
-                } else {
-                    await phoneRegistration.withdrawConsent()
-                }
+                await phoneRegistration.syncPreference(phone: updated.phone, consented: effectiveConsent)
             }
             apply(updated)
             onSaved?(updated)

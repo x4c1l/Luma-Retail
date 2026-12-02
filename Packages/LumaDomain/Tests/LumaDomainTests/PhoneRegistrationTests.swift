@@ -4,8 +4,14 @@ import XCTest
 final class PhoneRegistrationTests: XCTestCase {
     func testCanonicalizerFormatsIndonesianNumbersAndRejectsInvalid() {
         XCTAssertEqual(PhoneCanonicalizer.canonicalize(" 0812-0000-0123 "), "+6281200000123")
+        XCTAssertEqual(PhoneCanonicalizer.canonicalize("(021) 555-0123"), "+62215550123")
         XCTAssertEqual(PhoneCanonicalizer.canonicalize("6281200000123"), "+6281200000123")
         XCTAssertEqual(PhoneCanonicalizer.canonicalize("+62 812 0000 0123"), "+6281200000123")
+        XCTAssertNil(PhoneCanonicalizer.canonicalize("+0812-0000-0123"))
+        XCTAssertNil(PhoneCanonicalizer.canonicalize("+021-555-0123"))
+        XCTAssertNil(PhoneCanonicalizer.canonicalize("+ 081200000123"))
+        XCTAssertNil(PhoneCanonicalizer.canonicalize("08+123456"))
+        XCTAssertNil(PhoneCanonicalizer.canonicalize("++6281200000123"))
         XCTAssertNil(PhoneCanonicalizer.canonicalize(nil))
         XCTAssertNil(PhoneCanonicalizer.canonicalize("   "))
         XCTAssertNil(PhoneCanonicalizer.canonicalize("123"))
@@ -20,14 +26,18 @@ final class PhoneRegistrationTests: XCTestCase {
             secretStore: secrets
         )
 
-        let state = await coordinator.applyPreference(
+        var state = await coordinator.applyPreference(
             rawPhone: "0812-0000-0123",
             consented: false
         )
-        _ = await coordinator.flushIfNeeded()
+        XCTAssertFalse(state.isConsented)
+        XCTAssertEqual(state.status, .localOnly)
+        state = await coordinator.withdrawConsent()
+        XCTAssertEqual(state.status, .localOnly)
+        state = await coordinator.flushIfNeeded()
 
         XCTAssertFalse(state.isConsented)
-        XCTAssertEqual(state.status, .withdrawn)
+        XCTAssertEqual(state.status, .localOnly)
         XCTAssertNil(state.pendingAction)
         let creates = await transport.createCount
         let updates = await transport.updateCount
@@ -215,6 +225,142 @@ final class PhoneRegistrationTests: XCTestCase {
         XCTAssertFalse(reset.isConsented)
         XCTAssertEqual(reset.status, .localOnly)
         XCTAssertNil(reset.pendingAction)
+    }
+
+    func testStartupActiveAndConnectivityFlushRespectBackoffAndSingleFlight() async {
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let offlineTransport = StubPhoneRegistrationTransport(simulatedOffline: true)
+        let backoff = PhoneBackoffPolicy(baseDelaySeconds: 10, maxDelaySeconds: 60, maxJitterSeconds: 0)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let firstSession = PhoneRegistrationCoordinator(
+            transport: offlineTransport,
+            secretStore: secrets,
+            backoff: backoff,
+            jitterProvider: { 0 }
+        )
+        let persisted = await firstSession.applyPreference(
+            rawPhone: "0812-0000-0123",
+            consented: true,
+            now: t0
+        )
+
+        // Relaunch restores persisted snapshot while still offline -> startup flush schedules backoff.
+        let delayedOnline = DelayedCreateTransport()
+        let restarted = PhoneRegistrationCoordinator(
+            initialState: persisted,
+            transport: offlineTransport,
+            secretStore: secrets,
+            backoff: backoff,
+            jitterProvider: { 0 }
+        )
+        let afterStartup = await restarted.flushIfNeeded(now: t0)
+        XCTAssertEqual(afterStartup.status, .pendingUpload(attemptCount: 1))
+
+        // App becomes active before backoff expires -> 0 extra transport attempts.
+        let activeWithinBackoff = PhoneRegistrationCoordinator(
+            initialState: afterStartup,
+            transport: delayedOnline,
+            secretStore: secrets,
+            backoff: backoff,
+            jitterProvider: { 0 }
+        )
+        let stillBackedOff = await activeWithinBackoff.flushIfNeeded(now: t0.addingTimeInterval(5))
+        XCTAssertEqual(stillBackedOff.attemptCount, 1)
+        let startsBeforeWindow = await delayedOnline.createStarts
+        XCTAssertEqual(startsBeforeWindow, 0)
+
+        // Connectivity returns past backoff -> single-flight allows only 1 in-flight request.
+        let reconnectTime = t0.addingTimeInterval(11)
+        let flushTask = Task {
+            await activeWithinBackoff.flushIfNeeded(now: reconnectTime)
+        }
+        await delayedOnline.waitUntilCreateStarts()
+        _ = await activeWithinBackoff.flushIfNeeded(now: reconnectTime)
+        let startsDuringFlush = await delayedOnline.createStarts
+        XCTAssertEqual(startsDuringFlush, 1)
+
+        await delayedOnline.resumeCreate(
+            with: .success(PhoneCreateResponse(registrationID: "reg-nc01", updateCredential: "cred-nc01"))
+        )
+        let registered = await flushTask.value
+        XCTAssertEqual(registered.status, .registered(revision: 1))
+    }
+
+    func testInFlightUpdateErrorWhileWithdrawnPreservesDeleteAndNeverResurrects() async {
+        let transport = DelayedUpdateErrorTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let coordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: secrets
+        )
+
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true)
+        var snap = await coordinator.flushIfNeeded(ignoreBackoff: true)
+        XCTAssertEqual(snap.status, .registered(revision: 1))
+
+        _ = await coordinator.applyPreference(rawPhone: "0813-0000-0456", consented: true)
+        let updateFlush = Task {
+            await coordinator.flushIfNeeded(ignoreBackoff: true)
+        }
+        await transport.waitUntilUpdateStarts()
+
+        let duringWithdrawal = await coordinator.withdrawConsent()
+        XCTAssertEqual(duringWithdrawal.status, .pendingWithdrawal)
+
+        await transport.resumeUpdate(with: .failure(PhoneRegistrationTransportError.terminal("ditolak")))
+        snap = await updateFlush.value
+        XCTAssertEqual(snap.status, .withdrawn)
+        XCTAssertNil(snap.registrationID)
+        let deleted = await transport.deletedIDs
+        XCTAssertEqual(deleted.count, 1)
+
+        // Subsequent save with consent still off stays withdrawn without extra deletes.
+        let afterSaveOff = await coordinator.applyPreference(rawPhone: "0813-0000-0456", consented: false)
+        XCTAssertEqual(afterSaveOff.status, .withdrawn)
+        let deletedAfter = await transport.deletedIDs
+        XCTAssertEqual(deletedAfter.count, 1)
+    }
+}
+
+private actor DelayedUpdateErrorTransport: PhoneRegistrationTransport {
+    private var updateContinuation: CheckedContinuation<Void, Error>?
+    private var updateStartedWaiter: CheckedContinuation<Void, Never>?
+    private var updateStarted = false
+    private(set) var deletedIDs: [String] = []
+
+    func waitUntilUpdateStarts() async {
+        if updateStarted { return }
+        await withCheckedContinuation { cont in
+            updateStartedWaiter = cont
+        }
+    }
+
+    func resumeUpdate(with result: Result<Void, Error>) {
+        switch result {
+        case .success:
+            updateContinuation?.resume()
+        case .failure(let error):
+            updateContinuation?.resume(throwing: error)
+        }
+        updateContinuation = nil
+    }
+
+    func create(_ request: PhoneCreateRequest) async throws -> PhoneCreateResponse {
+        PhoneCreateResponse(registrationID: "reg-upd", updateCredential: "cred-upd")
+    }
+
+    func update(_ request: PhoneUpdateRequest) async throws {
+        updateStarted = true
+        updateStartedWaiter?.resume()
+        updateStartedWaiter = nil
+        try await withCheckedThrowingContinuation { cont in
+            updateContinuation = cont
+        }
+    }
+
+    func delete(_ request: PhoneDeleteRequest) async throws {
+        deletedIDs.append(request.registrationID)
     }
 }
 

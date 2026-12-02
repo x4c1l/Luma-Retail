@@ -16,12 +16,21 @@ public enum PhoneCanonicalizer {
         }
 
         let hasLeadingPlus = trimmed.hasPrefix("+")
+        let plusCount = trimmed.filter { $0 == "+" }.count
+        guard plusCount == 0 || (plusCount == 1 && hasLeadingPlus) else {
+            return nil
+        }
+
         let digits = String(trimmed.filter(\.isNumber))
         guard (minimumDigits...maximumDigits).contains(digits.count) else {
             return nil
         }
 
         if hasLeadingPlus {
+            // E.164 country codes never begin with 0 (NC-02).
+            guard !digits.hasPrefix("0") else {
+                return nil
+            }
             return "+\(digits)"
         }
         if digits.hasPrefix("0") {
@@ -361,11 +370,26 @@ public actor PhoneRegistrationCoordinator {
 
     /// Immediately suppresses pending writes and queues authenticated revocation or
     /// ambiguous-create reconciliation when needed (TR §7 DELETE contract).
+    /// When the installation has never consented or queued anything (`status == .localOnly`),
+    /// keeps `.localOnly` instead of reporting `"Persetujuan dicabut"` (NC-03).
     public func withdrawConsent(now _: Date = Date()) async -> PhoneRegistrationStateSnapshot {
+        let hadPriorConsentOrQueue =
+            state.isConsented
+            || state.registrationID != nil
+            || state.pendingAction != nil
+            || createInFlightEpoch != nil
+            || state.hasAmbiguousCreate
+
         state.isConsented = false
-        state.withdrawalEpoch += 1
         state.nextRetryAtMs = nil
         state.attemptCount = 0
+
+        guard hadPriorConsentOrQueue else {
+            await persistSnapshot?(state)
+            return state
+        }
+
+        state.withdrawalEpoch += 1
 
         if state.registrationID != nil {
             state.pendingAction = .delete
@@ -494,37 +518,56 @@ public actor PhoneRegistrationCoordinator {
             state.attemptCount = 0
             state.status = .registered(revision: state.revision)
         } catch let error as PhoneRegistrationTransportError {
+            let withdrawnInFlight = !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch
             switch error {
             case .transient:
                 state.hasAmbiguousCreate = true
-                if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
+                if withdrawnInFlight {
                     state.pendingAction = .reconcileCreateThenDelete
                     state.status = .pendingWithdrawal
                 }
                 scheduleRetry(nowMs: nowMs)
             case .terminal(let message):
                 state.hasAmbiguousCreate = false
-                state.pendingAction = nil
-                state.pendingIdempotencyKey = nil
-                state.nextRetryAtMs = nil
-                state.status = .failedTerminal(message: message)
+                if withdrawnInFlight {
+                    await finalizeWithdrawalCleanup()
+                } else {
+                    state.pendingAction = nil
+                    state.pendingIdempotencyKey = nil
+                    state.nextRetryAtMs = nil
+                    state.status = .failedTerminal(message: message)
+                }
             case .notFound:
-                scheduleRetry(nowMs: nowMs)
+                if withdrawnInFlight {
+                    state.hasAmbiguousCreate = false
+                    await finalizeWithdrawalCleanup()
+                } else {
+                    scheduleRetry(nowMs: nowMs)
+                }
             }
         } catch {
             state.hasAmbiguousCreate = true
+            if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
+                state.pendingAction = .reconcileCreateThenDelete
+                state.status = .pendingWithdrawal
+            }
             scheduleRetry(nowMs: nowMs)
         }
     }
 
     private func performUpdate(nowMs: Int64) async {
+        guard state.isConsented, let registrationID = state.registrationID else {
+            return
+        }
         guard
-            state.isConsented,
-            let registrationID = state.registrationID,
             let phone = state.canonicalPhone,
             let idempotencyKey = state.pendingIdempotencyKey,
             let credential = await secretStore.loadSecret(forKey: Self.credentialSecretKey)
         else {
+            state.registrationID = nil
+            state.pendingAction = .create
+            state.pendingIdempotencyKey = UUID().uuidString
+            state.nextRetryAtMs = nil
             return
         }
 
@@ -555,6 +598,17 @@ public actor PhoneRegistrationCoordinator {
             state.attemptCount = 0
             state.status = .registered(revision: state.revision)
         } catch let error as PhoneRegistrationTransportError {
+            let withdrawnInFlight = !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch
+            if withdrawnInFlight {
+                if case .notFound = error {
+                    await finalizeWithdrawalCleanup()
+                    return
+                }
+                state.pendingAction = .delete
+                state.status = .pendingWithdrawal
+                await performDelete(nowMs: nowMs)
+                return
+            }
             switch error {
             case .transient:
                 scheduleRetry(nowMs: nowMs)
@@ -571,7 +625,13 @@ public actor PhoneRegistrationCoordinator {
                 scheduleRetry(nowMs: nowMs)
             }
         } catch {
-            scheduleRetry(nowMs: nowMs)
+            if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
+                state.pendingAction = .delete
+                state.status = .pendingWithdrawal
+                await performDelete(nowMs: nowMs)
+            } else {
+                scheduleRetry(nowMs: nowMs)
+            }
         }
     }
 

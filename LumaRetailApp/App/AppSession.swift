@@ -128,19 +128,28 @@ final class AppSession: ObservableObject {
             if let existing = try await store.loadShop() {
                 shop = existing
                 screen = .ready
+                phoneRegistration?.scheduleFlush()
                 return
             }
             if let saved = try await store.loadOnboardingDraft() {
                 draft = saved
                 screen = saved.step == .initialSettings ? .initialSettings : .shopProfile
+                phoneRegistration?.scheduleFlush()
                 return
             }
             draft = OnboardingDraft(step: .shopProfile)
             screen = .welcome
+            phoneRegistration?.scheduleFlush()
         } catch {
             errorMessage = Self.message(for: error)
             screen = .failed
         }
+    }
+
+    /// Triggers a non-blocking flush of any persisted phone queue items when the
+    /// app returns to foreground, respecting backoff and single-flight limits.
+    func handleAppDidBecomeActive() {
+        phoneRegistration?.scheduleFlush()
     }
 
     /// Welcome action: skip onboarding if a shop already exists; otherwise open Profil toko.

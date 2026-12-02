@@ -103,8 +103,11 @@ struct RootView: View {
         }
         .task { await session.load() }
         .onChange(of: scenePhase) { _, newPhase in
-            guard newPhase != .active else { return }
-            Task { await session.persistDraft() }
+            if newPhase == .active {
+                session.handleAppDidBecomeActive()
+            } else {
+                Task { await session.persistDraft() }
+            }
         }
     }
 }

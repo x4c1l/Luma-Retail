@@ -134,6 +134,17 @@ final class ShopRepositoryTests: XCTestCase {
             try ShopFieldValidator.normalizedPhone(" 0812 3456 7890 "),
             "0812 3456 7890"
         )
+        XCTAssertEqual(
+            try ShopFieldValidator.normalizedPhone("(021) 555-0123"),
+            "(021) 555-0123"
+        )
+        XCTAssertEqual(
+            try ShopFieldValidator.normalizedPhone("+62 812-0000-0123"),
+            "+62 812-0000-0123"
+        )
+        XCTAssertThrowsError(try ShopFieldValidator.normalizedPhone("+0812-0000-0123"))
+        XCTAssertThrowsError(try ShopFieldValidator.normalizedPhone("08+123456"))
+        XCTAssertThrowsError(try ShopFieldValidator.normalizedPhone("++6281200000123"))
         XCTAssertThrowsError(try ShopFieldValidator.normalizedPhone("0812abc"))
         XCTAssertThrowsError(try ShopFieldValidator.normalizedPhone("123"))
     }

@@ -2,6 +2,9 @@ import Combine
 import Foundation
 import LumaDomain
 import LumaStore
+#if canImport(Network)
+import Network
+#endif
 #if canImport(Security)
 import Security
 #endif
@@ -70,12 +73,17 @@ final class PhoneRegistrationModel: ObservableObject {
 
     private let coordinator: PhoneRegistrationCoordinator
     private let defaults: UserDefaults
+    private var flushTask: Task<Void, Never>?
+    #if canImport(Network)
+    private var connectivityWatcher: PhoneConnectivityWatcher?
+    #endif
 
     init(
         stateURL: URL? = nil,
         transport: any PhoneRegistrationTransport = StubPhoneRegistrationTransport(simulatedOffline: true),
         secretStore: any PhoneRegistrationSecretStore = KeychainPhoneSecretStore(),
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        monitorConnectivity: Bool = true
     ) {
         self.defaults = defaults
         let targetURL = stateURL ?? Self.defaultStateURL()
@@ -90,14 +98,22 @@ final class PhoneRegistrationModel: ObservableObject {
                 Self.saveSnapshot(snapshot, to: targetURL)
             }
         )
+        #if canImport(Network)
+        if monitorConnectivity {
+            self.connectivityWatcher = PhoneConnectivityWatcher { [weak self] in
+                self?.scheduleFlush()
+            }
+        }
+        #endif
     }
 
+    /// Saves the preference locally without blocking on any endpoint latency,
+    /// then schedules an asynchronous flush pass.
     func syncPreference(phone: String?, consented: Bool) async {
         let updated = await coordinator.applyPreference(rawPhone: phone, consented: consented)
         apply(updated)
         if updated.pendingAction != nil {
-            let flushed = await coordinator.flushIfNeeded()
-            apply(flushed)
+            scheduleFlush()
         }
     }
 
@@ -105,17 +121,29 @@ final class PhoneRegistrationModel: ObservableObject {
         let updated = await coordinator.withdrawConsent()
         apply(updated)
         if updated.pendingAction != nil {
-            let flushed = await coordinator.flushIfNeeded(ignoreBackoff: true)
-            apply(flushed)
+            scheduleFlush(ignoreBackoff: true)
         }
     }
 
-    func flushPendingIfNeeded() async {
-        let updated = await coordinator.flushIfNeeded()
+    /// Fires a non-blocking flush on startup, foreground activation, or connectivity
+    /// recovery. Obeys `nextRetryAtMs` backoff and single-flight deduplication.
+    func scheduleFlush(ignoreBackoff: Bool = false) {
+        guard flushTask == nil else { return }
+        flushTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.flushTask = nil }
+            await self.flushPendingIfNeeded(ignoreBackoff: ignoreBackoff)
+        }
+    }
+
+    func flushPendingIfNeeded(ignoreBackoff: Bool = false) async {
+        let updated = await coordinator.flushIfNeeded(ignoreBackoff: ignoreBackoff)
         apply(updated)
     }
 
     func resetAfterRestore() async {
+        flushTask?.cancel()
+        flushTask = nil
         await coordinator.resetForBackupRestore()
         let updated = await coordinator.currentSnapshot()
         apply(updated)
@@ -161,3 +189,27 @@ final class PhoneRegistrationModel: ObservableObject {
         #endif
     }
 }
+
+#if canImport(Network)
+private final class PhoneConnectivityWatcher: @unchecked Sendable {
+    private let monitor = NWPathMonitor()
+
+    init(onSatisfiedTransition: @escaping @MainActor @Sendable () -> Void) {
+        var wasSatisfied: Bool?
+        monitor.pathUpdateHandler = { path in
+            let isSatisfied = path.status == .satisfied
+            let transitioned = isSatisfied && (wasSatisfied != true)
+            wasSatisfied = isSatisfied
+            guard transitioned else { return }
+            Task { @MainActor in
+                onSatisfiedTransition()
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.lumaretail.phone.connectivity"))
+    }
+
+    deinit {
+        monitor.cancel()
+    }
+}
+#endif
