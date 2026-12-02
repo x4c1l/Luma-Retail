@@ -254,6 +254,7 @@ final class ScreenshotHarness: ObservableObject {
             }
 
             await session.catalog?.refresh()
+            await session.catalog?.loadHomeCatalogStatus()
             await session.cart?.load()
             await session.salesHistory?.load()
             await session.stockAlerts?.load()

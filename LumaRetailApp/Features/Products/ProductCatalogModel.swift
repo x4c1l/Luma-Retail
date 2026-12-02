@@ -40,9 +40,13 @@ final class ProductCatalogModel: ObservableObject {
     @Published private(set) var products: [ProductSummary] = []
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
+    /// Active vs archived product readiness for Beranda D04, independent of
+    /// D06's active search text and activity filter.
+    @Published private(set) var homeCatalogStatus: HomeJourneyBoard.CatalogStatus = .idle
 
     private let store: any ProductStore & StockStore
     private var generation = 0
+    private var homeCatalogGeneration = 0
 
     init(store: any ProductStore & StockStore) {
         self.store = store
@@ -87,6 +91,38 @@ final class ProductCatalogModel: ObservableObject {
         }
     }
 
+    /// Reads active vs archived catalog counts for D04 without touching D06's
+    /// search query or filter chips. Keeps the last known state across background
+    /// refreshes unless a read fails, and drops stale out-of-order responses.
+    func loadHomeCatalogStatus() async {
+        homeCatalogGeneration += 1
+        let token = homeCatalogGeneration
+        switch homeCatalogStatus {
+        case .idle, .failed:
+            homeCatalogStatus = .loading
+        case .loading, .loaded:
+            break
+        }
+        do {
+            let all = try await store.listProducts(ProductQuery(search: "", filter: .all))
+            guard token == homeCatalogGeneration else { return }
+            let activeCount = all.count(where: \.isActive)
+            let archivedCount = all.count - activeCount
+            homeCatalogStatus = .loaded(
+                activeProductCount: activeCount,
+                archivedProductCount: archivedCount
+            )
+        } catch {
+            guard token == homeCatalogGeneration else { return }
+            homeCatalogStatus = .failed(
+                StoreErrorMessage.text(
+                    for: error,
+                    fallback: "Daftar produk gagal dimuat. Coba lagi."
+                )
+            )
+        }
+    }
+
     func product(id: UUID) async throws -> Product? {
         try await store.product(id: id)
     }
@@ -112,7 +148,9 @@ final class ProductCatalogModel: ObservableObject {
     }
 
     func create(_ draft: ProductDraft) async throws -> Product {
-        try await store.createProduct(draft)
+        let created = try await store.createProduct(draft)
+        await loadHomeCatalogStatus()
+        return created
     }
 
     func update(_ draft: ProductDraft) async throws -> Product {
@@ -121,10 +159,12 @@ final class ProductCatalogModel: ObservableObject {
 
     func archive(id: UUID) async throws {
         try await store.archiveProduct(id: id)
+        await loadHomeCatalogStatus()
     }
 
     func restore(id: UUID) async throws {
         try await store.restoreProduct(id: id)
+        await loadHomeCatalogStatus()
     }
 
     // MARK: - STK-01, STK-02, STK-03

@@ -25,6 +25,9 @@ final class SalesHistoryModel: ObservableObject {
     @Published private(set) var todayError: String?
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
+    /// Historical sales readiness for D04 Beranda (distinguishes unread, failed,
+    /// zero historical sales, and active/voided store history).
+    @Published private(set) var homeSalesStatus: HomeJourneyBoard.SalesStatus = .idle
 
     // MARK: D20 window (D21)
 
@@ -38,6 +41,8 @@ final class SalesHistoryModel: ObservableObject {
     private let store: any SaleStore
     private var todayGeneration = 0
     private var recentGeneration = 0
+    private var hasLoadedToday = false
+    private var hasLoadedRecent = false
 
     /// Enough rows for Beranda's five-item strip.
     private let pageSize = 50
@@ -138,6 +143,9 @@ final class SalesHistoryModel: ObservableObject {
     /// re-read the whole history every time it appears or closes a sheet
     /// (Sentinel finding, stage 3). Penjualan keeps `load()` for its own screen.
     func loadHome() async {
+        if !hasLoadedToday || !hasLoadedRecent || errorMessage != nil || todayError != nil {
+            homeSalesStatus = .loading
+        }
         await loadToday()
         await loadRecent()
     }
@@ -152,6 +160,8 @@ final class SalesHistoryModel: ObservableObject {
             guard token == todayGeneration else { return }
             today = day
             todayError = nil
+            hasLoadedToday = true
+            updateHomeSalesStatus()
         } catch {
             guard token == todayGeneration else { return }
             today = nil
@@ -159,6 +169,8 @@ final class SalesHistoryModel: ObservableObject {
                 for: error,
                 fallback: "Ringkasan hari ini gagal dimuat. Coba lagi."
             )
+            hasLoadedToday = true
+            updateHomeSalesStatus()
         }
     }
 
@@ -207,7 +219,7 @@ final class SalesHistoryModel: ObservableObject {
     }
 
     /// Beranda's newest transactions, whatever day they were recorded.
-    private func loadRecent() async {
+    func loadRecent() async {
         recentGeneration += 1
         let token = recentGeneration
         isLoading = true
@@ -221,13 +233,43 @@ final class SalesHistoryModel: ObservableObject {
             guard token == recentGeneration else { return }
             summaries = found
             errorMessage = nil
+            hasLoadedRecent = true
+            updateHomeSalesStatus()
         } catch {
             guard token == recentGeneration else { return }
+            summaries = []
             errorMessage = StoreErrorMessage.text(
                 for: error,
                 fallback: "Daftar penjualan gagal dimuat. Coba lagi."
             )
+            hasLoadedRecent = true
+            updateHomeSalesStatus()
         }
+    }
+
+    private func updateHomeSalesStatus() {
+        if let errorMessage {
+            homeSalesStatus = .failed(errorMessage)
+            return
+        }
+        guard hasLoadedRecent else {
+            homeSalesStatus = .loading
+            return
+        }
+        let recordedFromToday = (today?.saleCount ?? 0) > 0 || !(today?.voids.isEmpty ?? true)
+        if !summaries.isEmpty || recordedFromToday {
+            homeSalesStatus = .loaded(hasRecordedSales: true)
+            return
+        }
+        if let todayError {
+            homeSalesStatus = .failed(todayError)
+            return
+        }
+        guard hasLoadedToday else {
+            homeSalesStatus = .loading
+            return
+        }
+        homeSalesStatus = .loaded(hasRecordedSales: false)
     }
 
     // MARK: - Intent

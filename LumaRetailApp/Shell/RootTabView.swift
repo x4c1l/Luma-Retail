@@ -150,7 +150,13 @@ struct RootTabView: View {
                 }
             )
         }
-        .sheet(isPresented: $showCart) {
+        .sheet(isPresented: $showCart, onDismiss: {
+            Task {
+                await catalog.loadHomeCatalogStatus()
+                await salesHistory.loadHome()
+                await stockAlerts.load()
+            }
+        }) {
             CartView(model: cart, catalog: catalog, scanner: scanner)
         }
         // The scanned code is spent on the form this dismissal asked for.
@@ -164,7 +170,12 @@ struct RootTabView: View {
                 prefillBarcode: pendingBarcode
             ) { _ in
                 pendingBarcode = nil
-                Task { await cart.load() }
+                Task {
+                    await cart.load()
+                    await catalog.loadHomeCatalogStatus()
+                    await salesHistory.loadHome()
+                    await stockAlerts.load()
+                }
             }
         }
     }
