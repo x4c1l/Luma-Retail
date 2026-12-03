@@ -125,7 +125,6 @@ struct ShopProfileSettingsView: View {
         .navigationTitle("Toko")
         .task {
             await model.load()
-            await receiptTemplate.load()
         }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
