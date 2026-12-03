@@ -181,7 +181,7 @@ final class ReceiptTemplateSettingsModel: ObservableObject {
         let taxBase = Money(rupiah: subtotal.rupiah - discount.rupiah)
         let activeBasisPoints = ppnEnabled ? ppnRateBasisPoints : 0
         let taxAmount = activeBasisPoints > 0
-            ? CartMath.taxAmount(taxBase: taxBase, basisPoints: activeBasisPoints)
+            ? ((try? Pricing.tax(base: taxBase, rateBasisPoints: activeBasisPoints)) ?? .zero)
             : .zero
         let total = Money(rupiah: taxBase.rupiah + taxAmount.rupiah)
         return SampleReceipt(

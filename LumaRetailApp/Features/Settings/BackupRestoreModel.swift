@@ -68,7 +68,7 @@ final class BackupRestoreModel: ObservableObject {
         self.defaults = defaults
         let recordedMs = defaults.double(forKey: lastExportedKey)
         if recordedMs > 0 {
-            self.lastExportedAt = Date(epochMilliseconds: Int64(recordedMs))
+            self.lastExportedAt = Date(timeIntervalSince1970: Double(Int64(recordedMs)) / 1000)
         }
     }
 
@@ -119,7 +119,7 @@ final class BackupRestoreModel: ObservableObject {
         case .success:
             let now = Date()
             lastExportedAt = now
-            defaults.set(Double(now.epochMilliseconds), forKey: lastExportedKey)
+            defaults.set(Double(Int64((now.timeIntervalSince1970 * 1000).rounded())), forKey: lastExportedKey)
             confirmationMessage = "File cadangan berhasil disimpan."
             errorMessage = nil
         case .failure(let error):

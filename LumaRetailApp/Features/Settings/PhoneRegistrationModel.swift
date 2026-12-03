@@ -185,7 +185,7 @@ final class PhoneRegistrationModel: ObservableObject {
             ?? PhoneRegistrationStateSnapshot()
     }
 
-    private static func saveSnapshot(_ snapshot: PhoneRegistrationStateSnapshot, to url: URL?) {
+    private nonisolated static func saveSnapshot(_ snapshot: PhoneRegistrationStateSnapshot, to url: URL?) {
         guard let url else { return }
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
