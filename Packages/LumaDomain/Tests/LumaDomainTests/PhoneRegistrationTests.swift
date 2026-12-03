@@ -859,6 +859,190 @@ final class PhoneRegistrationTests: XCTestCase {
         )
         XCTAssertTrue(decoded.hasUnresolvedRevocation)
     }
+
+    func testConcurrentConsentAndWithdrawPersistMatchesFinalActorStateAndNeverResurrects() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("phone-persist-race-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tracker = PersistWriteTracker()
+        let slowDelay = SlowOnceSecretStore()
+
+        // First: prove delayed earlier persist cannot overwrite later withdrawal on disk.
+        let fileURL = dir.appendingPathComponent("state-delayed.json")
+        let transport = StubPhoneRegistrationTransport(simulatedOffline: false)
+        let coordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: slowDelay,
+            persistSnapshot: { snapshot in
+                let seq = tracker.recordEnter()
+                if seq == 1 {
+                    // Yield so a later task has every chance to race ahead if unserialized.
+                    try? await Task.sleep(nanoseconds: 30_000_000)
+                }
+                if let data = try? JSONEncoder().encode(snapshot) {
+                    try? data.write(to: fileURL, options: .atomic)
+                }
+                tracker.recordExit()
+            }
+        )
+
+        async let consentTask = coordinator.applyPreference(rawPhone: "0812-0000-0123", consented: true)
+        await Task.yield()
+        async let withdrawTask = coordinator.withdrawConsent()
+        _ = await (consentTask, withdrawTask)
+
+        XCTAssertEqual(tracker.peakActive(), 1, "persistSnapshot must never run concurrently")
+        let actorAfterDelayed = await coordinator.currentSnapshot()
+        let diskData = try Data(contentsOf: fileURL)
+        let reopenedAfterDelayed = try JSONDecoder().decode(PhoneRegistrationStateSnapshot.self, from: diskData)
+        XCTAssertEqual(reopenedAfterDelayed, actorAfterDelayed)
+        XCTAssertFalse(reopenedAfterDelayed.isConsented, "withdrawn state must not resurrect on disk")
+        XCTAssertEqual(reopenedAfterDelayed.status, .withdrawn)
+
+        // Second: multi-round stress matching concurrent applyPreference / withdrawConsent / flushIfNeeded.
+        for round in 0..<40 {
+            let roundURL = dir.appendingPathComponent("state-\(round).json")
+            tracker.reset()
+            let roundTransport = StubPhoneRegistrationTransport(simulatedOffline: round % 2 == 0)
+            let roundSecrets = SlowOnceSecretStore()
+            let c = PhoneRegistrationCoordinator(
+                transport: roundTransport,
+                secretStore: roundSecrets,
+                persistSnapshot: { snapshot in
+                    let order = tracker.recordEnter()
+                    if order == 1 {
+                        await Task.yield()
+                    }
+                    if let data = try? JSONEncoder().encode(snapshot) {
+                        try? data.write(to: roundURL, options: .atomic)
+                    }
+                    tracker.recordExit()
+                }
+            )
+            _ = await c.applyPreference(rawPhone: "0899-0000-\(String(format: "%04d", round))", consented: true)
+            async let p1 = c.applyPreference(rawPhone: "0811-0000-\(String(format: "%04d", round))", consented: true)
+            async let f1 = c.flushIfNeeded(ignoreBackoff: true)
+            await Task.yield()
+            async let w1 = c.withdrawConsent()
+            _ = await (p1, f1, w1)
+
+            XCTAssertEqual(tracker.peakActive(), 1, "overlapping persist in round \(round)")
+            let finalActor = await c.currentSnapshot()
+            let reopened = try JSONDecoder().decode(
+                PhoneRegistrationStateSnapshot.self,
+                from: Data(contentsOf: roundURL)
+            )
+            XCTAssertEqual(reopened, finalActor, "round \(round) file drifted from actor state")
+            if !finalActor.isConsented {
+                XCTAssertFalse(reopened.isConsented, "round \(round) consent resurrected on disk after withdraw")
+            }
+        }
+    }
+
+    func testFlushCompletionDoesNotOverwriteNewerSameRevisionPreferenceOrWithdrawalOnDisk() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("phone-flush-race-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fileURL = dir.appendingPathComponent("state-flush.json")
+        let transport = NC06TrackingTransport()
+        let secrets = InMemoryPhoneRegistrationSecretStore()
+        let tracker = PersistWriteTracker()
+        let coordinator = PhoneRegistrationCoordinator(
+            transport: transport,
+            secretStore: secrets,
+            persistSnapshot: { snapshot in
+                _ = tracker.recordEnter()
+                await Task.yield()
+                if let data = try? JSONEncoder().encode(snapshot) {
+                    try? data.write(to: fileURL, options: .atomic)
+                }
+                tracker.recordExit()
+            }
+        )
+
+        // Start consented upload; pause while network create is in flight, then withdraw on same number.
+        _ = await coordinator.applyPreference(rawPhone: "0812-0000-0999", consented: true)
+        await transport.setDeleteError(.transient("offline"))
+        let flushTask = Task { await coordinator.flushIfNeeded(ignoreBackoff: true) }
+        await transport.waitUntilCreatePaused()
+
+        _ = await coordinator.withdrawConsent()
+        await transport.resumeCreateSuccess()
+        _ = await flushTask.value
+
+        XCTAssertEqual(tracker.peakActive(), 1)
+        let finalActor = await coordinator.currentSnapshot()
+        let reopened = try JSONDecoder().decode(
+            PhoneRegistrationStateSnapshot.self,
+            from: Data(contentsOf: fileURL)
+        )
+        XCTAssertEqual(reopened, finalActor)
+        XCTAssertFalse(reopened.isConsented)
+        XCTAssertEqual(reopened.pendingAction, .delete)
+        XCTAssertEqual(reopened.status, .pendingWithdrawal)
+    }
+}
+
+private final class PersistWriteTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var active = 0
+    private var maxActive = 0
+    private var count = 0
+
+    func recordEnter() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        active += 1
+        maxActive = max(maxActive, active)
+        count += 1
+        return count
+    }
+
+    func recordExit() {
+        lock.lock()
+        defer { lock.unlock() }
+        active -= 1
+    }
+
+    func peakActive() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return maxActive
+    }
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        active = 0
+        maxActive = 0
+        count = 0
+    }
+}
+
+private actor SlowOnceSecretStore: PhoneRegistrationSecretStore {
+    private var storage: [String: String] = [:]
+    private var yieldedOnce = false
+
+    func saveSecret(_ value: String, forKey key: String) async {
+        if !yieldedOnce {
+            yieldedOnce = true
+            await Task.yield()
+        }
+        storage[key] = value
+    }
+
+    func loadSecret(forKey key: String) async -> String? {
+        storage[key]
+    }
+
+    func deleteSecret(forKey key: String) async {
+        await Task.yield()
+        storage.removeValue(forKey: key)
+    }
 }
 
 private actor NC06TrackingTransport: PhoneRegistrationTransport {
@@ -895,6 +1079,17 @@ private actor NC06TrackingTransport: PhoneRegistrationTransport {
         idempotencyMap[req.idempotencyKey] = (id: regID, cred: cred, nonce: req.registrationNonceSecret, phone: req.canonicalPhone)
         activeRegistrations[regID] = req.canonicalPhone
         createContinuation?.resume(throwing: PhoneRegistrationTransportError.transient("timeout ambigu"))
+        createContinuation = nil
+    }
+
+    func resumeCreateSuccess() {
+        let req = createRequests.last!
+        let regID = "reg-\(nextSequence)"
+        let cred = "cred-\(nextSequence)"
+        nextSequence += 1
+        idempotencyMap[req.idempotencyKey] = (id: regID, cred: cred, nonce: req.registrationNonceSecret, phone: req.canonicalPhone)
+        activeRegistrations[regID] = req.canonicalPhone
+        createContinuation?.resume(returning: PhoneCreateResponse(registrationID: regID, updateCredential: cred))
         createContinuation = nil
     }
 

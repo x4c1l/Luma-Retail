@@ -369,11 +369,89 @@ public actor PhoneRegistrationCoordinator {
     private let persistSnapshot: (@Sendable (PhoneRegistrationStateSnapshot) async -> Void)?
 
     private var isFlushing = false
+    private var isMutatingState = false
+    private var stateMutationWaiters: [CheckedContinuation<Void, Never>] = []
+    private var activePersistTask: Task<Void, Never>?
     private var createInFlightEpoch: Int?
     private var updateInFlightEpoch: Int?
     private var deleteInFlightEpoch: Int?
     private var reconcileInFlightEpoch: Int?
     private var restoreGeneration = 0
+
+    private struct FlushStepSnapshot: Sendable {
+        let action: PhoneRegistrationStateSnapshot.PendingAction
+        let attemptCount: Int
+        let pendingIdempotencyKey: String?
+        let pendingPhone: String?
+        let pendingRevision: Int?
+    }
+
+    private struct PreparedCreate: Sendable {
+        let phone: String
+        let meta: PhoneRegistrationConsentMetadata
+        let idempotencyKey: String
+        let nonce: String
+        let startedWithdrawalEpoch: Int
+        let startedRestoreGeneration: Int
+    }
+
+    private struct PreparedUpdate: Sendable {
+        let registrationID: String
+        let credential: String
+        let phone: String
+        let targetRevision: Int
+        let idempotencyKey: String
+        let startedWithdrawalEpoch: Int
+        let startedRestoreGeneration: Int
+    }
+
+    private struct PreparedReconcile: Sendable {
+        let phone: String
+        let meta: PhoneRegistrationConsentMetadata
+        let idempotencyKey: String
+        let nonce: String
+        let startedRestoreGeneration: Int
+    }
+
+    private struct PreparedDelete: Sendable {
+        let registrationID: String
+        let credential: String
+        let idempotencyKey: String
+        let startedRestoreGeneration: Int
+    }
+
+    private func withStateMutationLock<T: Sendable>(_ operation: () async -> T) async -> T {
+        if isMutatingState {
+            await withCheckedContinuation { continuation in
+                stateMutationWaiters.append(continuation)
+            }
+        }
+        isMutatingState = true
+        defer {
+            if !stateMutationWaiters.isEmpty {
+                let next = stateMutationWaiters.removeFirst()
+                next.resume()
+            } else {
+                isMutatingState = false
+            }
+        }
+        return await operation()
+    }
+
+    private func persistState() async {
+        guard let persistSnapshot else { return }
+        let snapshot = state
+        let previousPersist = activePersistTask
+        let task = Task.detached { [persistSnapshot, snapshot, previousPersist] in
+            _ = await previousPersist?.value
+            await persistSnapshot(snapshot)
+        }
+        activePersistTask = task
+        await task.value
+        if activePersistTask == task {
+            activePersistTask = nil
+        }
+    }
 
     public init(
         initialState: PhoneRegistrationStateSnapshot = PhoneRegistrationStateSnapshot(),
@@ -408,9 +486,19 @@ public actor PhoneRegistrationCoordinator {
         consented: Bool,
         now: Date = Date()
     ) async -> PhoneRegistrationStateSnapshot {
+        await withStateMutationLock {
+            await performApplyPreference(rawPhone: rawPhone, consented: consented, now: now)
+        }
+    }
+
+    private func performApplyPreference(
+        rawPhone: String?,
+        consented: Bool,
+        now: Date
+    ) async -> PhoneRegistrationStateSnapshot {
         let canonical = PhoneCanonicalizer.canonicalize(rawPhone)
         guard consented, let canonical else {
-            return await withdrawConsent(now: now)
+            return await performWithdrawConsent(now: now)
         }
 
         let newMeta = PhoneRegistrationConsentMetadata(
@@ -456,7 +544,7 @@ public actor PhoneRegistrationCoordinator {
             }
 
             state.status = .pendingUpload(attemptCount: state.attemptCount)
-            await persistSnapshot?(state)
+            await persistState()
             return state
         }
 
@@ -517,7 +605,7 @@ public actor PhoneRegistrationCoordinator {
             state.status = .pendingUpload(attemptCount: state.attemptCount)
         }
 
-        await persistSnapshot?(state)
+        await persistState()
         return state
     }
 
@@ -526,7 +614,13 @@ public actor PhoneRegistrationCoordinator {
     /// When the installation has never consented (`status == .localOnly`), stays `.localOnly` (NC-03).
     /// When revocation/DELETE is already queued, keeps the existing key, nonce, payload, and
     /// backoff schedule untouched even across repeated saves or re-consent cancellation (NC-05, NC-06).
-    public func withdrawConsent(now _: Date = Date()) async -> PhoneRegistrationStateSnapshot {
+    public func withdrawConsent(now: Date = Date()) async -> PhoneRegistrationStateSnapshot {
+        await withStateMutationLock {
+            await performWithdrawConsent(now: now)
+        }
+    }
+
+    private func performWithdrawConsent(now _: Date = Date()) async -> PhoneRegistrationStateSnapshot {
         let hasPendingOrBlockedRevocation =
             state.pendingAction == .delete
             || state.pendingAction == .reconcileCreateThenDelete
@@ -536,7 +630,7 @@ public actor PhoneRegistrationCoordinator {
 
         if hasPendingOrBlockedRevocation {
             if !state.isConsented && state.pendingAction != nil {
-                await persistSnapshot?(state)
+                await persistState()
                 return state
             }
             state.isConsented = false
@@ -563,7 +657,7 @@ public actor PhoneRegistrationCoordinator {
                 }
             }
             state.status = .pendingWithdrawal
-            await persistSnapshot?(state)
+            await persistState()
             return state
         }
 
@@ -580,7 +674,7 @@ public actor PhoneRegistrationCoordinator {
         state.attemptCount = 0
 
         guard hadPriorConsentOrQueue else {
-            await persistSnapshot?(state)
+            await persistState()
             return state
         }
 
@@ -613,26 +707,28 @@ public actor PhoneRegistrationCoordinator {
             state.status = .withdrawn
         }
 
-        await persistSnapshot?(state)
+        await persistState()
         return state
     }
 
     /// Clears installation registration queue and credentials after a `.lumabackup` restore
     /// so restored backups keep consent OFF until explicitly granted again (TR §6.4).
     public func resetForBackupRestore() async {
-        restoreGeneration += 1
-        let nextWithdrawalEpoch = state.withdrawalEpoch + 1
-        state = PhoneRegistrationStateSnapshot(
-            withdrawalEpoch: nextWithdrawalEpoch,
-            status: .localOnly
-        )
-        createInFlightEpoch = nil
-        updateInFlightEpoch = nil
-        deleteInFlightEpoch = nil
-        reconcileInFlightEpoch = nil
-        await secretStore.deleteSecret(forKey: Self.nonceSecretKey)
-        await secretStore.deleteSecret(forKey: Self.credentialSecretKey)
-        await persistSnapshot?(state)
+        await withStateMutationLock {
+            restoreGeneration += 1
+            let nextWithdrawalEpoch = state.withdrawalEpoch + 1
+            state = PhoneRegistrationStateSnapshot(
+                withdrawalEpoch: nextWithdrawalEpoch,
+                status: .localOnly
+            )
+            createInFlightEpoch = nil
+            updateInFlightEpoch = nil
+            deleteInFlightEpoch = nil
+            reconcileInFlightEpoch = nil
+            await secretStore.deleteSecret(forKey: Self.nonceSecretKey)
+            await secretStore.deleteSecret(forKey: Self.credentialSecretKey)
+            await persistState()
+        }
     }
 
     /// Processes queued work one active request at a time. Automatically chains any
@@ -643,29 +739,34 @@ public actor PhoneRegistrationCoordinator {
         ignoreBackoff: Bool = false
     ) async -> PhoneRegistrationStateSnapshot {
         guard !isFlushing else { return state }
-        guard state.pendingAction != nil else { return state }
+        let startStep: FlushStepSnapshot? = await withStateMutationLock {
+            guard !isFlushing else { return nil }
+            guard let action = state.pendingAction else { return nil }
 
-        let initialNowMs = Int64(now.timeIntervalSince1970 * 1000)
-        if !ignoreBackoff, let retryAt = state.nextRetryAtMs, initialNowMs < retryAt {
-            return state
+            let initialNowMs = Int64(now.timeIntervalSince1970 * 1000)
+            if !ignoreBackoff, let retryAt = state.nextRetryAtMs, initialNowMs < retryAt {
+                return nil
+            }
+
+            isFlushing = true
+            // Backoff gate has passed (or was bypassed): clear stale scheduled retry
+            // so the upcoming step runs; if a step fails transiently, `scheduleRetry`
+            // sets `nextRetryAtMs` again and exits this loop cleanly.
+            state.nextRetryAtMs = nil
+            return FlushStepSnapshot(
+                action: action,
+                attemptCount: state.attemptCount,
+                pendingIdempotencyKey: state.pendingIdempotencyKey,
+                pendingPhone: state.pendingPhone,
+                pendingRevision: state.pendingRevision
+            )
         }
-
-        isFlushing = true
+        guard var currentStep = startStep else { return state }
         defer { isFlushing = false }
 
-        // Backoff gate has passed (or was bypassed): clear stale scheduled retry
-        // so the upcoming step runs; if a step fails transiently, `scheduleRetry`
-        // sets `nextRetryAtMs` again and exits this loop cleanly.
-        state.nextRetryAtMs = nil
-
-        while let action = state.pendingAction {
+        while true {
             let stepNowMs = Int64(now.timeIntervalSince1970 * 1000)
-            let attemptsBefore = state.attemptCount
-            let keyBefore = state.pendingIdempotencyKey
-            let phoneBefore = state.pendingPhone
-            let revisionBefore = state.pendingRevision
-
-            switch action {
+            switch currentStep.action {
             case .create:
                 await performCreate(nowMs: stepNowMs)
             case .update:
@@ -676,437 +777,553 @@ public actor PhoneRegistrationCoordinator {
                 await performReconcileCreateThenDelete(nowMs: stepNowMs)
             }
 
-            await persistSnapshot?(state)
-
-            if state.nextRetryAtMs != nil {
-                break
+            let nextStep: FlushStepSnapshot? = await withStateMutationLock {
+                if state.nextRetryAtMs != nil {
+                    isFlushing = false
+                    return nil
+                }
+                let progressed =
+                    state.pendingAction != currentStep.action
+                    || state.pendingIdempotencyKey != currentStep.pendingIdempotencyKey
+                    || state.pendingPhone != currentStep.pendingPhone
+                    || state.pendingRevision != currentStep.pendingRevision
+                    || state.attemptCount != currentStep.attemptCount
+                guard progressed, let nextAction = state.pendingAction else {
+                    isFlushing = false
+                    return nil
+                }
+                return FlushStepSnapshot(
+                    action: nextAction,
+                    attemptCount: state.attemptCount,
+                    pendingIdempotencyKey: state.pendingIdempotencyKey,
+                    pendingPhone: state.pendingPhone,
+                    pendingRevision: state.pendingRevision
+                )
             }
-            let progressed =
-                state.pendingAction != action
-                || state.pendingIdempotencyKey != keyBefore
-                || state.pendingPhone != phoneBefore
-                || state.pendingRevision != revisionBefore
-                || state.attemptCount != attemptsBefore
-            if !progressed {
-                // Safety guard against non-progressing loops.
-                break
-            }
+            guard let nextStep else { break }
+            currentStep = nextStep
         }
 
         return state
     }
 
     private func performCreate(nowMs: Int64) async {
-        guard
-            state.isConsented,
-            let phone = state.pendingPhone ?? state.canonicalPhone,
-            let meta = state.pendingConsentMetadata ?? state.consentMetadata,
-            let idempotencyKey = state.pendingIdempotencyKey
-        else {
-            return
-        }
-        if state.pendingPhone == nil { state.pendingPhone = phone }
-        if state.pendingConsentMetadata == nil { state.pendingConsentMetadata = meta }
-
-        let nonce: String
-        if let existingNonce = await secretStore.loadSecret(forKey: Self.nonceSecretKey) {
-            nonce = existingNonce
-        } else {
-            nonce = UUID().uuidString
-            await secretStore.saveSecret(nonce, forKey: Self.nonceSecretKey)
-        }
-
-        let startedWithdrawalEpoch = state.withdrawalEpoch
-        createInFlightEpoch = startedWithdrawalEpoch
-        defer {
-            if createInFlightEpoch == startedWithdrawalEpoch {
-                createInFlightEpoch = nil
+        let prepared: PreparedCreate? = await withStateMutationLock {
+            guard
+                state.isConsented,
+                let phone = state.pendingPhone ?? state.canonicalPhone,
+                let meta = state.pendingConsentMetadata ?? state.consentMetadata,
+                let idempotencyKey = state.pendingIdempotencyKey
+            else {
+                return nil
             }
-        }
+            if state.pendingPhone == nil { state.pendingPhone = phone }
+            if state.pendingConsentMetadata == nil { state.pendingConsentMetadata = meta }
 
+            let startedRestoreGeneration = restoreGeneration
+            let nonce: String
+            if let existingNonce = await secretStore.loadSecret(forKey: Self.nonceSecretKey) {
+                guard restoreGeneration == startedRestoreGeneration else { return nil }
+                nonce = existingNonce
+            } else {
+                guard restoreGeneration == startedRestoreGeneration else { return nil }
+                nonce = UUID().uuidString
+                await secretStore.saveSecret(nonce, forKey: Self.nonceSecretKey)
+            }
+
+            let startedWithdrawalEpoch = state.withdrawalEpoch
+            createInFlightEpoch = startedWithdrawalEpoch
+            return PreparedCreate(
+                phone: phone,
+                meta: meta,
+                idempotencyKey: idempotencyKey,
+                nonce: nonce,
+                startedWithdrawalEpoch: startedWithdrawalEpoch,
+                startedRestoreGeneration: startedRestoreGeneration
+            )
+        }
+        guard let prepared else { return }
+
+        let outcome: Result<PhoneCreateResponse, Error>
         do {
             let response = try await transport.create(
                 PhoneCreateRequest(
-                    canonicalPhone: phone,
-                    consentPurposeVersion: meta.purposeVersion,
-                    consentedAtMs: meta.consentedAtMs,
-                    idempotencyKey: idempotencyKey,
-                    registrationNonceSecret: nonce
+                    canonicalPhone: prepared.phone,
+                    consentPurposeVersion: prepared.meta.purposeVersion,
+                    consentedAtMs: prepared.meta.consentedAtMs,
+                    idempotencyKey: prepared.idempotencyKey,
+                    registrationNonceSecret: prepared.nonce
                 )
             )
-            state.registrationID = response.registrationID
-            await secretStore.saveSecret(
-                response.updateCredential,
-                forKey: Self.credentialSecretKey
-            )
-            state.hasAmbiguousCreate = false
-            state.acknowledgedPhone = phone
-            state.revision = max(1, state.revision)
+            outcome = .success(response)
+        } catch {
+            outcome = .failure(error)
+        }
 
-            // Anti-resurrection invariant: if consent was withdrawn while create was
-            // in flight, transition straight to authenticated DELETE, never `.registered`.
-            if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
-                state.hasUnresolvedRevocation = true
-                state.pendingAction = .delete
+        await withStateMutationLock {
+            defer {
+                if restoreGeneration == prepared.startedRestoreGeneration,
+                   createInFlightEpoch == prepared.startedWithdrawalEpoch {
+                    createInFlightEpoch = nil
+                }
+            }
+            guard restoreGeneration == prepared.startedRestoreGeneration else { return }
+
+            switch outcome {
+            case .success(let response):
+                state.registrationID = response.registrationID
+                await secretStore.saveSecret(
+                    response.updateCredential,
+                    forKey: Self.credentialSecretKey
+                )
+                state.hasAmbiguousCreate = false
+                state.acknowledgedPhone = prepared.phone
+                state.revision = max(1, state.revision)
+
+                // Anti-resurrection invariant: if consent was withdrawn while create was
+                // in flight, transition straight to authenticated DELETE, never `.registered`.
+                if !state.isConsented || state.withdrawalEpoch != prepared.startedWithdrawalEpoch {
+                    state.hasUnresolvedRevocation = true
+                    state.pendingAction = .delete
+                    state.pendingPhone = nil
+                    state.pendingRevision = nil
+                    state.pendingConsentMetadata = nil
+                    state.pendingIdempotencyKey = UUID().uuidString
+                    state.nextRetryAtMs = nil
+                    state.attemptCount = 0
+                    state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
+                    await persistState()
+                    return
+                }
+
+                // NC-04: If owner saved a newer phone while create was in flight (or during retry),
+                // queue a monotonic revision-2 update immediately rather than dropping the edit.
+                if let desiredPhone = state.canonicalPhone, desiredPhone != prepared.phone {
+                    state.pendingAction = .update
+                    state.pendingPhone = desiredPhone
+                    state.pendingConsentMetadata = state.consentMetadata
+                    state.pendingRevision = state.revision + 1
+                    state.pendingIdempotencyKey = UUID().uuidString
+                    state.nextRetryAtMs = nil
+                    state.attemptCount = 0
+                    state.status = .pendingUpload(attemptCount: 0)
+                    await persistState()
+                    return
+                }
+
+                state.pendingAction = nil
                 state.pendingPhone = nil
                 state.pendingRevision = nil
                 state.pendingConsentMetadata = nil
-                state.pendingIdempotencyKey = UUID().uuidString
+                state.pendingIdempotencyKey = nil
                 state.nextRetryAtMs = nil
                 state.attemptCount = 0
-                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
-                return
-            }
-
-            // NC-04: If owner saved a newer phone while create was in flight (or during retry),
-            // queue a monotonic revision-2 update immediately rather than dropping the edit.
-            if let desiredPhone = state.canonicalPhone, desiredPhone != phone {
-                state.pendingAction = .update
-                state.pendingPhone = desiredPhone
-                state.pendingConsentMetadata = state.consentMetadata
-                state.pendingRevision = state.revision + 1
-                state.pendingIdempotencyKey = UUID().uuidString
-                state.nextRetryAtMs = nil
-                state.attemptCount = 0
-                state.status = .pendingUpload(attemptCount: 0)
-                return
-            }
-
-            state.pendingAction = nil
-            state.pendingPhone = nil
-            state.pendingRevision = nil
-            state.pendingConsentMetadata = nil
-            state.pendingIdempotencyKey = nil
-            state.nextRetryAtMs = nil
-            state.attemptCount = 0
-            state.status = .registered(revision: state.revision)
-        } catch let error as PhoneRegistrationTransportError {
-            let withdrawnInFlight = !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch
-            switch error {
-            case .transient:
+                state.status = .registered(revision: state.revision)
+            case .failure(let error as PhoneRegistrationTransportError):
+                let withdrawnInFlight = !state.isConsented || state.withdrawalEpoch != prepared.startedWithdrawalEpoch
+                switch error {
+                case .transient:
+                    state.hasAmbiguousCreate = true
+                    if withdrawnInFlight {
+                        state.hasUnresolvedRevocation = true
+                        state.pendingAction = .reconcileCreateThenDelete
+                        state.status = state.isConsented ? .pendingUpload(attemptCount: state.attemptCount) : .pendingWithdrawal
+                    }
+                    scheduleRetry(nowMs: nowMs)
+                case .terminal(let message):
+                    state.hasAmbiguousCreate = false
+                    if withdrawnInFlight {
+                        await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+                    } else {
+                        state.pendingAction = nil
+                        state.pendingPhone = nil
+                        state.pendingRevision = nil
+                        state.pendingConsentMetadata = nil
+                        state.pendingIdempotencyKey = nil
+                        state.nextRetryAtMs = nil
+                        state.status = .failedTerminal(message: message)
+                    }
+                case .notFound:
+                    if withdrawnInFlight {
+                        state.hasAmbiguousCreate = false
+                        await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+                    } else {
+                        scheduleRetry(nowMs: nowMs)
+                    }
+                }
+            case .failure:
                 state.hasAmbiguousCreate = true
-                if withdrawnInFlight {
+                if !state.isConsented || state.withdrawalEpoch != prepared.startedWithdrawalEpoch {
                     state.hasUnresolvedRevocation = true
                     state.pendingAction = .reconcileCreateThenDelete
                     state.status = state.isConsented ? .pendingUpload(attemptCount: state.attemptCount) : .pendingWithdrawal
                 }
                 scheduleRetry(nowMs: nowMs)
-            case .terminal(let message):
-                state.hasAmbiguousCreate = false
-                if withdrawnInFlight {
-                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
-                } else {
-                    state.pendingAction = nil
-                    state.pendingPhone = nil
-                    state.pendingRevision = nil
-                    state.pendingConsentMetadata = nil
-                    state.pendingIdempotencyKey = nil
-                    state.nextRetryAtMs = nil
-                    state.status = .failedTerminal(message: message)
-                }
-            case .notFound:
-                if withdrawnInFlight {
-                    state.hasAmbiguousCreate = false
-                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
-                } else {
-                    scheduleRetry(nowMs: nowMs)
-                }
             }
-        } catch {
-            state.hasAmbiguousCreate = true
-            if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
-                state.hasUnresolvedRevocation = true
-                state.pendingAction = .reconcileCreateThenDelete
-                state.status = state.isConsented ? .pendingUpload(attemptCount: state.attemptCount) : .pendingWithdrawal
-            }
-            scheduleRetry(nowMs: nowMs)
+
+            await persistState()
         }
     }
 
     private func performUpdate(nowMs: Int64) async {
-        guard state.isConsented, let registrationID = state.registrationID else {
-            return
-        }
-        guard
-            let phone = state.pendingPhone ?? state.canonicalPhone,
-            let idempotencyKey = state.pendingIdempotencyKey,
-            let credential = await secretStore.loadSecret(forKey: Self.credentialSecretKey)
-        else {
-            state.registrationID = nil
-            state.pendingAction = .create
-            state.pendingPhone = state.canonicalPhone
-            state.pendingConsentMetadata = state.consentMetadata
-            state.pendingRevision = nil
-            state.pendingIdempotencyKey = UUID().uuidString
-            state.nextRetryAtMs = nil
-            return
-        }
-
-        let targetRevision = state.pendingRevision ?? max(state.revision + 1, 2)
-        state.pendingPhone = phone
-        state.pendingRevision = targetRevision
-
-        let startedWithdrawalEpoch = state.withdrawalEpoch
-        updateInFlightEpoch = startedWithdrawalEpoch
-        defer {
-            if updateInFlightEpoch == startedWithdrawalEpoch {
-                updateInFlightEpoch = nil
+        let prepared: PreparedUpdate? = await withStateMutationLock {
+            guard state.isConsented, let registrationID = state.registrationID else {
+                return nil
             }
-        }
+            let startedRestoreGeneration = restoreGeneration
+            guard
+                let phone = state.pendingPhone ?? state.canonicalPhone,
+                let idempotencyKey = state.pendingIdempotencyKey,
+                let credential = await secretStore.loadSecret(forKey: Self.credentialSecretKey)
+            else {
+                if restoreGeneration == startedRestoreGeneration {
+                    state.registrationID = nil
+                    state.pendingAction = .create
+                    state.pendingPhone = state.canonicalPhone
+                    state.pendingConsentMetadata = state.consentMetadata
+                    state.pendingRevision = nil
+                    state.pendingIdempotencyKey = UUID().uuidString
+                    state.nextRetryAtMs = nil
+                    await persistState()
+                }
+                return nil
+            }
 
+            let targetRevision = state.pendingRevision ?? max(state.revision + 1, 2)
+            state.pendingPhone = phone
+            state.pendingRevision = targetRevision
+
+            let startedWithdrawalEpoch = state.withdrawalEpoch
+            updateInFlightEpoch = startedWithdrawalEpoch
+            return PreparedUpdate(
+                registrationID: registrationID,
+                credential: credential,
+                phone: phone,
+                targetRevision: targetRevision,
+                idempotencyKey: idempotencyKey,
+                startedWithdrawalEpoch: startedWithdrawalEpoch,
+                startedRestoreGeneration: startedRestoreGeneration
+            )
+        }
+        guard let prepared else { return }
+
+        let outcome: Error?
         do {
             try await transport.update(
                 PhoneUpdateRequest(
-                    registrationID: registrationID,
-                    updateCredential: credential,
-                    canonicalPhone: phone,
-                    revision: targetRevision,
-                    idempotencyKey: idempotencyKey
+                    registrationID: prepared.registrationID,
+                    updateCredential: prepared.credential,
+                    canonicalPhone: prepared.phone,
+                    revision: prepared.targetRevision,
+                    idempotencyKey: prepared.idempotencyKey
                 )
             )
-            state.acknowledgedPhone = phone
-            state.revision = max(state.revision, targetRevision)
+            outcome = nil
+        } catch {
+            outcome = error
+        }
 
-            // Delayed update response must never resurrect a revoked registration.
-            if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
-                state.hasUnresolvedRevocation = true
-                state.pendingAction = .delete
-                state.pendingPhone = nil
-                state.pendingRevision = nil
-                state.pendingConsentMetadata = nil
-                state.pendingIdempotencyKey = UUID().uuidString
-                state.nextRetryAtMs = nil
-                state.attemptCount = 0
-                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
-                return
+        await withStateMutationLock {
+            defer {
+                if restoreGeneration == prepared.startedRestoreGeneration,
+                   updateInFlightEpoch == prepared.startedWithdrawalEpoch {
+                    updateInFlightEpoch = nil
+                }
             }
+            guard restoreGeneration == prepared.startedRestoreGeneration else { return }
 
-            // NC-04: If owner edited the number again while this update was in flight,
-            // enqueue a follow-up update at monotonic revision + 1 without reporting `.registered`.
-            if let desiredPhone = state.canonicalPhone, desiredPhone != phone {
-                state.pendingAction = .update
-                state.pendingPhone = desiredPhone
-                state.pendingConsentMetadata = state.consentMetadata
-                state.pendingRevision = state.revision + 1
-                state.pendingIdempotencyKey = UUID().uuidString
-                state.nextRetryAtMs = nil
-                state.attemptCount = 0
-                state.status = .pendingUpload(attemptCount: 0)
-                return
-            }
+            if outcome == nil {
+                state.acknowledgedPhone = prepared.phone
+                state.revision = max(state.revision, prepared.targetRevision)
 
-            state.pendingAction = nil
-            state.pendingPhone = nil
-            state.pendingRevision = nil
-            state.pendingConsentMetadata = nil
-            state.pendingIdempotencyKey = nil
-            state.nextRetryAtMs = nil
-            state.attemptCount = 0
-            state.status = .registered(revision: state.revision)
-        } catch let error as PhoneRegistrationTransportError {
-            let withdrawnInFlight = !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch
-            if withdrawnInFlight {
-                if case .notFound = error {
-                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+                // Delayed update response must never resurrect a revoked registration.
+                if !state.isConsented || state.withdrawalEpoch != prepared.startedWithdrawalEpoch {
+                    state.hasUnresolvedRevocation = true
+                    state.pendingAction = .delete
+                    state.pendingPhone = nil
+                    state.pendingRevision = nil
+                    state.pendingConsentMetadata = nil
+                    state.pendingIdempotencyKey = UUID().uuidString
+                    state.nextRetryAtMs = nil
+                    state.attemptCount = 0
+                    state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
+                    await persistState()
                     return
                 }
-                state.hasUnresolvedRevocation = true
-                state.pendingAction = .delete
-                state.pendingPhone = nil
-                state.pendingRevision = nil
-                state.pendingConsentMetadata = nil
-                if state.pendingIdempotencyKey == nil || state.pendingIdempotencyKey == idempotencyKey {
-                    state.pendingIdempotencyKey = UUID().uuidString
-                }
-                state.nextRetryAtMs = nil
-                state.attemptCount = 0
-                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
-                return
-            }
-            switch error {
-            case .transient:
-                promoteEditedUpdateIfSuperseded(sentPhone: phone, sentRevision: targetRevision)
-                scheduleRetry(nowMs: nowMs)
-            case .terminal(let message):
-                // If the failed update was for a stale number and the owner already supplied a newer
-                // number (not a credential error), allow the newer number to try cleanly; otherwise
-                // wait in failedTerminal without silent infinite retries.
-                if let desiredPhone = state.canonicalPhone,
-                   desiredPhone != phone,
-                   !message.localizedCaseInsensitiveContains("kredensial") {
+
+                // NC-04: If owner edited the number again while this update was in flight,
+                // enqueue a follow-up update at monotonic revision + 1 without reporting `.registered`.
+                if let desiredPhone = state.canonicalPhone, desiredPhone != prepared.phone {
                     state.pendingAction = .update
                     state.pendingPhone = desiredPhone
                     state.pendingConsentMetadata = state.consentMetadata
-                    state.pendingRevision = max(state.revision + 1, targetRevision + 1)
+                    state.pendingRevision = state.revision + 1
                     state.pendingIdempotencyKey = UUID().uuidString
                     state.nextRetryAtMs = nil
                     state.attemptCount = 0
                     state.status = .pendingUpload(attemptCount: 0)
-                } else {
-                    state.pendingAction = nil
+                    await persistState()
+                    return
+                }
+
+                state.pendingAction = nil
+                state.pendingPhone = nil
+                state.pendingRevision = nil
+                state.pendingConsentMetadata = nil
+                state.pendingIdempotencyKey = nil
+                state.nextRetryAtMs = nil
+                state.attemptCount = 0
+                state.status = .registered(revision: state.revision)
+            } else if let error = outcome as? PhoneRegistrationTransportError {
+                let withdrawnInFlight = !state.isConsented || state.withdrawalEpoch != prepared.startedWithdrawalEpoch
+                if withdrawnInFlight {
+                    if case .notFound = error {
+                        await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+                        await persistState()
+                        return
+                    }
+                    state.hasUnresolvedRevocation = true
+                    state.pendingAction = .delete
                     state.pendingPhone = nil
                     state.pendingRevision = nil
                     state.pendingConsentMetadata = nil
-                    state.pendingIdempotencyKey = nil
+                    if state.pendingIdempotencyKey == nil || state.pendingIdempotencyKey == prepared.idempotencyKey {
+                        state.pendingIdempotencyKey = UUID().uuidString
+                    }
                     state.nextRetryAtMs = nil
-                    state.status = .failedTerminal(message: message)
+                    state.attemptCount = 0
+                    state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
+                    await persistState()
+                    return
                 }
-            case .notFound:
-                // Remote registration gone: reset ID so next consented flush re-creates latest number.
-                state.registrationID = nil
-                state.acknowledgedPhone = nil
-                state.pendingAction = .create
-                state.pendingPhone = state.canonicalPhone
-                state.pendingConsentMetadata = state.consentMetadata
-                state.pendingRevision = nil
-                state.pendingIdempotencyKey = UUID().uuidString
-                scheduleRetry(nowMs: nowMs)
+                switch error {
+                case .transient:
+                    promoteEditedUpdateIfSuperseded(sentPhone: prepared.phone, sentRevision: prepared.targetRevision)
+                    scheduleRetry(nowMs: nowMs)
+                case .terminal(let message):
+                    // If the failed update was for a stale number and the owner already supplied a newer
+                    // number (not a credential error), allow the newer number to try cleanly; otherwise
+                    // wait in failedTerminal without silent infinite retries.
+                    if let desiredPhone = state.canonicalPhone,
+                       desiredPhone != prepared.phone,
+                       !message.localizedCaseInsensitiveContains("kredensial") {
+                        state.pendingAction = .update
+                        state.pendingPhone = desiredPhone
+                        state.pendingConsentMetadata = state.consentMetadata
+                        state.pendingRevision = max(state.revision + 1, prepared.targetRevision + 1)
+                        state.pendingIdempotencyKey = UUID().uuidString
+                        state.nextRetryAtMs = nil
+                        state.attemptCount = 0
+                        state.status = .pendingUpload(attemptCount: 0)
+                    } else {
+                        state.pendingAction = nil
+                        state.pendingPhone = nil
+                        state.pendingRevision = nil
+                        state.pendingConsentMetadata = nil
+                        state.pendingIdempotencyKey = nil
+                        state.nextRetryAtMs = nil
+                        state.status = .failedTerminal(message: message)
+                    }
+                case .notFound:
+                    // Remote registration gone: reset ID so next consented flush re-creates latest number.
+                    state.registrationID = nil
+                    state.acknowledgedPhone = nil
+                    state.pendingAction = .create
+                    state.pendingPhone = state.canonicalPhone
+                    state.pendingConsentMetadata = state.consentMetadata
+                    state.pendingRevision = nil
+                    state.pendingIdempotencyKey = UUID().uuidString
+                    scheduleRetry(nowMs: nowMs)
+                }
+            } else {
+                if !state.isConsented || state.withdrawalEpoch != prepared.startedWithdrawalEpoch {
+                    state.hasUnresolvedRevocation = true
+                    state.pendingAction = .delete
+                    state.pendingPhone = nil
+                    state.pendingRevision = nil
+                    state.pendingConsentMetadata = nil
+                    if state.pendingIdempotencyKey == nil || state.pendingIdempotencyKey == prepared.idempotencyKey {
+                        state.pendingIdempotencyKey = UUID().uuidString
+                    }
+                    state.nextRetryAtMs = nil
+                    state.attemptCount = 0
+                    state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
+                } else {
+                    promoteEditedUpdateIfSuperseded(sentPhone: prepared.phone, sentRevision: prepared.targetRevision)
+                    scheduleRetry(nowMs: nowMs)
+                }
             }
+
+            await persistState()
+        }
+    }
+
+    private func performReconcileCreateThenDelete(nowMs: Int64) async {
+        let prepared: PreparedReconcile? = await withStateMutationLock {
+            let startedRestoreGeneration = restoreGeneration
+            guard
+                let phone = state.pendingPhone ?? state.canonicalPhone,
+                let meta = state.pendingConsentMetadata ?? state.consentMetadata,
+                let idempotencyKey = state.pendingIdempotencyKey,
+                let nonce = await secretStore.loadSecret(forKey: Self.nonceSecretKey)
+            else {
+                if restoreGeneration == startedRestoreGeneration {
+                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+                    await persistState()
+                }
+                return nil
+            }
+
+            reconcileInFlightEpoch = startedRestoreGeneration
+            return PreparedReconcile(
+                phone: phone,
+                meta: meta,
+                idempotencyKey: idempotencyKey,
+                nonce: nonce,
+                startedRestoreGeneration: startedRestoreGeneration
+            )
+        }
+        guard let prepared else { return }
+
+        let outcome: Result<PhoneCreateResponse, Error>
+        do {
+            let response = try await transport.create(
+                PhoneCreateRequest(
+                    canonicalPhone: prepared.phone,
+                    consentPurposeVersion: prepared.meta.purposeVersion,
+                    consentedAtMs: prepared.meta.consentedAtMs,
+                    idempotencyKey: prepared.idempotencyKey,
+                    registrationNonceSecret: prepared.nonce
+                )
+            )
+            outcome = .success(response)
         } catch {
-            if !state.isConsented || state.withdrawalEpoch != startedWithdrawalEpoch {
+            outcome = .failure(error)
+        }
+
+        await withStateMutationLock {
+            defer {
+                if reconcileInFlightEpoch == prepared.startedRestoreGeneration {
+                    reconcileInFlightEpoch = nil
+                }
+            }
+            guard restoreGeneration == prepared.startedRestoreGeneration else { return }
+
+            switch outcome {
+            case .success(let response):
+                state.registrationID = response.registrationID
+                await secretStore.saveSecret(
+                    response.updateCredential,
+                    forKey: Self.credentialSecretKey
+                )
+                state.hasAmbiguousCreate = false
                 state.hasUnresolvedRevocation = true
                 state.pendingAction = .delete
                 state.pendingPhone = nil
                 state.pendingRevision = nil
                 state.pendingConsentMetadata = nil
-                if state.pendingIdempotencyKey == nil || state.pendingIdempotencyKey == idempotencyKey {
-                    state.pendingIdempotencyKey = UUID().uuidString
-                }
-                state.nextRetryAtMs = nil
+                state.pendingIdempotencyKey = UUID().uuidString
                 state.attemptCount = 0
-                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
-            } else {
-                promoteEditedUpdateIfSuperseded(sentPhone: phone, sentRevision: targetRevision)
-                scheduleRetry(nowMs: nowMs)
-            }
-        }
-    }
-
-    private func performReconcileCreateThenDelete(nowMs: Int64) async {
-        let startedRestoreGeneration = restoreGeneration
-        guard
-            let phone = state.pendingPhone ?? state.canonicalPhone,
-            let meta = state.pendingConsentMetadata ?? state.consentMetadata,
-            let idempotencyKey = state.pendingIdempotencyKey,
-            let nonce = await secretStore.loadSecret(forKey: Self.nonceSecretKey)
-        else {
-            if restoreGeneration == startedRestoreGeneration {
-                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
-            }
-            return
-        }
-
-        reconcileInFlightEpoch = startedRestoreGeneration
-        defer {
-            if reconcileInFlightEpoch == startedRestoreGeneration {
-                reconcileInFlightEpoch = nil
-            }
-        }
-
-        do {
-            let response = try await transport.create(
-                PhoneCreateRequest(
-                    canonicalPhone: phone,
-                    consentPurposeVersion: meta.purposeVersion,
-                    consentedAtMs: meta.consentedAtMs,
-                    idempotencyKey: idempotencyKey,
-                    registrationNonceSecret: nonce
-                )
-            )
-            state.registrationID = response.registrationID
-            await secretStore.saveSecret(
-                response.updateCredential,
-                forKey: Self.credentialSecretKey
-            )
-            state.hasAmbiguousCreate = false
-            state.hasUnresolvedRevocation = true
-            state.pendingAction = .delete
-            state.pendingPhone = nil
-            state.pendingRevision = nil
-            state.pendingConsentMetadata = nil
-            state.pendingIdempotencyKey = UUID().uuidString
-            state.attemptCount = 0
-            state.nextRetryAtMs = nil
-            state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
-        } catch let error as PhoneRegistrationTransportError {
-            guard restoreGeneration == startedRestoreGeneration else { return }
-            switch error {
-            case .transient:
-                scheduleRetry(nowMs: nowMs)
-            case .notFound:
-                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
-            case .terminal(let message):
-                // Do not bypass ambiguous registration cleanup on a terminal reconcile error.
-                state.hasAmbiguousCreate = true
-                state.hasUnresolvedRevocation = true
-                state.pendingAction = nil
                 state.nextRetryAtMs = nil
-                state.status = .failedTerminal(message: message)
+                state.status = state.isConsented ? .pendingUpload(attemptCount: 0) : .pendingWithdrawal
+            case .failure(let error as PhoneRegistrationTransportError):
+                switch error {
+                case .transient:
+                    scheduleRetry(nowMs: nowMs)
+                case .notFound:
+                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+                case .terminal(let message):
+                    // Do not bypass ambiguous registration cleanup on a terminal reconcile error.
+                    state.hasAmbiguousCreate = true
+                    state.hasUnresolvedRevocation = true
+                    state.pendingAction = nil
+                    state.nextRetryAtMs = nil
+                    state.status = .failedTerminal(message: message)
+                }
+            case .failure:
+                scheduleRetry(nowMs: nowMs)
             }
-        } catch {
-            guard restoreGeneration == startedRestoreGeneration else { return }
-            scheduleRetry(nowMs: nowMs)
+
+            await persistState()
         }
     }
 
     private func performDelete(nowMs: Int64) async {
-        let startedRestoreGeneration = restoreGeneration
-        guard
-            let registrationID = state.registrationID,
-            let credential = await secretStore.loadSecret(forKey: Self.credentialSecretKey)
-        else {
-            if restoreGeneration == startedRestoreGeneration {
-                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+        let prepared: PreparedDelete? = await withStateMutationLock {
+            let startedRestoreGeneration = restoreGeneration
+            guard
+                let registrationID = state.registrationID,
+                let credential = await secretStore.loadSecret(forKey: Self.credentialSecretKey)
+            else {
+                if restoreGeneration == startedRestoreGeneration {
+                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+                    await persistState()
+                }
+                return nil
             }
-            return
+
+            let key = state.pendingIdempotencyKey ?? UUID().uuidString
+            state.pendingIdempotencyKey = key
+            deleteInFlightEpoch = startedRestoreGeneration
+            return PreparedDelete(
+                registrationID: registrationID,
+                credential: credential,
+                idempotencyKey: key,
+                startedRestoreGeneration: startedRestoreGeneration
+            )
         }
+        guard let prepared else { return }
 
-        let key = state.pendingIdempotencyKey ?? UUID().uuidString
-        state.pendingIdempotencyKey = key
-
-        deleteInFlightEpoch = startedRestoreGeneration
-        defer {
-            if deleteInFlightEpoch == startedRestoreGeneration {
-                deleteInFlightEpoch = nil
-            }
-        }
-
+        let outcome: Error?
         do {
             try await transport.delete(
                 PhoneDeleteRequest(
-                    registrationID: registrationID,
-                    updateCredential: credential,
-                    idempotencyKey: key
+                    registrationID: prepared.registrationID,
+                    updateCredential: prepared.credential,
+                    idempotencyKey: prepared.idempotencyKey
                 )
             )
-            if restoreGeneration == startedRestoreGeneration {
-                await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+            outcome = nil
+        } catch {
+            outcome = error
+        }
+
+        await withStateMutationLock {
+            defer {
+                if deleteInFlightEpoch == prepared.startedRestoreGeneration {
+                    deleteInFlightEpoch = nil
+                }
             }
-        } catch let error as PhoneRegistrationTransportError {
-            guard restoreGeneration == startedRestoreGeneration else { return }
-            switch error {
-            case .notFound:
+            guard restoreGeneration == prepared.startedRestoreGeneration else { return }
+
+            if outcome == nil {
                 await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
-            case .transient:
+            } else if let error = outcome as? PhoneRegistrationTransportError {
+                switch error {
+                case .notFound:
+                    await finalizeDeletionAndContinueIfConsented(nowMs: nowMs)
+                case .transient:
+                    scheduleRetry(nowMs: nowMs)
+                    if !state.isConsented {
+                        state.status = .pendingWithdrawal
+                    }
+                case .terminal(let message):
+                    state.hasUnresolvedRevocation = true
+                    state.pendingAction = nil
+                    state.pendingPhone = nil
+                    state.pendingRevision = nil
+                    state.pendingConsentMetadata = nil
+                    state.nextRetryAtMs = nil
+                    state.status = .failedTerminal(message: message)
+                }
+            } else {
                 scheduleRetry(nowMs: nowMs)
                 if !state.isConsented {
                     state.status = .pendingWithdrawal
                 }
-            case .terminal(let message):
-                state.hasUnresolvedRevocation = true
-                state.pendingAction = nil
-                state.pendingPhone = nil
-                state.pendingRevision = nil
-                state.pendingConsentMetadata = nil
-                state.nextRetryAtMs = nil
-                state.status = .failedTerminal(message: message)
             }
-        } catch {
-            guard restoreGeneration == startedRestoreGeneration else { return }
-            scheduleRetry(nowMs: nowMs)
-            if !state.isConsented {
-                state.status = .pendingWithdrawal
-            }
+
+            await persistState()
         }
     }
 
