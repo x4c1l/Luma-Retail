@@ -59,12 +59,16 @@ enum LumaTheme {
 
     // MARK: - Typography (Dynamic Type)
 
+    static let headlineLGBaseSize: CGFloat = 24
+    static let bodyLGBaseSize: CGFloat = 16
+
     static let displayLG = Font.largeTitle.weight(.bold)
     static let displayLGMobile = Font.title.weight(.bold)
     static let headlineLG = Font.title2.weight(.bold)
     static let headlineMD = Font.title3.weight(.semibold)
     static let titleMD = Font.headline
-    static let bodyLG = Font.body
+    /// `Font.callout` renders at 16 pt Regular at default Dynamic Type (`Large`) and scales natively.
+    static let bodyLG = Font.callout
     static let bodyMD = Font.subheadline
     static let labelLG = Font.subheadline.weight(.semibold)
     static let labelMD = Font.footnote.weight(.semibold)
@@ -82,8 +86,22 @@ enum LumaTheme {
 
     static let screenTitle = Font.title.weight(.bold)
     static let sectionTitle = Font.title3.weight(.semibold)
-    static let body = bodyLG
+    static let body = Font.body
     static let helper = bodyMD
+}
+
+private struct ScaledSystemFontModifier: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let weight: Font.Weight
+
+    init(size: CGFloat, weight: Font.Weight, relativeTo textStyle: Font.TextStyle) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
+        self.weight = weight
+    }
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size, weight: weight))
+    }
 }
 
 // MARK: - Reusable Glacier Blue Button & Card Styles
@@ -135,6 +153,17 @@ struct GlacierSecondaryPillButtonStyle: ButtonStyle {
 }
 
 extension View {
+    /// Applies Stitch `headline-lg` (24 pt bold at default size) with Dynamic Type scaling.
+    func lumaHeadlineLG() -> some View {
+        modifier(
+            ScaledSystemFontModifier(
+                size: LumaTheme.headlineLGBaseSize,
+                weight: .bold,
+                relativeTo: .title2
+            )
+        )
+    }
+
     func glacierCard(
         background: Color = LumaTheme.surface,
         borderColor: Color = LumaTheme.outlineVariant,

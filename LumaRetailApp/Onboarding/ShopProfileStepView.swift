@@ -128,17 +128,17 @@ struct ShopProfileStepView: View {
                 session.returnToWelcome()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(LumaTheme.navyInk)
                     .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
-                    .background(LumaTheme.background.opacity(0.65), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Kembali ke Welcome")
             .accessibilityIdentifier("shop-back")
 
             Text("Profil toko")
-                .font(LumaTheme.headlineLG)
+                .lumaHeadlineLG()
                 .foregroundStyle(LumaTheme.navyInk)
                 .accessibilityAddTraits(.isHeader)
 
@@ -149,18 +149,20 @@ struct ShopProfileStepView: View {
     private var consentCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: $session.draft.phoneConsent) {
-                Text("Simpan nomor Toko")
-                    .font(LumaTheme.labelLG)
-                    .foregroundStyle(LumaTheme.navyInk)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Simpan nomor Toko")
+                        .font(LumaTheme.labelLG)
+                        .foregroundStyle(LumaTheme.navyInk)
+
+                    Text(PhoneRegistrationConsentMetadata.approvedPurposeSummary)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .tint(LumaTheme.glacierActive)
             .accessibilityLabel("Persetujuan pengiriman nomor toko")
             .accessibilityIdentifier("shop-phone-consent")
-
-            Text(PhoneRegistrationConsentMetadata.approvedPurposeSummary)
-                .font(LumaTheme.labelSM)
-                .foregroundStyle(LumaTheme.onSurfaceVariant)
-                .fixedSize(horizontal: false, vertical: true)
 
             if session.draft.phoneConsent && (session.draft.phone ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Label(

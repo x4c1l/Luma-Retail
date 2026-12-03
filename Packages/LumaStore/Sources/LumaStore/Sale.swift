@@ -222,6 +222,9 @@ public struct SaleSummary: Equatable, Sendable, Identifiable {
     /// `nil` only for a zero-total sale.
     public var method: PaymentMethod?
     public var status: SaleStatus
+    /// Short real-line summary for recent activity rows (e.g. `Mi Goreng, Beras 0,5 kg`),
+    /// loaded from `sale_line` snapshots. `nil` when constructed without line context.
+    public var itemSummary: String?
 
     public init(
         id: UUID,
@@ -229,7 +232,8 @@ public struct SaleSummary: Equatable, Sendable, Identifiable {
         occurredAt: Date,
         total: Money,
         method: PaymentMethod?,
-        status: SaleStatus
+        status: SaleStatus,
+        itemSummary: String? = nil
     ) {
         self.id = id
         self.reference = reference
@@ -237,6 +241,7 @@ public struct SaleSummary: Equatable, Sendable, Identifiable {
         self.total = total
         self.method = method
         self.status = status
+        self.itemSummary = itemSummary
     }
 }
 

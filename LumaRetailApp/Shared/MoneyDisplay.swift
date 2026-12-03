@@ -11,6 +11,10 @@ enum MoneyDisplay {
         MoneyText.rupiah(money)
     }
 
+    static func compactRupiah(_ money: Money) -> String {
+        MoneyText.compactRupiah(money)
+    }
+
     static func grouped(_ value: Int) -> String {
         MoneyText.grouped(value)
     }

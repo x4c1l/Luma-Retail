@@ -29,4 +29,32 @@ public enum MoneyText {
         guard text.hasPrefix("-") else { return "Rp" + text }
         return "-Rp" + text.dropFirst()
     }
+
+    /// Compact rupiah text for small dashboard stat boxes (`Rp192rb`, `Rp92,5rb`),
+    /// falling back to full rupiah under Rp1.000 and rounding to 0,1rb/0,1jt
+    /// with trailing zero trimmed when needed.
+    public static func compactRupiah(_ money: Money) -> String {
+        let raw = money.rupiah
+        let sign = raw < 0 ? "-" : ""
+        let absValue = raw < 0 ? -raw : raw
+        if absValue < 1_000 {
+            return sign + "Rp" + grouped(Int(absValue))
+        }
+        if absValue < 1_000_000 {
+            let tenths = (absValue + 50) / 100
+            let whole = tenths / 10
+            let frac = tenths % 10
+            if frac == 0 {
+                return "\(sign)Rp\(grouped(Int(whole)))rb"
+            }
+            return "\(sign)Rp\(grouped(Int(whole))),\(frac)rb"
+        }
+        let tenths = (absValue + 50_000) / 100_000
+        let whole = tenths / 10
+        let frac = tenths % 10
+        if frac == 0 {
+            return "\(sign)Rp\(grouped(Int(whole)))jt"
+        }
+        return "\(sign)Rp\(grouped(Int(whole))),\(frac)jt"
+    }
 }

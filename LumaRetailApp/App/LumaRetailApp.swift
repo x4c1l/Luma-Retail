@@ -91,7 +91,8 @@ struct RootView: View {
                         shopProfile: shopProfile,
                         receiptTemplate: receiptTemplate,
                         printerManager: printerManager,
-                        backupRestore: backupRestore
+                        backupRestore: backupRestore,
+                        timeZoneIdentifier: session.shop?.timeZoneIdentifier
                     )
                 } else {
                     StorageFailureView(message: "Penyimpanan lokal tidak tersedia.")

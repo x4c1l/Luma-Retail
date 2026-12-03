@@ -78,6 +78,72 @@ enum ProductFormat {
         )
     }
 
+    /// Formats transaction time as `HH:mm` with colon separator (`10:42`) in the
+    /// specified or current time zone, matching Stitch D04/D20 activity rows.
+    static func hourMinute(_ date: Date, timeZoneIdentifier: String? = nil) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .current
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    /// Formats `yyyy-MM-dd` deterministically as `Kam, 03 Des 2026` matching Stitch D04 hero date.
+    static func heroDayText(_ businessDate: String) -> String {
+        let parts = businessDate.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]),
+              (1...12).contains(month),
+              (1...31).contains(day) else {
+            return businessDate
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let components = DateComponents(year: year, month: month, day: day)
+        let months = [
+            "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+            "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
+        ]
+        let weekdays = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"]
+        let dayPadded = String(format: "%02d", day)
+        let baseDate = "\(dayPadded) \(months[month - 1]) \(parts[0])"
+        guard let date = calendar.date(from: components) else {
+            return baseDate
+        }
+        let weekdayIndex = calendar.component(.weekday, from: date) - 1
+        guard weekdays.indices.contains(weekdayIndex) else {
+            return baseDate
+        }
+        return "\(weekdays[weekdayIndex]), \(baseDate)"
+    }
+
+    /// Contextual SF Symbol for warung products in D05 alerts with `shippingbox.fill` fallback.
+    static func symbolName(forProductNamed name: String, unit: String) -> String {
+        let haystack = "\(name) \(unit)".lowercased()
+        if haystack.contains("minyak") || haystack.contains("air ") || haystack == "air" || haystack.contains("susu") || haystack.contains("kecap") || haystack.contains("sirup") || haystack.contains("saos") || haystack.contains("saus") || haystack.contains("botol") || haystack.contains("liter") || haystack.contains("galon") {
+            return "drop.fill"
+        }
+        if haystack.contains("kopi") || haystack.contains("teh") || haystack.contains("coklat") {
+            return "cup.and.saucer.fill"
+        }
+        if haystack.contains("gas") || haystack.contains("lpg") || haystack.contains("tabung") || haystack.contains("korek") {
+            return "flame.fill"
+        }
+        if haystack.contains("sabun") || haystack.contains("deterjen") || haystack.contains("shampo") || haystack.contains("sampo") || haystack.contains("cuci") {
+            return "sparkles"
+        }
+        if haystack.contains("obat") || haystack.contains("vitamin") || haystack.contains("paracetamol") {
+            return "pills.fill"
+        }
+        if haystack.contains("telur") || haystack.contains("beras") || haystack.contains("gula") || haystack.contains("mie") || haystack.contains("mi ") || haystack.contains("tepung") || haystack.contains("roti") || haystack.contains("garam") {
+            return "basket.fill"
+        }
+        return "shippingbox.fill"
+    }
+
     /// One-line helper for a movement row: supplier, reason or the posted
     /// source, whichever exists.
     static func movementNote(_ movement: StockMovement) -> String? {

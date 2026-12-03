@@ -116,6 +116,7 @@ final class ReceiptTests: XCTestCase {
         XCTAssertEqual(summary.total, Money(rupiah: 50_000))
         XCTAssertEqual(summary.method, .cash)
         XCTAssertEqual(summary.status, .paid)
+        XCTAssertEqual(summary.itemSummary, "Kopi Bubuk 2 bungkus")
         await store.close()
         _ = database
     }
@@ -173,6 +174,40 @@ final class ReceiptTests: XCTestCase {
 
         let two = try await store.recentSales(limit: 2)
         XCTAssertEqual(two.map(\.reference), [references[2], references[1]])
+        await store.close()
+        _ = database
+    }
+
+    func testRecentSalesSummarizesMultipleLineItemsFromSaleLines() async throws {
+        let (database, store, _, _) = try await makeStoreWithCart()
+        let sugar = try await store.createProduct(
+            ProductDraft(
+                name: "Gula Pasir",
+                baseUnitLabel: "kg",
+                baseIncrement: Quantity(thousandths: 500),
+                sellingPriceRupiah: 10_000
+            )
+        )
+        let tea = try await store.createProduct(
+            ProductDraft(
+                name: "Teh Celup",
+                baseUnitLabel: "kotak",
+                sellingPriceRupiah: 4_000
+            )
+        )
+        _ = try await store.addToCart(productID: sugar.id, quantityThousandths: 500)
+        _ = try await store.addToCart(productID: tea.id, quantityThousandths: 1_000)
+        let sale = try await checkout(store)
+
+        let recent = try await store.recentSales(limit: 5)
+        let summary = try XCTUnwrap(recent.first { $0.id == sale.id })
+        XCTAssertEqual(summary.itemSummary, "Kopi Bubuk, Gula Pasir, +1 lain")
+
+        let twoItems = LumaStore.summarizeSaleItems([
+            (name: "Mi Goreng", quantity: Quantity(thousandths: 1_000), unit: "bks"),
+            (name: "Beras", quantity: Quantity(thousandths: 500), unit: "kg"),
+        ])
+        XCTAssertEqual(twoItems, "Mi Goreng, Beras")
         await store.close()
         _ = database
     }

@@ -172,10 +172,10 @@ final class LumaRetailE2ETests: XCTestCase {
         // 11 · D17. Struk penjualan yang baru disimpan.
         waitFor("receipt-reference", "D17 struk tidak muncul")
         capture("11-struk")
-        tapToolbar("receipt-close", label: "Tutup", "D17 tombol Tutup tidak muncul")
+        tapUniqueToolbar("receipt-close", "D17 tombol Tutup tidak muncul")
 
         // 12 · D20. Struk menutup D16, keranjang ditutup, daftar memuat penjualan.
-        tapToolbar("cart-close", label: "Tutup", "D14 tombol Tutup keranjang tidak muncul")
+        tapUniqueToolbar("cart-close", "D14 tombol Tutup keranjang tidak muncul")
         let saved = waitFor("sales-row", "D20 daftar penjualan tidak memuat penjualan baru")
         XCTAssertTrue(saved.isHittable, "D20 baris penjualan tidak bisa diketuk")
         capture("12-penjualan")
@@ -215,6 +215,21 @@ final class LumaRetailE2ETests: XCTestCase {
         if done.exists, done.isHittable {
             done.tap()
         }
+    }
+
+    /// Taps a toolbar button strictly by its unique accessibility identifier (never by
+    /// shared `"Tutup"` label), waiting for sheet dismissal transitions to finish.
+    private func tapUniqueToolbar(
+        _ identifier: String,
+        _ message: String,
+        timeout: TimeInterval = 30
+    ) {
+        let target = app.buttons.matching(identifier: identifier).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: timeout), message)
+        let hittable = NSPredicate(format: "isHittable == true")
+        let expectation = XCTNSPredicateExpectation(predicate: hittable, object: target)
+        _ = XCTWaiter.wait(for: [expectation], timeout: 10)
+        target.tap()
     }
 
     /// Toolbar buttons lose their accessibility identifier while the search

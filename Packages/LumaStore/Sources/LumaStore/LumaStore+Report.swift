@@ -236,21 +236,35 @@ extension LumaStore {
             try salesStatement.bindText(pattern, at: 4)
         }
 
+        var rawRows: [(id: UUID, reference: String, occurredAt: Date, total: Money, method: PaymentMethod?, status: SaleStatus, businessDate: String)] = []
         while try salesStatement.step() {
             guard let rawID = salesStatement.columnText(0),
                   let id = UUID(uuidString: rawID),
                   let businessDate = salesStatement.columnText(6) else {
                 continue
             }
-            let summary = SaleSummary(
+            rawRows.append((
                 id: id,
                 reference: salesStatement.columnText(1) ?? "",
                 occurredAt: Date(epochMilliseconds: salesStatement.columnInt64(2)),
                 total: Money(rupiah: salesStatement.columnInt64(3)),
                 method: salesStatement.columnText(4).flatMap(PaymentMethod.init(rawValue:)),
-                status: SaleStatus(rawValue: salesStatement.columnText(5) ?? "") ?? .paid
+                status: SaleStatus(rawValue: salesStatement.columnText(5) ?? "") ?? .paid,
+                businessDate: businessDate
+            ))
+        }
+        let itemSummaries = try Self.readSaleItemSummaries(saleIDs: rawRows.map(\.id), connection: connection)
+        for row in rawRows {
+            let summary = SaleSummary(
+                id: row.id,
+                reference: row.reference,
+                occurredAt: row.occurredAt,
+                total: row.total,
+                method: row.method,
+                status: row.status,
+                itemSummary: itemSummaries[row.id]
             )
-            grouped[businessDate, default: ([], [])].sales.append(summary)
+            grouped[row.businessDate, default: ([], [])].sales.append(summary)
         }
 
         for entry in try voidEntries(

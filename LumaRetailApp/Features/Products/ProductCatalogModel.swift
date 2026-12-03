@@ -111,7 +111,7 @@ final class ProductCatalogModel: ObservableObject {
             let activeProducts = all.filter(\.isActive)
             let activeCount = activeProducts.count
             let archivedCount = all.count - activeCount
-            homeQuickProducts = Array(activeProducts.prefix(4))
+            homeQuickProducts = Array(activeProducts.prefix(2))
             homeCatalogStatus = .loaded(
                 activeProductCount: activeCount,
                 archivedProductCount: archivedCount

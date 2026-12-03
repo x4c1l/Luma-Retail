@@ -13,6 +13,7 @@ struct HomeView: View {
     @ObservedObject var alerts: StockAlertModel
     @ObservedObject var catalog: ProductCatalogModel
     let scanner: any BarcodeStore
+    let timeZoneIdentifier: String?
 
     /// How many of the newest transactions Beranda lists. Penjualan has the full history.
     private let activityLimit = 5
@@ -20,7 +21,7 @@ struct HomeView: View {
     @State private var showCart = false
     @State private var showScan = false
     @State private var showCreateProduct = false
-    @State private var showStockAlerts = false
+    @State private var showStockAlerts: Bool
     /// Live feedback toast shown briefly after quick-adding a product from Jual Cepat.
     @State private var quickToastMessage: String?
     /// Barcode typed or scanned for a product that does not exist yet.
@@ -29,6 +30,26 @@ struct HomeView: View {
     @State private var pendingOpenCart = false
     /// A recent transaction opened as its D17 receipt.
     @State private var selectedSale: SaleSummary?
+
+    init(
+        storeName: String,
+        cart: CartModel,
+        sales: SalesHistoryModel,
+        alerts: StockAlertModel,
+        catalog: ProductCatalogModel,
+        scanner: any BarcodeStore,
+        initialShowStockAlerts: Bool = false,
+        timeZoneIdentifier: String? = nil
+    ) {
+        self.storeName = storeName
+        self.cart = cart
+        self.sales = sales
+        self.alerts = alerts
+        self.catalog = catalog
+        self.scanner = scanner
+        self.timeZoneIdentifier = timeZoneIdentifier
+        _showStockAlerts = State(initialValue: initialShowStockAlerts)
+    }
 
     private var journeyStage: HomeJourneyBoard.Stage {
         HomeJourneyBoard.resolve(
@@ -106,10 +127,13 @@ struct HomeView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showStockAlerts, onDismiss: {
-                Task { await refreshHome() }
-            }) {
+            .navigationDestination(isPresented: $showStockAlerts) {
                 StockAlertsView(alerts: alerts, catalog: catalog, scanner: scanner)
+            }
+            .onChange(of: showStockAlerts) { _, isPresented in
+                if !isPresented {
+                    Task { await refreshHome() }
+                }
             }
             .sheet(item: $selectedSale, onDismiss: {
                 Task { await refreshHome() }
@@ -143,24 +167,6 @@ struct HomeView: View {
             }
 
             Spacer(minLength: 8)
-
-            Button {
-                showStockAlerts = true
-            } label: {
-                Image(systemName: alerts.alertCount > 0 ? "bell.badge.fill" : "bell")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(alerts.alertCount > 0 ? LumaTheme.warning : LumaTheme.navyInk)
-                    .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
-                    .background(LumaTheme.surface, in: Circle())
-                    .overlay(Circle().stroke(LumaTheme.outlineVariant, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(
-                alerts.alertCount > 0
-                    ? "Peringatan stok, \(alerts.alertCount) produk"
-                    : "Peringatan stok"
-            )
-            .accessibilityIdentifier("home-toolbar-alerts")
 
             Button {
                 showCart = true
@@ -228,17 +234,14 @@ struct HomeView: View {
             )
 
         case .needsFirstProduct(let archivedCount):
-            VStack(alignment: .leading, spacing: 20) {
-                emptyCatalogCard(archivedCount: archivedCount)
-                onboardingQuickActions(includeAddProduct: false)
-            }
+            emptyCatalogCard(archivedCount: archivedCount)
 
         case .readyForFirstSale(let activeCount):
             VStack(alignment: .leading, spacing: 20) {
                 firstSaleHeroCard(activeCount: activeCount)
-                StockAlertSection(alerts: alerts) { showStockAlerts = true }
-                onboardingQuickActions(includeAddProduct: true)
-                quickSellSection
+                if alerts.alertCount > 0 || alerts.errorMessage != nil {
+                    StockAlertSection(alerts: alerts) { showStockAlerts = true }
+                }
             }
 
         case .activeShop:
@@ -282,7 +285,7 @@ struct HomeView: View {
                 pendingBarcode = nil
                 showCreateProduct = true
             } label: {
-                Text("Tambah produk")
+                Text("Tambah produk pertama")
             }
             .buttonStyle(GlacierPrimaryPillButtonStyle(minHeight: 48))
             .padding(.top, 4)
@@ -310,10 +313,12 @@ struct HomeView: View {
                     .foregroundStyle(LumaTheme.onPrimary)
 
                 Text(
-                    HomeJourneyBoard.firstSaleHelperText(
-                        activeProductCount: activeCount,
-                        cartLineCount: cart.lines.count
-                    )
+                    cart.lines.isEmpty
+                        ? "Barang di \(storeName) sudah siap, tetapi belum ada transaksi hari ini."
+                        : HomeJourneyBoard.firstSaleHelperText(
+                            activeProductCount: activeCount,
+                            cartLineCount: cart.lines.count
+                        )
                 )
                 .font(LumaTheme.bodyMD)
                 .foregroundStyle(LumaTheme.primaryContainer)
@@ -357,7 +362,7 @@ struct HomeView: View {
                         .foregroundStyle(LumaTheme.onPrimary)
 
                     if let day = sales.today {
-                        Text(SalesDayCard.dayText(day.businessDate))
+                        Text(ProductFormat.heroDayText(day.businessDate))
                             .font(LumaTheme.labelSM)
                             .foregroundStyle(LumaTheme.primaryContainer)
                     }
@@ -365,18 +370,12 @@ struct HomeView: View {
 
                 if let day = sales.today {
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text("Total penjualan")
-                                .font(LumaTheme.labelSM)
-                                .foregroundStyle(LumaTheme.onPrimary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 3)
-                                .background(LumaTheme.onPrimary.opacity(0.15), in: Capsule())
-
-                            Text("Sebelum PPN")
-                                .font(LumaTheme.labelSM)
-                                .foregroundStyle(LumaTheme.primaryContainer)
-                        }
+                        Text("Total penjualan")
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3)
+                            .background(LumaTheme.onPrimary.opacity(0.15), in: Capsule())
 
                         Text(MoneyDisplay.rupiah(day.netSales))
                             .font(LumaTheme.displayLG)
@@ -389,9 +388,24 @@ struct HomeView: View {
                     }
 
                     HStack(spacing: 8) {
-                        heroStatBox(title: "Tunai", value: MoneyDisplay.rupiah(day.cashTotal), id: "summary-cash")
-                        heroStatBox(title: "QRIS", value: MoneyDisplay.rupiah(day.qrisTotal), id: "summary-qris")
-                        heroStatBox(title: "Transaksi", value: "\(day.saleCount)", id: "summary-count")
+                        heroStatBox(
+                            title: "Tunai",
+                            value: MoneyDisplay.compactRupiah(day.cashTotal),
+                            fullMoney: day.cashTotal,
+                            id: "summary-cash"
+                        )
+                        heroStatBox(
+                            title: "QRIS",
+                            value: MoneyDisplay.compactRupiah(day.qrisTotal),
+                            fullMoney: day.qrisTotal,
+                            id: "summary-qris"
+                        )
+                        heroStatBox(
+                            title: "Transaksi",
+                            value: "\(day.saleCount)",
+                            fullMoney: nil,
+                            id: "summary-count"
+                        )
                     }
 
                     if !day.isQuiet || day.voidCount > 0 {
@@ -424,7 +438,7 @@ struct HomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
     }
 
-    private func heroStatBox(title: String, value: String, id: String) -> some View {
+    private func heroStatBox(title: String, value: String, fullMoney: Money?, id: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(LumaTheme.labelSM)
@@ -436,6 +450,9 @@ struct HomeView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .accessibilityIdentifier(id)
+                .accessibilityLabel(
+                    fullMoney.map { "\(title) tercatat \(MoneyDisplay.rupiah($0))" } ?? "\(title) \(value)"
+                )
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -446,18 +463,20 @@ struct HomeView: View {
         let profit = day.grossProfit
         let profitText = profit.amount.map(MoneyDisplay.rupiah) ?? "—"
         return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Estimasi laba kotor")
+            HStack(spacing: 8) {
+                Text("Sebelum PPN")
                     .font(LumaTheme.labelSM)
                     .foregroundStyle(LumaTheme.primaryContainer)
-                Spacer()
-                Text(profitText)
+
+                Spacer(minLength: 4)
+
+                Text("Est. laba \(profitText)")
                     .font(LumaTheme.labelMD)
                     .foregroundStyle(LumaTheme.onPrimary)
                     .monospacedDigit()
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Estimasi laba kotor \(profitText)")
+            .accessibilityLabel("Penjualan sebelum PPN. Estimasi laba kotor \(profitText)")
             .accessibilityIdentifier("summary-profit")
 
             if let coverage = profit.coverageText {
@@ -482,9 +501,10 @@ struct HomeView: View {
                     .accessibilityIdentifier("summary-void")
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.onPrimary.opacity(0.1), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
+        .background(LumaTheme.onPrimary.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
     }
 
     private func heroErrorRow(message: String) -> some View {
@@ -536,32 +556,6 @@ struct HomeView: View {
                     quickActionTile(icon: "plus", title: "Produk", id: "home-add-product") {
                         pendingBarcode = nil
                         showCreateProduct = true
-                    }
-                }
-            }
-        }
-    }
-
-    private func onboardingQuickActions(includeAddProduct: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Aksi cepat")
-                .font(LumaTheme.titleMD)
-                .foregroundStyle(LumaTheme.navyInk)
-                .accessibilityAddTraits(.isHeader)
-
-            HStack(spacing: 12) {
-                quickActionTile(icon: "barcode.viewfinder", title: "Scan", id: "home-scan") {
-                    showScan = true
-                }
-
-                if includeAddProduct {
-                    quickActionTile(icon: "plus", title: "Produk", id: "home-add-product") {
-                        pendingBarcode = nil
-                        showCreateProduct = true
-                    }
-
-                    quickActionTile(icon: "shippingbox", title: "Cek stok", id: "home-check-stock") {
-                        showStockAlerts = true
                     }
                 }
             }
@@ -775,7 +769,7 @@ struct HomeView: View {
                             activityRow(summary)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityIdentifier("home-activity-row")
+                        .accessibilityIdentifier("home-activity-row-\(summary.reference)")
                     }
                 }
                 .glacierCard(background: LumaTheme.surface, borderColor: LumaTheme.outlineVariant, radius: LumaTheme.radiusXL)
@@ -787,6 +781,13 @@ struct HomeView: View {
     private func activityRow(_ summary: SaleSummary) -> some View {
         let isQris = summary.method == .qris
         let methodName = summary.method?.displayName ?? "Tanpa bayar"
+        let timeText = ProductFormat.hourMinute(summary.occurredAt, timeZoneIdentifier: timeZoneIdentifier)
+        let detailText: String = {
+            if let itemSummary = summary.itemSummary, !itemSummary.isEmpty {
+                return "\(timeText) · \(itemSummary)"
+            }
+            return timeText
+        }()
         return HStack(spacing: 12) {
             Image(systemName: isQris ? "qrcode" : "banknote")
                 .font(.system(size: 17, weight: .semibold))
@@ -806,9 +807,11 @@ struct HomeView: View {
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
-                    Text(ProductFormat.date(summary.occurredAt))
+                    Text(detailText)
                         .font(LumaTheme.bodyMD)
                         .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
                     if summary.status == .voided {
                         Text("Batal")

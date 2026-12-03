@@ -114,7 +114,9 @@ struct StockAlertSection: View {
     }
 }
 
-/// D05 · Peringatan stok minus: Glacier Blue full list of active products below zero.
+/// D05 · Peringatan stok minus: Glacier Blue full screen inside the Beranda navigation
+/// stack (keeping the floating capsule tab bar visible per Stitch) listing active
+/// products below zero.
 ///
 /// Each row opens its D08 detail, so a restock or a count is one tap away. The
 /// detail calls back after the write, and this list re-reads, so the resolved
@@ -127,45 +129,34 @@ struct StockAlertsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
-                    header
+        ScrollView {
+            VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+                header
 
-                    content
-                }
-                .padding(.horizontal, LumaTheme.gutterMD)
-                .padding(.top, 12)
-                .padding(.bottom, LumaTheme.gutterLG)
+                content
             }
-            .background(LumaTheme.background.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: UUID.self) { productID in
-                ProductDetailView(
-                    catalog: catalog,
-                    productID: productID,
-                    scanner: scanner,
-                    onChanged: { Task { await alerts.load() } }
-                )
-            }
-            // The first read happens here; a loaded board keeps its rows until
-            // the owner retries or a stock write re-reads it.
-            .task { await alerts.loadIfNeeded() }
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, LumaTheme.gutterLG)
         }
-        .presentationDetents([.medium, .large])
+        .background(LumaTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        // The first read happens here; a loaded board keeps its rows until
+        // the owner retries or a stock write re-reads it.
+        .task { await alerts.loadIfNeeded() }
     }
 
     private var header: some View {
         HStack(spacing: 12) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(LumaTheme.navyInk)
                     .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
-                    .glacierCard(background: LumaTheme.surface, borderColor: LumaTheme.outlineVariant, radius: 22)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Tutup")
+            .accessibilityLabel("Kembali ke Beranda")
             .accessibilityIdentifier("stock-alerts-close")
 
             VStack(alignment: .leading, spacing: 2) {
@@ -250,7 +241,7 @@ struct StockAlertsView: View {
                             StockAlertRow(summary: product)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityIdentifier("stock-alert-row")
+                        .accessibilityIdentifier("stock-alert-row-\(product.name)")
                     }
                 }
                 .glacierCard(background: LumaTheme.surface, borderColor: LumaTheme.outlineVariant, radius: LumaTheme.radiusXL)
@@ -335,7 +326,7 @@ struct StockAlertRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "shippingbox.fill")
+            Image(systemName: ProductFormat.symbolName(forProductNamed: summary.name, unit: summary.baseUnitLabel))
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(LumaTheme.warning)
                 .frame(width: 40, height: 40)

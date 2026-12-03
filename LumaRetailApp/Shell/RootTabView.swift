@@ -41,6 +41,8 @@ struct RootTabView: View {
 
     /// Active tab destination.
     @State private var destination: RootTab
+    private let initialShowStockAlerts: Bool
+    private let timeZoneIdentifier: String?
     @State private var showScan = false
     @State private var showCreateProduct = false
     @State private var showCart = false
@@ -48,8 +50,8 @@ struct RootTabView: View {
     /// Barcode scanned for a product that does not exist yet.
     @State private var pendingBarcode: String?
 
-    /// `initialTab` exists only for the DEBUG screenshot harness, which needs
-    /// another tab selected on launch. The app itself always opens on Beranda.
+    /// `initialTab` and `initialShowStockAlerts` exist only for the DEBUG
+    /// screenshot harness. The app itself always opens on Beranda.
     init(
         storeName: String,
         catalog: ProductCatalogModel,
@@ -62,7 +64,9 @@ struct RootTabView: View {
         receiptTemplate: ReceiptTemplateSettingsModel,
         printerManager: PrinterManager,
         backupRestore: BackupRestoreModel,
-        initialTab: RootTab = .home
+        initialTab: RootTab = .home,
+        initialShowStockAlerts: Bool = false,
+        timeZoneIdentifier: String? = nil
     ) {
         self.storeName = storeName
         self.catalog = catalog
@@ -76,6 +80,8 @@ struct RootTabView: View {
         self.printerManager = printerManager
         self.backupRestore = backupRestore
         _destination = State(initialValue: initialTab.destination ?? .home)
+        self.initialShowStockAlerts = initialShowStockAlerts
+        self.timeZoneIdentifier = timeZoneIdentifier
     }
 
     var body: some View {
@@ -86,7 +92,9 @@ struct RootTabView: View {
                 sales: salesHistory,
                 alerts: stockAlerts,
                 catalog: catalog,
-                scanner: scanner
+                scanner: scanner,
+                initialShowStockAlerts: initialShowStockAlerts,
+                timeZoneIdentifier: timeZoneIdentifier
             )
             .toolbar(.hidden, for: .tabBar)
             .tag(RootTab.home)
@@ -210,8 +218,8 @@ private struct FloatingCapsuleTabBar: View {
                 .stroke(LumaTheme.outlineVariant, lineWidth: 1)
         )
         .padding(.horizontal, LumaTheme.gutterMD)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
         .accessibilityLabel("Navigasi utama")
@@ -230,7 +238,7 @@ private struct FloatingCapsuleTabBar: View {
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: isSelected ? activeIcon : icon)
-                    .font(.system(size: 19, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: 22, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? LumaTheme.glacierActive : LumaTheme.onSurfaceVariant)
                 Text(title)
                     .font(LumaTheme.labelSM)
@@ -260,10 +268,10 @@ private struct FloatingCapsuleTabBar: View {
                     .shadow(color: LumaTheme.navyInk.opacity(0.16), radius: 8, x: 0, y: 3)
 
                 Image(systemName: "barcode.viewfinder")
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(LumaTheme.onPrimary)
             }
-            .offset(y: -8)
+            .offset(y: -12)
             .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
             .contentShape(Circle())
         }

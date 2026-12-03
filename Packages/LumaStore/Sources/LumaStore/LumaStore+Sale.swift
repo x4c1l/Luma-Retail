@@ -24,13 +24,13 @@ extension LumaStore {
             """)
         try statement.bindInt64(Int64(bounded), at: 1)
 
-        var summaries: [SaleSummary] = []
+        var rows: [(id: UUID, reference: String, occurredAt: Date, total: Money, method: PaymentMethod?, status: SaleStatus)] = []
         while try statement.step() {
             guard let rawID = statement.columnText(0),
                   let id = UUID(uuidString: rawID) else {
                 continue
             }
-            summaries.append(SaleSummary(
+            rows.append((
                 id: id,
                 reference: statement.columnText(1) ?? "",
                 occurredAt: Date(epochMilliseconds: statement.columnInt64(2)),
@@ -39,7 +39,73 @@ extension LumaStore {
                 status: SaleStatus(rawValue: statement.columnText(5) ?? "") ?? .paid
             ))
         }
-        return summaries
+        let itemSummaries = try Self.readSaleItemSummaries(saleIDs: rows.map(\.id), connection: connection)
+        return rows.map { row in
+            SaleSummary(
+                id: row.id,
+                reference: row.reference,
+                occurredAt: row.occurredAt,
+                total: row.total,
+                method: row.method,
+                status: row.status,
+                itemSummary: itemSummaries[row.id]
+            )
+        }
+    }
+
+    internal static func readSaleItemSummaries(
+        saleIDs: [UUID],
+        connection: SQLiteConnection
+    ) throws -> [UUID: String] {
+        guard !saleIDs.isEmpty else { return [:] }
+        var grouped: [UUID: [(name: String, quantity: Quantity, unit: String)]] = [:]
+        // Batch in chunks well below SQLite's default 999 parameter limit.
+        let chunkSize = 200
+        var offset = 0
+        while offset < saleIDs.count {
+            let chunk = Array(saleIDs[offset..<min(offset + chunkSize, saleIDs.count)])
+            offset += chunkSize
+            let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+            let sql = """
+                SELECT sale_id, product_name, quantity_thousandths, unit_label
+                FROM sale_line
+                WHERE sale_id IN (\(placeholders))
+                ORDER BY position, id
+                """
+            let statement = try connection.prepare(sql)
+            for (idx, id) in chunk.enumerated() {
+                try statement.bindText(id.uuidString, at: Int32(idx + 1))
+            }
+            while try statement.step() {
+                guard let rawSaleID = statement.columnText(0),
+                      let saleID = UUID(uuidString: rawSaleID) else {
+                    continue
+                }
+                let name = statement.columnText(1) ?? ""
+                let qty = Quantity(thousandths: statement.columnInt64(2))
+                let unit = statement.columnText(3) ?? ""
+                grouped[saleID, default: []].append((name: name, quantity: qty, unit: unit))
+            }
+        }
+        return grouped.compactMapValues { summarizeSaleItems($0) }
+    }
+
+    internal static func summarizeSaleItems(
+        _ lines: [(name: String, quantity: Quantity, unit: String)]
+    ) -> String? {
+        guard !lines.isEmpty else { return nil }
+        if lines.count == 1, let first = lines.first {
+            let trimmedUnit = first.unit.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedUnit.isEmpty {
+                return "\(first.name) (\(first.quantity.displayText)x)"
+            }
+            return "\(first.name) \(first.quantity.displayText) \(trimmedUnit)"
+        }
+        let previewNames = lines.prefix(2).map(\.name).joined(separator: ", ")
+        if lines.count > 2 {
+            return "\(previewNames), +\(lines.count - 2) lain"
+        }
+        return previewNames
     }
 
     public func checkout(_ request: CheckoutRequest) async throws -> Sale {

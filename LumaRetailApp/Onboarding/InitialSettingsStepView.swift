@@ -97,17 +97,17 @@ struct InitialSettingsStepView: View {
                 session.returnToShopProfile()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(LumaTheme.navyInk)
                     .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
-                    .background(LumaTheme.background.opacity(0.65), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Kembali ke Profil toko")
             .accessibilityIdentifier("onboarding-back")
 
             Text("Pengaturan awal")
-                .font(LumaTheme.headlineLG)
+                .lumaHeadlineLG()
                 .foregroundStyle(LumaTheme.navyInk)
                 .accessibilityAddTraits(.isHeader)
 

@@ -54,14 +54,10 @@ struct ScreenshotHostView: View {
             tabShell(session, tab: .home)
 
         case .d05:
-            // The seeded shop has no negative balance, so this shot proves the
-            // "Stok terkendali" state; the alert list needs a negative fixture
-            // and is captured in the runtime pass.
-            if let alerts = session.stockAlerts,
-               let catalog = session.catalog,
-               let scanner = session.scanner {
-                StockAlertsView(alerts: alerts, catalog: catalog, scanner: scanner)
-            }
+            // D05 is pushed inside Home's NavigationStack so the floating capsule
+            // tab bar remains visible per Stitch (`d05_peringatan_stok_minus`),
+            // backed by two negative-stock products seeded below.
+            tabShell(session, tab: .home, showStockAlerts: true)
 
         case .d06:
             tabShell(session, tab: .products)
@@ -169,7 +165,7 @@ struct ScreenshotHostView: View {
     }
 
     @ViewBuilder
-    private func tabShell(_ session: AppSession, tab: RootTab) -> some View {
+    private func tabShell(_ session: AppSession, tab: RootTab, showStockAlerts: Bool = false) -> some View {
         if let catalog = session.catalog,
            let cart = session.cart,
            let salesHistory = session.salesHistory,
@@ -192,7 +188,9 @@ struct ScreenshotHostView: View {
                 receiptTemplate: receiptTemplate,
                 printerManager: printerManager,
                 backupRestore: backupRestore,
-                initialTab: tab
+                initialTab: tab,
+                initialShowStockAlerts: showStockAlerts,
+                timeZoneIdentifier: "Asia/Jakarta"
             )
         }
     }
@@ -248,16 +246,17 @@ final class ScreenshotHarness: ObservableObject {
             session.draft = OnboardingDraft(
                 step: screen == .onboardingShop ? .shopProfile : .initialSettings
             )
-            // D03 is the same initial-settings screen with PPN switched on, so
-            // the rate field the reference shows is visible. The rate is the
-            // seeded 11%, which the view copies into its field on appear.
+            // Stitch `d03_pengaturan_awal` hides `#ppn-rate-box` with "Tidak pakai"
+            // selected (PPN OFF), which is captured by `onboarding-step`.
+            // `D03` switches PPN ON at 11% so the conditional tariff box state
+            // is also covered in the screenshot gallery.
             if screen == .d03 {
                 session.draft.ppnEnabled = true
                 session.draft.ppnRateBasisPoints = 1_100
             }
             // The tab screens show the shop name as their title. It comes from
             // the draft because the harness renders them without a full load.
-            if screen != .onboardingShop && screen != .onboardingStep {
+            if screen != .onboardingShop && screen != .onboardingStep && screen != .d03 {
                 session.draft.shopName = "Luma"
             }
 
@@ -346,18 +345,34 @@ final class ScreenshotHarness: ObservableObject {
         return (coffee, sugar)
     }
 
-    /// Fixed shop, three fixed products, one paid sale and a two-line cart.
-    ///
-    /// Names, prices, opening stock, costs and cart quantities are constants so
-    /// two runs differ only in the sale timestamp, which the store stamps from
-    /// the clock. The sale is what D17 and D20 need; the cart is what D14 and
-    /// D16 need at the same time. Each product carries a cost so D04 and D20
-    /// show a real estimated gross profit instead of the "no cost" state.
+    /// Fixed shop, active catalog (with two negative-stock alert products for
+    /// D04/D05), two paid sales (cash + QRIS) for D04/D17/D20, and a two-line
+    /// open cart for D14/D16.
     private static func seed(store: LumaStore) async throws -> Sale {
         try await seedShopOnly(store: store)
         let (coffee, sugar) = try await seedCatalog(store: store)
+        let eggs = try await store.createProduct(
+            ProductDraft(
+                name: "Telur Ayam",
+                baseUnitLabel: "kg",
+                sellingPriceRupiah: 28_000,
+                barcode: "8990004",
+                openingQuantity: Quantity(thousandths: 1_000),
+                openingCostRupiah: 22_000
+            )
+        )
+        let oil = try await store.createProduct(
+            ProductDraft(
+                name: "Minyak Goreng 1L",
+                baseUnitLabel: "botol",
+                sellingPriceRupiah: 18_500,
+                barcode: "8990005",
+                openingQuantity: Quantity(thousandths: 1_000),
+                openingCostRupiah: 15_000
+            )
+        )
 
-        // The paid sale first: 1 kg gula plus 2 bungkus kopi, cash.
+        // Paid sale 1 (Cash): 1 kg gula + 2 bungkus kopi.
         _ = try await store.addToCart(productID: sugar.id, quantityThousandths: 1_000)
         _ = try await store.addToCart(productID: coffee.id, quantityThousandths: 2_000)
         let sale = try await store.checkout(
@@ -367,8 +382,19 @@ final class ScreenshotHarness: ObservableObject {
             )
         )
 
-        // Then the open cart the screenshots show: 2 bungkus kopi and 0,5 kg
-        // gula, so D14 has two lines and one fractional quantity.
+        // Paid sale 2 (QRIS): drives Telur Ayam to -2 kg and Minyak Goreng 1L to -1 botol
+        // so both D04 warning banner and D05 alert list show real negative balances.
+        _ = try await store.addToCart(productID: eggs.id, quantityThousandths: 3_000)
+        _ = try await store.addToCart(productID: oil.id, quantityThousandths: 2_000)
+        _ = try await store.checkout(
+            CheckoutRequest(
+                checkoutID: UUID(uuidString: "00000000-0000-4000-8000-000000000002")!,
+                method: .qris,
+                confirmedAt: Date()
+            )
+        )
+
+        // Open cart for D14/D16 screenshots: 2 bungkus kopi + 0,5 kg gula.
         _ = try await store.addToCart(productID: coffee.id, quantityThousandths: 2_000)
         _ = try await store.addToCart(productID: sugar.id, quantityThousandths: 500)
 
