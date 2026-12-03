@@ -46,6 +46,13 @@ public struct StockAlertBoard: Equatable, Sendable {
         phase == .loaded && products.isEmpty
     }
 
+    /// Whether Beranda D04 should show the alert card: only when negative balances exist
+    /// or the alert read failed. Healthy stock (`.loaded` with no rows) and `.idle`/`.loading`
+    /// stay absent on D04 while D05 continues to show `"Stok terkendali"` when opened directly.
+    public var showsHomeAlertBanner: Bool {
+        !products.isEmpty || errorMessage != nil
+    }
+
     public var errorMessage: String? {
         guard case .failed(let message) = phase else { return nil }
         return message

@@ -28,6 +28,8 @@ final class StockAlertModel: ObservableObject {
 
     var isHealthy: Bool { board.isHealthy }
 
+    var showsHomeAlertBanner: Bool { board.showsHomeAlertBanner }
+
     var errorMessage: String? { board.errorMessage }
 
     /// Reads the negative balances again. A failure empties the list and names

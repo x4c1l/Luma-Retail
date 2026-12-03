@@ -20,7 +20,7 @@ if [ -z "$UDID" ] || [ -z "$APP" ] || [ -z "$OUT" ]; then
   exit 2
 fi
 
-SCREENS=(welcome onboarding-shop onboarding-step D03 D04 D04-empty D04-first-sale D05 D06 D07 D12 D14 D15 D16 D17 D20 D22)
+SCREENS=(welcome onboarding-shop onboarding-step D03 D04 D04-empty D04-first-sale D04-healthy D05 D06 D07 D12 D14 D15 D16 D17 D20 D22)
 
 mkdir -p "$OUT"
 xcrun simctl bootstatus "$UDID" -b

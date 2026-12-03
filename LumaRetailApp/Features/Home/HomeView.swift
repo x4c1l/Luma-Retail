@@ -239,19 +239,24 @@ struct HomeView: View {
         case .readyForFirstSale(let activeCount):
             VStack(alignment: .leading, spacing: 20) {
                 firstSaleHeroCard(activeCount: activeCount)
-                if alerts.alertCount > 0 || alerts.errorMessage != nil {
-                    StockAlertSection(alerts: alerts) { showStockAlerts = true }
-                }
+                stockAlertsBanner
             }
 
         case .activeShop:
             VStack(alignment: .leading, spacing: 20) {
                 heroOmzetCard
-                StockAlertSection(alerts: alerts) { showStockAlerts = true }
+                stockAlertsBanner
                 activeQuickActions
                 quickSellSection
                 recentActivity
             }
+        }
+    }
+
+    @ViewBuilder
+    private var stockAlertsBanner: some View {
+        if alerts.showsHomeAlertBanner {
+            StockAlertSection(alerts: alerts) { showStockAlerts = true }
         }
     }
 

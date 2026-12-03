@@ -825,4 +825,87 @@ final class SalesReportTests: XCTestCase {
         XCTAssertEqual(offPeriod.cashTotal, offDay.cashTotal)
         XCTAssertEqual(offPeriod.qrisTotal, offDay.qrisTotal)
     }
+
+    /// Proves that the `D04-healthy` gallery seed keeps the exact same PPN ON
+    /// sales totals and D20 parity while producing zero negative balances so
+    /// D04 omits the healthy card (`showsHomeAlertBanner == false`).
+    func testDashboardHealthyFixtureKeepsSalesAndHidesHomeStockAlertBanner() async throws {
+        let db = try makeTestDatabase()
+        let store = try db.open()
+        try await store.saveShop(
+            try Shop(
+                name: "Luma",
+                timeZoneIdentifier: "Asia/Jakarta",
+                ppnEnabled: true,
+                ppnRateBasisPoints: 1_100
+            )
+        )
+        let coffee = try await store.createProduct(
+            ProductDraft(
+                name: "Kopi Bubuk",
+                baseUnitLabel: "bungkus",
+                sellingPriceRupiah: 2_000,
+                openingQuantity: Quantity(thousandths: 100_000),
+                openingCostRupiah: 1_000
+            )
+        )
+        let sugar = try await store.createProduct(
+            ProductDraft(
+                name: "Gula Pasir",
+                baseUnitLabel: "kg",
+                baseIncrement: Quantity(thousandths: 500),
+                sellingPriceRupiah: 10_000,
+                openingQuantity: Quantity(thousandths: 5_000),
+                openingCostRupiah: 5_000
+            )
+        )
+        let eggs = try await store.createProduct(
+            ProductDraft(
+                name: "Telur Ayam",
+                baseUnitLabel: "kg",
+                sellingPriceRupiah: 28_000,
+                openingQuantity: Quantity(thousandths: 10_000),
+                openingCostRupiah: 22_000
+            )
+        )
+        let oil = try await store.createProduct(
+            ProductDraft(
+                name: "Minyak Goreng 1L",
+                baseUnitLabel: "botol",
+                sellingPriceRupiah: 18_500,
+                openingQuantity: Quantity(thousandths: 12_000),
+                openingCostRupiah: 15_000
+            )
+        )
+
+        _ = try await store.addToCart(productID: sugar.id, quantityThousandths: 1_000)
+        _ = try await store.addToCart(productID: coffee.id, quantityThousandths: 2_000)
+        _ = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: .cash))
+
+        _ = try await store.addToCart(productID: eggs.id, quantityThousandths: 3_000)
+        _ = try await store.addToCart(productID: oil.id, quantityThousandths: 2_000)
+        _ = try await store.checkout(
+            CheckoutRequest(checkoutID: UUID(), method: .qris, confirmedAt: Date())
+        )
+
+        let day = try await store.todaysSalesDay()
+        XCTAssertEqual(day.netSales, Money(rupiah: 135_000))
+        XCTAssertEqual(day.cashTotal, Money(rupiah: 15_540))
+        XCTAssertEqual(day.qrisTotal, Money(rupiah: 134_310))
+        XCTAssertEqual(day.recordedTotal, Money(rupiah: 149_850))
+        XCTAssertEqual(day.recordedTotal.rupiah - day.netSales.rupiah, 14_850)
+        XCTAssertEqual(day.saleCount, 2)
+
+        let negative = try await store.productsWithNegativeBalance()
+        XCTAssertTrue(negative.isEmpty)
+
+        var board = StockAlertBoard()
+        let ticket = board.beginRead()
+        XCTAssertTrue(board.finishRead(ticket, with: negative))
+        XCTAssertTrue(board.isHealthy)
+        XCTAssertFalse(board.showsHomeAlertBanner)
+
+        await store.close()
+        _ = db
+    }
 }

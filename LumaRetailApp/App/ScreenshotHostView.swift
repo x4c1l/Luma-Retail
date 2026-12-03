@@ -50,7 +50,7 @@ struct ScreenshotHostView: View {
         case .d03:
             InitialSettingsStepView(session: session)
 
-        case .d04, .d04Empty, .d04FirstSale:
+        case .d04, .d04Empty, .d04FirstSale, .d04Healthy:
             tabShell(session, tab: .home)
 
         case .d05:
@@ -238,8 +238,10 @@ final class ScreenshotHarness: ObservableObject {
             case .d04FirstSale:
                 try await Self.seedShopOnly(store: store)
                 _ = try await Self.seedCatalog(store: store)
+            case .d04Healthy:
+                sale = try await Self.seed(store: store, negativeStockForAlerts: false)
             default:
-                sale = try await Self.seed(store: store)
+                sale = try await Self.seed(store: store, negativeStockForAlerts: true)
             }
 
             let session = AppSession(store: store)
@@ -345,19 +347,22 @@ final class ScreenshotHarness: ObservableObject {
         return (coffee, sugar)
     }
 
-    /// Fixed shop, active catalog (with two negative-stock alert products for
-    /// D04/D05), two paid sales (cash + QRIS) for D04/D17/D20, and a two-line
+    /// Fixed shop, active catalog (optionally with two negative-stock alert products
+    /// for D04/D05 when `negativeStockForAlerts` is true, or all healthy balances for
+    /// `D04-healthy`), two paid sales (cash + QRIS) for D04/D17/D20, and a two-line
     /// open cart for D14/D16.
-    private static func seed(store: LumaStore) async throws -> Sale {
+    private static func seed(store: LumaStore, negativeStockForAlerts: Bool = true) async throws -> Sale {
         try await seedShopOnly(store: store)
         let (coffee, sugar) = try await seedCatalog(store: store)
+        let eggsOpening: Int64 = negativeStockForAlerts ? 1_000 : 10_000
+        let oilOpening: Int64 = negativeStockForAlerts ? 1_000 : 12_000
         let eggs = try await store.createProduct(
             ProductDraft(
                 name: "Telur Ayam",
                 baseUnitLabel: "kg",
                 sellingPriceRupiah: 28_000,
                 barcode: "8990004",
-                openingQuantity: Quantity(thousandths: 1_000),
+                openingQuantity: Quantity(thousandths: eggsOpening),
                 openingCostRupiah: 22_000
             )
         )
@@ -367,7 +372,7 @@ final class ScreenshotHarness: ObservableObject {
                 baseUnitLabel: "botol",
                 sellingPriceRupiah: 18_500,
                 barcode: "8990005",
-                openingQuantity: Quantity(thousandths: 1_000),
+                openingQuantity: Quantity(thousandths: oilOpening),
                 openingCostRupiah: 15_000
             )
         )
