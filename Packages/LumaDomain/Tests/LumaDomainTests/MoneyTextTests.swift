@@ -29,8 +29,13 @@ final class MoneyTextTests: XCTestCase {
         XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 500)), "Rp500")
         XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 192_000)), "Rp192rb")
         XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 92_500)), "Rp92,5rb")
+        XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 999_949)), "Rp999,9rb")
+        XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 999_950)), "Rp1jt")
+        XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 999_999)), "Rp1jt")
         XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 1_500_000)), "Rp1,5jt")
         XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 2_000_000)), "Rp2jt")
+        XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: 999_950_000)), "Rp1m")
         XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: -15_500)), "-Rp15,5rb")
+        XCTAssertEqual(MoneyText.compactRupiah(Money(rupiah: -999_950)), "-Rp1jt")
     }
 }

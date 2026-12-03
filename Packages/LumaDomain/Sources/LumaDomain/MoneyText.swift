@@ -31,8 +31,8 @@ public enum MoneyText {
     }
 
     /// Compact rupiah text for small dashboard stat boxes (`Rp192rb`, `Rp92,5rb`),
-    /// falling back to full rupiah under Rp1.000 and rounding to 0,1rb/0,1jt
-    /// with trailing zero trimmed when needed.
+    /// falling back to full rupiah under Rp1.000 and rounding to 0,1rb/0,1jt/0,1m
+    /// with boundary carry (`999.950` -> `Rp1jt`) and trailing zero trimmed.
     public static func compactRupiah(_ money: Money) -> String {
         let raw = money.rupiah
         let sign = raw < 0 ? "-" : ""
@@ -42,19 +42,26 @@ public enum MoneyText {
         }
         if absValue < 1_000_000 {
             let tenths = (absValue + 50) / 100
-            let whole = tenths / 10
-            let frac = tenths % 10
-            if frac == 0 {
-                return "\(sign)Rp\(grouped(Int(whole)))rb"
+            if tenths < 10_000 {
+                return formatCompact(sign: sign, tenths: tenths, suffix: "rb")
             }
-            return "\(sign)Rp\(grouped(Int(whole))),\(frac)rb"
         }
-        let tenths = (absValue + 50_000) / 100_000
+        if absValue < 1_000_000_000 {
+            let tenths = (absValue + 50_000) / 100_000
+            if tenths < 10_000 {
+                return formatCompact(sign: sign, tenths: tenths, suffix: "jt")
+            }
+        }
+        let tenths = (absValue + 50_000_000) / 100_000_000
+        return formatCompact(sign: sign, tenths: tenths, suffix: "m")
+    }
+
+    private static func formatCompact(sign: String, tenths: Int64, suffix: String) -> String {
         let whole = tenths / 10
         let frac = tenths % 10
         if frac == 0 {
-            return "\(sign)Rp\(grouped(Int(whole)))jt"
+            return "\(sign)Rp\(grouped(Int(whole)))\(suffix)"
         }
-        return "\(sign)Rp\(grouped(Int(whole))),\(frac)jt"
+        return "\(sign)Rp\(grouped(Int(whole))),\(frac)\(suffix)"
     }
 }

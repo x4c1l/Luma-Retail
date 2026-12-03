@@ -369,8 +369,11 @@ struct HomeView: View {
                 }
 
                 if let day = sales.today {
+                    let taxDifference = day.recordedTotal.rupiah - day.netSales.rupiah
+                    let hasTaxDifference = taxDifference != 0
+
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Total penjualan")
+                        Text("Total penjualan · sebelum PPN")
                             .font(LumaTheme.labelSM)
                             .foregroundStyle(LumaTheme.onPrimary)
                             .padding(.horizontal, 10)
@@ -392,24 +395,27 @@ struct HomeView: View {
                             title: "Tunai",
                             value: MoneyDisplay.compactRupiah(day.cashTotal),
                             fullMoney: day.cashTotal,
+                            includesTax: hasTaxDifference,
                             id: "summary-cash"
                         )
                         heroStatBox(
                             title: "QRIS",
                             value: MoneyDisplay.compactRupiah(day.qrisTotal),
                             fullMoney: day.qrisTotal,
+                            includesTax: hasTaxDifference,
                             id: "summary-qris"
                         )
                         heroStatBox(
                             title: "Transaksi",
                             value: "\(day.saleCount)",
                             fullMoney: nil,
+                            includesTax: false,
                             id: "summary-count"
                         )
                     }
 
                     if !day.isQuiet || day.voidCount > 0 {
-                        heroBusinessSummaryFooter(day: day)
+                        heroBusinessSummaryFooter(day: day, taxDifference: taxDifference)
                     }
 
                     if let todayError = sales.todayError {
@@ -438,7 +444,13 @@ struct HomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
     }
 
-    private func heroStatBox(title: String, value: String, fullMoney: Money?, id: String) -> some View {
+    private func heroStatBox(
+        title: String,
+        value: String,
+        fullMoney: Money?,
+        includesTax: Bool,
+        id: String
+    ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(LumaTheme.labelSM)
@@ -451,7 +463,11 @@ struct HomeView: View {
                 .minimumScaleFactor(0.75)
                 .accessibilityIdentifier(id)
                 .accessibilityLabel(
-                    fullMoney.map { "\(title) tercatat \(MoneyDisplay.rupiah($0))" } ?? "\(title) \(value)"
+                    fullMoney.map {
+                        includesTax
+                            ? "\(title) tercatat termasuk PPN \(MoneyDisplay.rupiah($0))"
+                            : "\(title) tercatat \(MoneyDisplay.rupiah($0))"
+                    } ?? "\(title) \(value)"
                 )
         }
         .padding(10)
@@ -459,24 +475,49 @@ struct HomeView: View {
         .background(LumaTheme.onPrimary.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
     }
 
-    private func heroBusinessSummaryFooter(day: SalesDay) -> some View {
+    private func heroBusinessSummaryFooter(day: SalesDay, taxDifference: Int64) -> some View {
         let profit = day.grossProfit
         let profitText = profit.amount.map(MoneyDisplay.rupiah) ?? "—"
         return VStack(alignment: .leading, spacing: 4) {
+            if taxDifference != 0 {
+                let isNegativeDiff = taxDifference < 0
+                let diffTitle = isNegativeDiff ? "Pembayaran termasuk PPN dibatalkan" : "Pembayaran termasuk PPN"
+                let diffMoney = Money(rupiah: isNegativeDiff ? -taxDifference : taxDifference)
+                let diffText = MoneyDisplay.rupiah(diffMoney)
+                let voiceOverText = isNegativeDiff
+                    ? "Total pembayaran Tunai dan QRIS \(MoneyDisplay.rupiah(day.recordedTotal)), termasuk selisih PPN yang dibatalkan \(diffText)."
+                    : "Total pembayaran Tunai dan QRIS \(MoneyDisplay.rupiah(day.recordedTotal)), melebihi penjualan sebelum PPN sebesar PPN \(diffText)."
+                HStack(spacing: 8) {
+                    Text(diffTitle)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.primaryContainer)
+
+                    Spacer(minLength: 4)
+
+                    Text(diffText)
+                        .font(LumaTheme.labelMD)
+                        .foregroundStyle(LumaTheme.onPrimary)
+                        .monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(voiceOverText)
+                .accessibilityIdentifier("summary-tax-note")
+            }
+
             HStack(spacing: 8) {
-                Text("Sebelum PPN")
+                Text("Estimasi laba kotor")
                     .font(LumaTheme.labelSM)
                     .foregroundStyle(LumaTheme.primaryContainer)
 
                 Spacer(minLength: 4)
 
-                Text("Est. laba \(profitText)")
+                Text(profitText)
                     .font(LumaTheme.labelMD)
                     .foregroundStyle(LumaTheme.onPrimary)
                     .monospacedDigit()
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Penjualan sebelum PPN. Estimasi laba kotor \(profitText)")
+            .accessibilityLabel("Estimasi laba kotor \(profitText)")
             .accessibilityIdentifier("summary-profit")
 
             if let coverage = profit.coverageText {

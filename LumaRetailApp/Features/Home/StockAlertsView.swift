@@ -150,9 +150,14 @@ struct StockAlertsView: View {
         HStack(spacing: 12) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 24, weight: .regular))
                     .foregroundStyle(LumaTheme.navyInk)
                     .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                    .background(LumaTheme.surface, in: Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(LumaTheme.outlineVariant, lineWidth: 1)
+                    )
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)

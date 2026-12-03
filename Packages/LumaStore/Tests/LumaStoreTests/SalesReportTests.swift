@@ -729,4 +729,100 @@ final class SalesReportTests: XCTestCase {
         XCTAssertEqual(try counts(), before, "reporting is read-only")
         await store.close()
     }
+
+    func testDashboardFixtureTotalsAndTaxGapMatchBetweenPPNOnAndOff() async throws {
+        func runFixture(ppnEnabled: Bool) async throws -> (SalesDay, SalesPeriodSummary, [ProductSummary]) {
+            let db = try makeTestDatabase()
+            let store = try db.open()
+            try await store.saveShop(
+                try Shop(
+                    name: "Luma",
+                    timeZoneIdentifier: "Asia/Jakarta",
+                    ppnEnabled: ppnEnabled,
+                    ppnRateBasisPoints: ppnEnabled ? 1_100 : 0
+                )
+            )
+            let coffee = try await store.createProduct(
+                ProductDraft(
+                    name: "Kopi Bubuk",
+                    baseUnitLabel: "bungkus",
+                    sellingPriceRupiah: 2_000,
+                    openingQuantity: Quantity(thousandths: 100_000),
+                    openingCostRupiah: 1_000
+                )
+            )
+            let sugar = try await store.createProduct(
+                ProductDraft(
+                    name: "Gula Pasir",
+                    baseUnitLabel: "kg",
+                    baseIncrement: Quantity(thousandths: 500),
+                    sellingPriceRupiah: 10_000,
+                    openingQuantity: Quantity(thousandths: 5_000),
+                    openingCostRupiah: 5_000
+                )
+            )
+            let eggs = try await store.createProduct(
+                ProductDraft(
+                    name: "Telur Ayam",
+                    baseUnitLabel: "kg",
+                    sellingPriceRupiah: 28_000,
+                    openingQuantity: Quantity(thousandths: 1_000),
+                    openingCostRupiah: 22_000
+                )
+            )
+            let oil = try await store.createProduct(
+                ProductDraft(
+                    name: "Minyak Goreng 1L",
+                    baseUnitLabel: "botol",
+                    sellingPriceRupiah: 18_500,
+                    openingQuantity: Quantity(thousandths: 1_000),
+                    openingCostRupiah: 15_000
+                )
+            )
+
+            _ = try await store.addToCart(productID: sugar.id, quantityThousandths: 1_000)
+            _ = try await store.addToCart(productID: coffee.id, quantityThousandths: 2_000)
+            _ = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: .cash))
+
+            _ = try await store.addToCart(productID: eggs.id, quantityThousandths: 3_000)
+            _ = try await store.addToCart(productID: oil.id, quantityThousandths: 2_000)
+            _ = try await store.checkout(
+                CheckoutRequest(checkoutID: UUID(), method: .qris, confirmedAt: Date())
+            )
+
+            let homeDay = try await store.todaysSalesDay()
+            let salesRange = try await store.salesPeriodRange(.today)
+            let salesPeriodSummary = try await store.salesSummary(salesRange)
+            let negative = try await store.listProducts(ProductQuery(search: "", filter: .active))
+                .filter { $0.balance.isNegative }
+            await store.close()
+            _ = db
+            return (homeDay, salesPeriodSummary, negative)
+        }
+
+        let (onDay, onPeriod, onNegative) = try await runFixture(ppnEnabled: true)
+        XCTAssertEqual(onDay.netSales, Money(rupiah: 135_000))
+        XCTAssertEqual(onDay.cashTotal, Money(rupiah: 15_540))
+        XCTAssertEqual(onDay.qrisTotal, Money(rupiah: 134_310))
+        XCTAssertEqual(onDay.recordedTotal, Money(rupiah: 149_850))
+        XCTAssertEqual(onDay.recordedTotal.rupiah - onDay.netSales.rupiah, 14_850)
+        XCTAssertEqual(onDay.saleCount, 2)
+        XCTAssertEqual(onPeriod.netSales, onDay.netSales)
+        XCTAssertEqual(onPeriod.cashTotal, onDay.cashTotal)
+        XCTAssertEqual(onPeriod.qrisTotal, onDay.qrisTotal)
+        XCTAssertEqual(onPeriod.recordedCount, onDay.saleCount)
+        XCTAssertEqual(onNegative.map(\.name), ["Minyak Goreng 1L", "Telur Ayam"])
+        XCTAssertEqual(onNegative.map(\.balance.thousandths), [-1_000, -2_000])
+
+        let (offDay, offPeriod, _) = try await runFixture(ppnEnabled: false)
+        XCTAssertEqual(offDay.netSales, Money(rupiah: 135_000))
+        XCTAssertEqual(offDay.cashTotal, Money(rupiah: 14_000))
+        XCTAssertEqual(offDay.qrisTotal, Money(rupiah: 121_000))
+        XCTAssertEqual(offDay.recordedTotal, offDay.netSales)
+        XCTAssertEqual(offDay.recordedTotal.rupiah - offDay.netSales.rupiah, 0)
+        XCTAssertEqual(offDay.saleCount, 2)
+        XCTAssertEqual(offPeriod.netSales, offDay.netSales)
+        XCTAssertEqual(offPeriod.cashTotal, offDay.cashTotal)
+        XCTAssertEqual(offPeriod.qrisTotal, offDay.qrisTotal)
+    }
 }
