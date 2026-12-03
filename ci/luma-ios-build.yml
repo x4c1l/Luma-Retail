@@ -1,25 +1,66 @@
 # Dipasang di main (4166f91) dan di tiap branch overlay ci/<story>.
-# Tujuan: mengganti smoke workflow lama (cuma boot simulator) dengan build + test nyata
-# plus screenshot tiap layar untuk dibandingkan dengan reference Khazana.
-#
-# ci/e2e menambah dua langkah: alur V1 end to end lewat target LumaRetailUITests
-# (12 langkah, satu PNG per langkah) dan ekspor attachment ke screens-e2e/.
-# Galeri 17 layar di bawah (termasuk tiga kondisi Beranda: D04, D04-empty,
-# D04-first-sale) tetap jalan dan tetap jadi bukti per halaman.
+# Alur Linux-first (hemat kuota Mac): tes paket LumaDomain + LumaStore dan
+# swiftc -parse dijalankan di Lightsail lewat scripts/linux-checks.sh terlebih
+# dahulu. Runner Mac hanya menjalankan build iPhone Simulator, launch.png,
+# capture galeri 17 layar (termasuk 3 kondisi D04), serta UI E2E 12 langkah
+# (e2e.xcresult + screens-e2e/). Atomic memverifikasi log PASS Linux untuk SHA
+# persis sebelum dispatch manual dengan input linux_checked_sha.
 name: Luma Retail Xcode build and tests
 
 on:
   workflow_dispatch:
+    inputs:
+      linux_checked_sha:
+        description: "Exact 40-char commit SHA verified PASS via scripts/linux-checks.sh on Lightsail"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build-test:
-    name: Build app, run package tests, launch simulator
+    name: Build simulator, E2E UI test, and screenshots
     runs-on: macos-26
     timeout-minutes: 25
     steps:
+      # Guard mencegah salah SHA / commit yang belum diverifikasi Linux:
+      # menolak input kosong, bukan SHA 40-hex penuh, atau tidak sama persis
+      # dengan GITHUB_SHA sebelum checkout dan build simulator membakar menit.
+      # Bukti PASS scripts/linux-checks.sh pada SHA ini diverifikasi Atomic
+      # sebelum melakukan dispatch manual.
+      - name: Verify Linux-checked commit SHA
+        shell: bash
+        env:
+          LINUX_CHECKED_SHA: ${{ inputs.linux_checked_sha }}
+        run: |
+          set -euo pipefail
+          trim() {
+            local s="$1"
+            s="${s#"${s%%[![:space:]]*}"}"
+            s="${s%"${s##*[![:space:]]}"}"
+            printf '%s' "$s"
+          }
+          sha="$(trim "${LINUX_CHECKED_SHA:-}" | tr '[:upper:]' '[:lower:]')"
+          target="$(trim "${GITHUB_SHA:-}" | tr '[:upper:]' '[:lower:]')"
+          if [[ -z "$sha" ]]; then
+            echo "ERROR: input linux_checked_sha kosong. Jalankan scripts/linux-checks.sh di Lightsail dan verifikasi PASS dulu sebelum dispatch." >&2
+            exit 1
+          fi
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: linux_checked_sha harus SHA git lengkap 40-hex, bukan '${sha}'." >&2
+            exit 1
+          fi
+          if [[ ! "$target" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: GITHUB_SHA tidak valid: '${target}'." >&2
+            exit 1
+          fi
+          if [[ "$sha" != "$target" ]]; then
+            echo "ERROR: linux_checked_sha (${sha}) != GITHUB_SHA (${target}). Tolak run Mac karena commit tidak cocok dengan bukti PASS Linux." >&2
+            exit 1
+          fi
+          echo "Verified linux_checked_sha matches GITHUB_SHA: $target"
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -27,15 +68,8 @@ jobs:
         shell: bash
         run: |
           xcodebuild -version
-          echo "Commit: ${GITHUB_SHA}"
+          echo "Commit: ${GITHUB_SHA} (Linux checks pre-verified via linux_checked_sha guard)"
           xcodebuild -list -project LumaRetail.xcodeproj
-
-      - name: Package tests (LumaStore, LumaDomain)
-        shell: bash
-        run: |
-          set -o pipefail
-          swift test --package-path Packages/LumaDomain 2>&1 | tee domain-tests.log
-          swift test --package-path Packages/LumaStore 2>&1 | tee store-tests.log
 
       - name: Build app for iPhone Simulator
         shell: bash
@@ -119,7 +153,7 @@ jobs:
       # Alur V1 end to end, bukan galeri. Satu tes, 12 langkah, satu attachment
       # PNG per langkah (01-welcome ... 12-penjualan). Tidak continue-on-error:
       # kalau alurnya patah, run harus gagal. Langkah ekspor dan unggah di bawah
-      # memakai if: always() supaya build, tes paket, dan galeri tetap terunggah.
+      # memakai if: always() supaya build dan galeri tetap terunggah.
       - name: UI end-to-end test (alur V1)
         shell: bash
         run: |
@@ -192,8 +226,6 @@ jobs:
         with:
           name: luma-xcode-evidence
           path: |
-            domain-tests.log
-            store-tests.log
             build.log
             launch.png
             device.txt
