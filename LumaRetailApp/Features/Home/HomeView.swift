@@ -244,7 +244,10 @@ struct HomeView: View {
 
         case .activeShop:
             VStack(alignment: .leading, spacing: 20) {
-                heroOmzetCard
+                VStack(alignment: .leading, spacing: 12) {
+                    heroOmzetCard
+                    homeSummaryDetailsSection
+                }
                 stockAlertsBanner
                 activeQuickActions
                 quickSellSection
@@ -349,7 +352,7 @@ struct HomeView: View {
         .background(LumaTheme.primary, in: RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
     }
 
-    // MARK: - State 1: Hero Omzet Card (`d04_beranda/code.html:129-164` + RPT-01/02)
+    // MARK: - State 1: Hero Omzet Card (`d04_beranda/code.html:129-164`) & Rincian Bawah (`RPT-01/02`)
 
     private var heroOmzetCard: some View {
         ZStack(alignment: .topTrailing) {
@@ -374,11 +377,10 @@ struct HomeView: View {
                 }
 
                 if let day = sales.today {
-                    let taxDifference = day.recordedTotal.rupiah - day.netSales.rupiah
-                    let hasTaxDifference = taxDifference != 0
+                    let summary = HomeSummaryPresentation(day: day)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Total penjualan · sebelum PPN")
+                        Text(summary.heroNetPillTitle)
                             .font(LumaTheme.labelSM)
                             .foregroundStyle(LumaTheme.onPrimary)
                             .padding(.horizontal, 10)
@@ -392,35 +394,28 @@ struct HomeView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                             .accessibilityIdentifier("summary-net")
-                            .accessibilityLabel("Total penjualan sebelum PPN \(MoneyDisplay.rupiah(day.netSales))")
+                            .accessibilityLabel(summary.heroNetVoiceOverLabel)
                     }
 
                     HStack(spacing: 8) {
                         heroStatBox(
                             title: "Tunai",
                             value: MoneyDisplay.compactRupiah(day.cashTotal),
-                            fullMoney: day.cashTotal,
-                            includesTax: hasTaxDifference,
+                            voiceOverLabel: summary.cashVoiceOverLabel,
                             id: "summary-cash"
                         )
                         heroStatBox(
                             title: "QRIS",
                             value: MoneyDisplay.compactRupiah(day.qrisTotal),
-                            fullMoney: day.qrisTotal,
-                            includesTax: hasTaxDifference,
+                            voiceOverLabel: summary.qrisVoiceOverLabel,
                             id: "summary-qris"
                         )
                         heroStatBox(
                             title: "Transaksi",
                             value: "\(day.saleCount)",
-                            fullMoney: nil,
-                            includesTax: false,
+                            voiceOverLabel: summary.countVoiceOverLabel,
                             id: "summary-count"
                         )
-                    }
-
-                    if !day.isQuiet || day.voidCount > 0 {
-                        heroBusinessSummaryFooter(day: day, taxDifference: taxDifference)
                     }
 
                     if let todayError = sales.todayError {
@@ -452,8 +447,7 @@ struct HomeView: View {
     private func heroStatBox(
         title: String,
         value: String,
-        fullMoney: Money?,
-        includesTax: Bool,
+        voiceOverLabel: String,
         id: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -467,87 +461,104 @@ struct HomeView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .accessibilityIdentifier(id)
-                .accessibilityLabel(
-                    fullMoney.map {
-                        includesTax
-                            ? "\(title) tercatat termasuk PPN \(MoneyDisplay.rupiah($0))"
-                            : "\(title) tercatat \(MoneyDisplay.rupiah($0))"
-                    } ?? "\(title) \(value)"
-                )
+                .accessibilityLabel(voiceOverLabel)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LumaTheme.onPrimary.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
     }
 
-    private func heroBusinessSummaryFooter(day: SalesDay, taxDifference: Int64) -> some View {
-        let profit = day.grossProfit
-        let profitText = profit.amount.map(MoneyDisplay.rupiah) ?? "—"
-        return VStack(alignment: .leading, spacing: 4) {
-            if let taxNote = HomeTaxDifferenceCopy.make(
-                taxDifference: taxDifference,
-                netSales: day.netSales,
-                recordedTotal: day.recordedTotal
-            ) {
+    @ViewBuilder
+    private var homeSummaryDetailsSection: some View {
+        if let day = sales.today {
+            let summary = HomeSummaryPresentation(day: day)
+            if summary.showsDetailsCard {
+                homeBusinessSummaryDetailsCard(summary)
+            }
+        }
+    }
+
+    private func homeBusinessSummaryDetailsCard(_ summary: HomeSummaryPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let taxNote = summary.taxDifference {
                 HStack(spacing: 8) {
                     Text(taxNote.title)
                         .font(LumaTheme.labelSM)
-                        .foregroundStyle(LumaTheme.primaryContainer)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
 
                     Spacer(minLength: 4)
 
                     Text(taxNote.amountText)
                         .font(LumaTheme.labelMD)
-                        .foregroundStyle(LumaTheme.onPrimary)
+                        .foregroundStyle(LumaTheme.navyInk)
                         .monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(taxNote.voiceOverText)
                 .accessibilityIdentifier("summary-tax-note")
+
+                Rectangle()
+                    .fill(LumaTheme.outlineVariant)
+                    .frame(height: 1)
             }
 
             HStack(spacing: 8) {
-                Text("Estimasi laba kotor")
+                Text(summary.profitTitle)
                     .font(LumaTheme.labelSM)
-                    .foregroundStyle(LumaTheme.primaryContainer)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
 
                 Spacer(minLength: 4)
 
-                Text(profitText)
+                Text(summary.profitAmountText)
                     .font(LumaTheme.labelMD)
-                    .foregroundStyle(LumaTheme.onPrimary)
+                    .foregroundStyle(LumaTheme.navyInk)
                     .monospacedDigit()
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Estimasi laba kotor \(profitText)")
+            .accessibilityLabel(summary.profitVoiceOverLabel)
             .accessibilityIdentifier("summary-profit")
 
-            if let coverage = profit.coverageText {
+            if let coverage = summary.profitCoverageText {
                 Text(coverage)
                     .font(LumaTheme.labelSM)
-                    .foregroundStyle(LumaTheme.primaryContainer.opacity(0.85))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("summary-profit-coverage")
             }
 
-            if let note = profit.noteText, !day.isQuiet {
+            if let note = summary.profitNoteText {
                 Text(note)
                     .font(LumaTheme.labelSM)
-                    .foregroundStyle(profit.hasNoRecordedCost ? LumaTheme.warningContainer : LumaTheme.primaryContainer.opacity(0.85))
+                    .foregroundStyle(summary.isProfitNoteWarning ? LumaTheme.warning : LumaTheme.onSurfaceVariant)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("summary-profit-note")
             }
 
-            if day.voidCount > 0 {
-                Text("Dibatalkan hari ini: \(day.voidCount) transaksi · \(MoneyDisplay.rupiah(day.voidedTotal))")
+            if let voidText = summary.voidSummaryText {
+                Text(voidText)
                     .font(LumaTheme.labelSM)
-                    .foregroundStyle(LumaTheme.warningContainer)
+                    .foregroundStyle(LumaTheme.onWarningContainer)
                     .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        LumaTheme.warningContainer,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                    )
                     .accessibilityIdentifier("summary-void")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.onPrimary.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
+        .glacierCard(
+            background: LumaTheme.surface,
+            borderColor: LumaTheme.outlineVariant,
+            radius: LumaTheme.radiusXL
+        )
+        .accessibilityIdentifier("home-summary-details")
     }
 
     private func heroErrorRow(message: String) -> some View {
@@ -921,36 +932,5 @@ private struct HeroStorefrontSilhouette: View {
             context.fill(rect(34, 62, 24, 42, 3), with: .color(LumaTheme.primary))
             context.fill(rect(66, 62, 26, 22, 3), with: .color(LumaTheme.background))
         }
-    }
-}
-
-/// Visual & VoiceOver copy for the D04 PPN payment-vs-net difference strip.
-/// Returns `nil` when `taxDifference == 0` (e.g. PPN OFF).
-private struct HomeTaxDifferenceCopy {
-    let title: String
-    let amountText: String
-    let voiceOverText: String
-
-    static func make(
-        taxDifference: Int64,
-        netSales: Money,
-        recordedTotal: Money
-    ) -> HomeTaxDifferenceCopy? {
-        guard taxDifference != 0 else { return nil }
-        let amountText = MoneyDisplay.rupiah(Money(rupiah: taxDifference))
-        let netText = MoneyDisplay.rupiah(netSales)
-        let recordedText = MoneyDisplay.rupiah(recordedTotal)
-        if taxDifference > 0 {
-            return HomeTaxDifferenceCopy(
-                title: "PPN dalam pembayaran",
-                amountText: amountText,
-                voiceOverText: "PPN dalam pembayaran \(amountText). Total pembayaran Tunai dan QRIS \(recordedText), lebih besar dari total penjualan sebelum PPN \(netText)."
-            )
-        }
-        return HomeTaxDifferenceCopy(
-            title: "Selisih PPN pembayaran",
-            amountText: amountText,
-            voiceOverText: "Selisih PPN pembayaran \(amountText). Total pembayaran Tunai dan QRIS \(recordedText), lebih kecil dari total penjualan sebelum PPN \(netText)."
-        )
     }
 }
