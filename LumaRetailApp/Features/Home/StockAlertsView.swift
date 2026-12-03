@@ -2,117 +2,123 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D04 Beranda's stock warning: the compact preview of D05, placed between the
-/// quick actions and the newest activity (story 4.3, STK-04).
-///
-/// It shows up to three products below zero, each opening its D08 detail, and
-/// "Lihat semua" opens the full D05 list. The three states the owner can tell
-/// apart: still checking, the read failed (with a retry), and the only state
-/// that says "Stok terkendali".
+/// D04 Beranda's stock warning: compact Glacier Blue alert banner matching Stitch
+/// (`d04_beranda/code.html:166-178`) while distinguishing loading, failure, and
+/// healthy states (story 4.3, STK-04).
 struct StockAlertSection: View {
     @ObservedObject var alerts: StockAlertModel
-    /// D05 opens as a sheet from "Lihat semua".
+    /// D05 opens as a sheet from the banner or "Lihat semua".
     let onOpenAll: () -> Void
 
-    /// Beranda previews a few; D05 lists every affected product.
-    private let previewLimit = 3
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            header
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                .stroke(LumaTheme.ink.opacity(0.1))
-        )
-        .accessibilityIdentifier("home-stock-alerts")
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Peringatan stok")
-                .font(LumaTheme.sectionTitle)
-                .foregroundStyle(LumaTheme.ink)
-                .accessibilityAddTraits(.isHeader)
-
-            Spacer(minLength: 8)
-
-            if alerts.alertCount > 0 {
-                Text("\(alerts.alertCount) produk")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(LumaTheme.amber)
-                    .accessibilityIdentifier("home-stock-alerts-count")
-            }
-        }
+        content
+            .accessibilityIdentifier("home-stock-alerts")
     }
 
     @ViewBuilder
     private var content: some View {
         switch alerts.phase {
         case .idle, .loading:
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 ProgressView()
+                    .tint(LumaTheme.primary)
                 Text("Memeriksa stok…")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
             }
-            .frame(minHeight: LumaTheme.minimumHitTarget)
+            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget, alignment: .leading)
+            .padding(LumaTheme.gutterMD)
+            .glacierCard()
 
         case .failed(let message):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.amber)
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.warning)
                     .accessibilityIdentifier("home-stock-alerts-error")
+
                 Button("Coba lagi") {
                     Task { await alerts.load() }
                 }
-                .buttonStyle(.bordered)
-                .tint(LumaTheme.forest)
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.primary)
                 .frame(minHeight: LumaTheme.minimumHitTarget)
                 .accessibilityIdentifier("home-stock-alerts-retry")
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(LumaTheme.gutterMD)
+            .glacierCard(
+                background: LumaTheme.warningContainer,
+                borderColor: LumaTheme.warning.opacity(0.25),
+                radius: LumaTheme.radiusXL
+            )
 
         case .loaded:
             if alerts.products.isEmpty {
                 StockAlertHealthyCard()
                     .accessibilityIdentifier("home-stock-alerts-healthy")
             } else {
-                ForEach(alerts.products.prefix(previewLimit)) { product in
-                    NavigationLink(value: product.id) {
-                        StockAlertRow(summary: product)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("home-stock-alert-row")
-                }
+                Button(action: onOpenAll) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(LumaTheme.warning)
+                            .frame(width: 40, height: 40)
+                            .background(LumaTheme.warning.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
+                            .accessibilityHidden(true)
 
-                // Always reachable with at least one alert: D05 also carries the
-                // retry state and the full list, not only the truncated rows.
-                Button {
-                    onOpenAll()
-                } label: {
-                    Text("Lihat semua")
-                        .font(LumaTheme.helper.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Stok minus (\(alerts.alertCount) produk)")
+                                .font(LumaTheme.titleMD)
+                                .foregroundStyle(LumaTheme.onWarningContainer)
+                                .accessibilityIdentifier("home-stock-alerts-count")
+
+                            Text("\(previewProductSummary) · Cek stok")
+                                .font(LumaTheme.labelSM)
+                                .foregroundStyle(LumaTheme.onWarningContainer.opacity(0.88))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(LumaTheme.warning)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glacierCard(
+                        background: LumaTheme.warningContainer,
+                        borderColor: LumaTheme.warning.opacity(0.18),
+                        radius: LumaTheme.radiusXL
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
                 }
-                .buttonStyle(.bordered)
-                .tint(LumaTheme.forest)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stok minus \(alerts.alertCount) produk, \(previewProductSummary). Ketuk untuk cek stok.")
                 .accessibilityIdentifier("home-stock-alerts-all")
             }
         }
     }
+
+    private var previewProductSummary: String {
+        let names = alerts.products.prefix(2).map(\.name)
+        if names.isEmpty { return "Perlu cek stok" }
+        let base = names.joined(separator: " & ")
+        if alerts.products.count > 2 {
+            return "\(base) +\(alerts.products.count - 2)"
+        }
+        return base
+    }
 }
 
-/// D05 Peringatan stok: the full list of active products below zero.
+/// D05 · Peringatan stok minus: Glacier Blue full list of active products below zero.
 ///
 /// Each row opens its D08 detail, so a restock or a count is one tap away. The
 /// detail calls back after the write, and this list re-reads, so the resolved
-/// product leaves the list before the owner returns to it. Empty is "Stok
-/// terkendali"; a failed read is its own message with a retry.
+/// product leaves the list before the owner returns to it.
 struct StockAlertsView: View {
     @ObservedObject var alerts: StockAlertModel
     let catalog: ProductCatalogModel
@@ -123,20 +129,17 @@ struct StockAlertsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+                    header
+
                     content
                 }
-                .padding(16)
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.top, 12)
+                .padding(.bottom, LumaTheme.gutterLG)
             }
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Peringatan stok")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Tutup") { dismiss() }
-                        .accessibilityIdentifier("stock-alerts-close")
-                }
-            }
+            .background(LumaTheme.background.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UUID.self) { productID in
                 ProductDetailView(
                     catalog: catalog,
@@ -152,51 +155,132 @@ struct StockAlertsView: View {
         .presentationDetents([.medium, .large])
     }
 
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                    .glacierCard(background: LumaTheme.surface, borderColor: LumaTheme.outlineVariant, radius: 22)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Tutup")
+            .accessibilityIdentifier("stock-alerts-close")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Peringatan stok minus")
+                    .font(LumaTheme.headlineMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .accessibilityAddTraits(.isHeader)
+
+                Text(subtitleText)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            }
+
+            Spacer()
+        }
+    }
+
+    private var subtitleText: String {
+        switch alerts.phase {
+        case .idle, .loading:
+            return "Memeriksa saldo stok…"
+        case .failed:
+            return "Gagal memuat daftar peringatan"
+        case .loaded:
+            if alerts.alertCount > 0 {
+                return "\(alerts.alertCount) produk perlu dicek atau ditambah stok"
+            }
+            return "Semua produk aktif terkendali"
+        }
+    }
+
     @ViewBuilder
     private var content: some View {
         switch alerts.phase {
         case .idle, .loading:
-            ProgressView("Memeriksa stok…")
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 32)
+            HStack(spacing: 10) {
+                ProgressView()
+                    .tint(LumaTheme.primary)
+                Text("Memeriksa stok…")
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+            .glacierCard(radius: LumaTheme.radiusXL)
 
         case .failed(let message):
             VStack(alignment: .leading, spacing: 12) {
                 Label(message, systemImage: "exclamationmark.triangle")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.amber)
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.warning)
                     .accessibilityIdentifier("stock-alerts-error")
+
                 Button("Coba lagi") {
                     Task { await alerts.load() }
                 }
-                .buttonStyle(.bordered)
-                .tint(LumaTheme.forest)
-                .frame(minHeight: LumaTheme.minimumHitTarget)
+                .buttonStyle(GlacierPrimaryPillButtonStyle(minHeight: LumaTheme.minimumHitTarget))
                 .accessibilityIdentifier("stock-alerts-retry")
             }
+            .padding(LumaTheme.gutterMD)
+            .glacierCard(
+                background: LumaTheme.warningContainer,
+                borderColor: LumaTheme.warning.opacity(0.25),
+                radius: LumaTheme.radiusXL
+            )
 
         case .loaded:
             if alerts.products.isEmpty {
                 StockAlertHealthyCard()
                     .accessibilityIdentifier("stock-alerts-healthy")
             } else {
-                Text(
-                    "\(alerts.alertCount) produk aktif punya saldo minus. "
-                        + "Buka produknya untuk menerima stok atau mengoreksi hitungan."
-                )
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-                .accessibilityIdentifier("stock-alerts-statement")
+                infoBanner
 
-                ForEach(alerts.products) { product in
-                    NavigationLink(value: product.id) {
-                        StockAlertRow(summary: product)
+                VStack(spacing: 0) {
+                    ForEach(Array(alerts.products.enumerated()), id: \.element.id) { index, product in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(LumaTheme.outlineVariant)
+                                .frame(height: 1)
+                        }
+                        NavigationLink(value: product.id) {
+                            StockAlertRow(summary: product)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("stock-alert-row")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("stock-alert-row")
                 }
+                .glacierCard(background: LumaTheme.surface, borderColor: LumaTheme.outlineVariant, radius: LumaTheme.radiusXL)
+                .clipShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
             }
         }
+    }
+
+    private var infoBanner: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(LumaTheme.warning)
+                .frame(width: 40, height: 40)
+                .background(LumaTheme.warning.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
+                .accessibilityHidden(true)
+
+            Text("Stok minus tidak menghalangi kasir berjualan. Sesuaikan stok setelah barang datang atau dihitung ulang.")
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.onWarningContainer)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("stock-alerts-statement")
+        }
+        .padding(LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glacierCard(
+            background: LumaTheme.warningContainer,
+            borderColor: LumaTheme.warning.opacity(0.18),
+            radius: LumaTheme.radiusXL
+        )
     }
 }
 
@@ -204,37 +288,44 @@ struct StockAlertsView: View {
 /// the same thing.
 private struct StockAlertHealthyCard: View {
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.title3)
-                .foregroundStyle(LumaTheme.forest)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(LumaTheme.success)
+                .frame(width: 40, height: 40)
+                .background(LumaTheme.successContainer, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Stok terkendali")
-                    .font(LumaTheme.body.weight(.semibold))
-                    .foregroundStyle(LumaTheme.ink)
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
                 Text("Semua produk aktif punya saldo nol atau lebih.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.65))
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .padding(14)
+        .glacierCard(background: LumaTheme.surface, borderColor: LumaTheme.outlineVariant, radius: LumaTheme.radiusXL)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Stok terkendali. Semua produk aktif punya saldo nol atau lebih.")
     }
 }
 
-/// One product below zero: its name and how much the recorded balance is short,
-/// in the base unit the balance is stored in.
+/// One product below zero in D05 list: icon, name, unit price, negative stock pill badge, and chevron.
 struct StockAlertRow: View {
     let summary: ProductSummary
 
-    /// The balance is negative by construction, so the row reads "Kurang 2
-    /// bungkus" instead of "-2 bungkus".
-    private var shortageText: String {
+    private var negativeBadgeText: String {
+        guard summary.balance.isNegative else {
+            return ProductFormat.stock(summary.balance, unit: summary.baseUnitLabel)
+        }
+        let short = Quantity(thousandths: -summary.balance.thousandths)
+        return "-\(short.displayText) \(summary.baseUnitLabel)"
+    }
+
+    private var accessibilityShortageText: String {
         guard summary.balance.isNegative else {
             return "Stok \(ProductFormat.stock(summary.balance, unit: summary.baseUnitLabel))"
         }
@@ -243,32 +334,46 @@ struct StockAlertRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(spacing: 12) {
+            Image(systemName: "shippingbox.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(LumaTheme.warning)
+                .frame(width: 40, height: 40)
+                .background(LumaTheme.warningContainer, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
+                .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(summary.name)
-                    .font(LumaTheme.body.weight(.semibold))
-                    .foregroundStyle(LumaTheme.ink)
-                Text(shortageText)
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.amber)
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                Text("\(MoneyDisplay.rupiah(summary.sellingPrice)) / \(summary.baseUnitLabel)")
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .monospacedDigit()
             }
 
             Spacer(minLength: 8)
 
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink.opacity(0.4))
-                .accessibilityHidden(true)
+            HStack(spacing: 8) {
+                Text(negativeBadgeText)
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.onWarningContainer)
+                    .monospacedDigit()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(LumaTheme.warningContainer, in: Capsule())
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(12)
-        .frame(minHeight: LumaTheme.minimumHitTarget + 12)
-        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                .stroke(LumaTheme.amber.opacity(0.35))
-        )
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(minHeight: 68)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(summary.name), \(shortageText)")
+        .accessibilityLabel("\(summary.name), \(accessibilityShortageText)")
     }
 }

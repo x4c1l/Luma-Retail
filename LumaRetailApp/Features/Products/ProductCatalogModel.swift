@@ -43,6 +43,8 @@ final class ProductCatalogModel: ObservableObject {
     /// Active vs archived product readiness for Beranda D04, independent of
     /// D06's active search text and activity filter.
     @Published private(set) var homeCatalogStatus: HomeJourneyBoard.CatalogStatus = .idle
+    /// Active products previewed on D04 Jual Cepat tiles without mutating D06 state.
+    @Published private(set) var homeQuickProducts: [ProductSummary] = []
 
     private let store: any ProductStore & StockStore
     private var generation = 0
@@ -106,8 +108,10 @@ final class ProductCatalogModel: ObservableObject {
         do {
             let all = try await store.listProducts(ProductQuery(search: "", filter: .all))
             guard token == homeCatalogGeneration else { return }
-            let activeCount = all.count(where: \.isActive)
+            let activeProducts = all.filter(\.isActive)
+            let activeCount = activeProducts.count
             let archivedCount = all.count - activeCount
+            homeQuickProducts = Array(activeProducts.prefix(4))
             homeCatalogStatus = .loaded(
                 activeProductCount: activeCount,
                 archivedProductCount: archivedCount

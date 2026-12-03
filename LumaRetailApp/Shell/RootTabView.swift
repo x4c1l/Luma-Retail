@@ -20,7 +20,8 @@ enum RootTab: Hashable, CaseIterable {
     }
 }
 
-/// Bottom shell: Beranda, Produk, Scan, Penjualan, Pengaturan.
+/// Bottom shell: floating Glacier Blue capsule tab bar (Beranda, Produk, raised Scan
+/// circle, Penjualan, Pengaturan).
 ///
 /// Scan opens the same D12 camera in `.sale` mode from every tab, bound to the
 /// one active `CartModel`, so a barcode adds a unit no matter where the owner
@@ -38,8 +39,7 @@ struct RootTabView: View {
     let printerManager: PrinterManager
     let backupRestore: BackupRestoreModel
 
-    @State private var selection: RootTab
-    /// The last real destination. Scan returns here, never to the empty tab.
+    /// Active tab destination.
     @State private var destination: RootTab
     @State private var showScan = false
     @State private var showCreateProduct = false
@@ -75,12 +75,11 @@ struct RootTabView: View {
         self.receiptTemplate = receiptTemplate
         self.printerManager = printerManager
         self.backupRestore = backupRestore
-        _selection = State(initialValue: initialTab)
-        _destination = State(initialValue: initialTab)
+        _destination = State(initialValue: initialTab.destination ?? .home)
     }
 
     var body: some View {
-        TabView(selection: $selection) {
+        TabView(selection: $destination) {
             HomeView(
                 storeName: storeName,
                 cart: cart,
@@ -89,22 +88,15 @@ struct RootTabView: View {
                 catalog: catalog,
                 scanner: scanner
             )
-                .tabItem { Label("Beranda", systemImage: "house") }
-                .tag(RootTab.home)
+            .toolbar(.hidden, for: .tabBar)
+            .tag(RootTab.home)
 
             ProductsView(catalog: catalog, scanner: scanner)
-                .tabItem { Label("Produk", systemImage: "shippingbox") }
+                .toolbar(.hidden, for: .tabBar)
                 .tag(RootTab.products)
 
-            // The Scan tab is an action, not a destination: the placeholder is
-            // never shown because selecting it opens the camera and puts the
-            // selection back on the tab the owner came from.
-            Color.clear
-                .tabItem { Label("Scan", systemImage: "barcode.viewfinder") }
-                .tag(RootTab.scan)
-
             SalesView(cart: cart, sales: salesHistory, catalog: catalog, scanner: scanner)
-                .tabItem { Label("Penjualan", systemImage: "chart.bar") }
+                .toolbar(.hidden, for: .tabBar)
                 .tag(RootTab.sales)
 
             SettingsView(
@@ -115,24 +107,21 @@ struct RootTabView: View {
                 printerManager: printerManager,
                 backupRestore: backupRestore
             )
-                .tabItem { Label("Pengaturan", systemImage: "gearshape") }
-                .tag(RootTab.settings)
+            .toolbar(.hidden, for: .tabBar)
+            .tag(RootTab.settings)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            FloatingCapsuleTabBar(
+                selection: $destination,
+                onScan: {
+                    if !showScan {
+                        showScan = true
+                    }
+                }
+            )
         }
         .environmentObject(printerManager)
-        .tint(LumaTheme.forest)
-        .onChange(of: selection) { _, selected in
-            guard let next = selected.destination else {
-                // Scan: go back to the tab the owner came from and open the
-                // camera over it. The tab bar never keeps Scan selected, so a
-                // cancel needs no state repair.
-                selection = destination
-                if !showScan {
-                    showScan = true
-                }
-                return
-            }
-            destination = next
-        }
+        .tint(LumaTheme.primary)
         .fullScreenCover(isPresented: $showScan, onDismiss: handleScanDismiss) {
             ScanView(
                 store: scanner,
@@ -192,5 +181,94 @@ struct RootTabView: View {
             pendingOpenCart = false
             showCart = true
         }
+    }
+}
+
+/// Glacier Blue floating capsule tab bar matched to Stitch (`d04_beranda/code.html:324-349`).
+/// Preserves native `.isTabBar` and `.isSelected` accessibility semantics for VoiceOver & XCTest.
+private struct FloatingCapsuleTabBar: View {
+    @Binding var selection: RootTab
+    let onScan: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            tabButton(.home, title: "Beranda", icon: "house", activeIcon: "house.fill", id: "tab-home")
+            tabButton(.products, title: "Produk", icon: "shippingbox", activeIcon: "shippingbox.fill", id: "tab-products")
+            scanButton
+            tabButton(.sales, title: "Penjualan", icon: "doc.text", activeIcon: "doc.text.fill", id: "tab-sales")
+            tabButton(.settings, title: "Pengaturan", icon: "gearshape", activeIcon: "gearshape.fill", id: "tab-settings")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            Capsule()
+                .fill(LumaTheme.surface)
+                .shadow(color: LumaTheme.navyInk.opacity(0.08), radius: 12, x: 0, y: 4)
+        )
+        .overlay(
+            Capsule()
+                .stroke(LumaTheme.outlineVariant, lineWidth: 1)
+        )
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isTabBar)
+        .accessibilityLabel("Navigasi utama")
+    }
+
+    private func tabButton(
+        _ tab: RootTab,
+        title: String,
+        icon: String,
+        activeIcon: String,
+        id: String
+    ) -> some View {
+        let isSelected = selection == tab
+        return Button {
+            selection = tab
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: isSelected ? activeIcon : icon)
+                    .font(.system(size: 19, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? LumaTheme.glacierActive : LumaTheme.onSurfaceVariant)
+                Text(title)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(isSelected ? LumaTheme.primary : LumaTheme.onSurfaceVariant)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier(id)
+    }
+
+    private var scanButton: some View {
+        Button(action: onScan) {
+            ZStack {
+                Circle()
+                    .fill(LumaTheme.primary)
+                    .frame(width: 56, height: 56)
+                    .overlay(
+                        Circle()
+                            .stroke(LumaTheme.background, lineWidth: 4)
+                    )
+                    .shadow(color: LumaTheme.navyInk.opacity(0.16), radius: 8, x: 0, y: 3)
+
+                Image(systemName: "barcode.viewfinder")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(LumaTheme.onPrimary)
+            }
+            .offset(y: -8)
+            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Scan barcode")
+        .accessibilityIdentifier("tab-scan")
     }
 }

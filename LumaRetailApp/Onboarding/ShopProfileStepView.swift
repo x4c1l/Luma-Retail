@@ -2,9 +2,9 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D02 · Profil toko. Store name is required, phone number is optional and local
-/// by default, and phone sharing uses a separate opt-in toggle below the number
-/// with clear purpose and inline validation (IMG_4084 hierarchy, ONB-01..03).
+/// D02 · Profil toko: Glacier Blue top bar, storefront illustration, icon-prefixed
+/// inputs (store name required, optional local phone), and separate opt-in consent
+/// toggle card below the number (ONB-01..03, TR §7).
 struct ShopProfileStepView: View {
     @ObservedObject var session: AppSession
 
@@ -17,61 +17,81 @@ struct ShopProfileStepView: View {
         case phone
     }
 
+    private var previewStoreTitle: String {
+        let trimmed = session.draft.shopName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Toko Anda" : trimmed
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
 
-                field(
-                    label: "Nama toko",
-                    note: "Wajib. Muncul di Beranda dan struk.",
-                    icon: "storefront",
-                    error: nameError,
-                    errorIdentifier: "shop-name-error"
-                ) {
-                    TextField("Contoh: Warung Bu Sari", text: $session.draft.shopName)
-                        .focused($focusedField, equals: .name)
-                        .textInputAutocapitalization(.words)
-                        .submitLabel(.next)
-                        .onSubmit { handleNameNext() }
-                        .accessibilityIdentifier("shop-name")
+                HStack {
+                    Spacer()
+                    ProfileStorefrontArtwork(title: previewStoreTitle)
+                        .frame(width: 248, height: 148)
+                        .accessibilityHidden(true)
+                    Spacer()
                 }
+                .padding(.vertical, 4)
 
-                field(
-                    label: "Nomor telepon (opsional)",
-                    note: "Boleh dikosongkan. Disimpan di perangkat ini.",
-                    icon: "phone",
-                    error: phoneError,
-                    errorIdentifier: "shop-phone-error"
-                ) {
-                    TextField("Contoh: 0812-3456-7890", text: phoneBinding)
-                        .focused($focusedField, equals: .phone)
-                        .keyboardType(.phonePad)
-                        .submitLabel(.done)
-                        .onSubmit { advance() }
-                        .accessibilityIdentifier("shop-phone")
+                VStack(alignment: .leading, spacing: 14) {
+                    iconField(
+                        icon: "storefront",
+                        iconColor: LumaTheme.primary,
+                        isFocused: focusedField == .name,
+                        error: nameError,
+                        errorIdentifier: "shop-name-error"
+                    ) {
+                        TextField("Nama toko (wajib)", text: $session.draft.shopName)
+                            .focused($focusedField, equals: .name)
+                            .textInputAutocapitalization(.words)
+                            .submitLabel(.next)
+                            .onSubmit { handleNameNext() }
+                            .accessibilityLabel("Nama toko")
+                            .accessibilityIdentifier("shop-name")
+                    }
+
+                    iconField(
+                        icon: "phone",
+                        iconColor: LumaTheme.onSurfaceVariant,
+                        isFocused: focusedField == .phone,
+                        error: phoneError,
+                        errorIdentifier: "shop-phone-error"
+                    ) {
+                        TextField("Nomor telepon (opsional)", text: phoneBinding)
+                            .focused($focusedField, equals: .phone)
+                            .keyboardType(.phonePad)
+                            .submitLabel(.done)
+                            .onSubmit { advance() }
+                            .monospacedDigit()
+                            .accessibilityLabel("Nomor telepon")
+                            .accessibilityIdentifier("shop-phone")
+                    }
+
+                    consentCard
                 }
-
-                consentCard
             }
-            .padding(24)
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, LumaTheme.gutterMD)
         }
-        .background(LumaTheme.paper.ignoresSafeArea())
+        .background(LumaTheme.surface.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 12) {
+            VStack(spacing: 14) {
                 OnboardingProgressBar(currentStep: 1, totalSteps: 2)
 
                 Button(action: advance) {
                     Text("Lanjut")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(LumaTheme.forest)
+                .buttonStyle(GlacierPrimaryPillButtonStyle())
                 .accessibilityIdentifier("shop-next")
             }
-            .padding(24)
-            .background(LumaTheme.paper)
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, LumaTheme.gutterLG)
+            .background(LumaTheme.surface)
         }
         .onAppear { focusedField = .name }
         .onChange(of: session.draft.shopName) { _, newValue in
@@ -96,119 +116,110 @@ struct ShopProfileStepView: View {
                     validateFocusedFieldIfNeeded()
                     focusedField = nil
                 }
-                .tint(LumaTheme.forest)
+                .tint(LumaTheme.primary)
             }
         }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button {
-                    focusedField = nil
-                    session.returnToWelcome()
-                } label: {
-                    Label("Kembali", systemImage: "chevron.left")
-                        .font(LumaTheme.helper.weight(.semibold))
-                }
-                .tint(LumaTheme.forest)
-                .frame(minHeight: LumaTheme.minimumHitTarget)
-                .accessibilityIdentifier("shop-back")
-
-                Spacer()
-
-                Text("Langkah 1 dari 2")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+        HStack(spacing: 12) {
+            Button {
+                focusedField = nil
+                session.returnToWelcome()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                    .background(LumaTheme.background.opacity(0.65), in: Circle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Kembali ke Welcome")
+            .accessibilityIdentifier("shop-back")
 
             Text("Profil toko")
-                .font(LumaTheme.screenTitle)
-                .foregroundStyle(LumaTheme.ink)
+                .font(LumaTheme.headlineLG)
+                .foregroundStyle(LumaTheme.navyInk)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("Nama toko cukup untuk mulai berjualan. Semua data tetap di perangkat ini.")
-                .font(LumaTheme.body)
-                .foregroundStyle(LumaTheme.ink.opacity(0.75))
-                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
         }
     }
 
     private var consentCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(PhoneRegistrationConsentMetadata.approvedPurposeSummary)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.78))
-                .fixedSize(horizontal: false, vertical: true)
-
-            Toggle(
-                "Kirim nomor telepon toko (opsional)",
-                isOn: $session.draft.phoneConsent
-            )
-            .font(LumaTheme.body)
-            .tint(LumaTheme.forest)
+            Toggle(isOn: $session.draft.phoneConsent) {
+                Text("Simpan nomor Toko")
+                    .font(LumaTheme.labelLG)
+                    .foregroundStyle(LumaTheme.navyInk)
+            }
+            .tint(LumaTheme.glacierActive)
+            .accessibilityLabel("Persetujuan pengiriman nomor toko")
             .accessibilityIdentifier("shop-phone-consent")
 
+            Text(PhoneRegistrationConsentMetadata.approvedPurposeSummary)
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
+
             if session.draft.phoneConsent && (session.draft.phone ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Isi nomor telepon di atas untuk mengirim, atau biarkan mati agar tetap lokal.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.amber)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("shop-phone-consent-note")
-            } else {
-                Text("Bawaan mati. Antrean tetap aman saat offline dan persetujuan bisa dicabut kapan saja di Pengaturan.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.62))
-                    .fixedSize(horizontal: false, vertical: true)
+                Label(
+                    "Isi nomor telepon di atas untuk mengirim, atau biarkan mati agar tetap lokal.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.warning)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("shop-phone-consent-note")
             }
         }
-        .padding(14)
+        .padding(LumaTheme.gutterMD)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.sage.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(LumaTheme.ink.opacity(0.1))
+        .glacierCard(
+            background: LumaTheme.background,
+            borderColor: LumaTheme.outlineVariant,
+            radius: LumaTheme.radiusLG
         )
         .accessibilityIdentifier("shop-phone-consent-card")
     }
 
-    private func field<Content: View>(
-        label: String,
-        note: String,
+    private func iconField<Content: View>(
         icon: String,
+        iconColor: Color,
+        isFocused: Bool,
         error: String?,
         errorIdentifier: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(LumaTheme.helper.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink)
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .foregroundStyle(LumaTheme.forest)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(iconColor)
+                    .frame(width: 24)
                     .accessibilityHidden(true)
+
                 content()
-                    .font(LumaTheme.body)
+                    .font(LumaTheme.bodyLG)
+                    .foregroundStyle(LumaTheme.navyInk)
             }
-            .padding(12)
-            .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(error != nil ? LumaTheme.amber : LumaTheme.ink.opacity(0.12))
+            .padding(.horizontal, 16)
+            .frame(minHeight: LumaTheme.primaryPillHeight)
+            .glacierCard(
+                background: LumaTheme.surface,
+                borderColor: error != nil
+                    ? LumaTheme.warning
+                    : (isFocused ? LumaTheme.glacierActive : LumaTheme.outline),
+                lineWidth: (error != nil || isFocused) ? 1.5 : 1,
+                radius: LumaTheme.radiusLG
             )
 
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.amber)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(errorIdentifier)
-            } else {
-                Text(note)
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -269,7 +280,83 @@ struct ShopProfileStepView: View {
     }
 }
 
-/// Compact pill progress indicator shared between D02 and D03 (IMG_4084 / IMG_4087 pattern).
+/// Glacier Blue storefront illustration for D02 (`248x148`).
+private struct ProfileStorefrontArtwork: View {
+    let title: String
+
+    var body: some View {
+        ZStack {
+            Canvas { context, size in
+                let sx = size.width / 248
+                let sy = size.height / 148
+                func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ rx: CGFloat = 0) -> Path {
+                    Path(roundedRect: CGRect(x: x * sx, y: y * sy, width: w * sx, height: h * sy), cornerRadius: rx * sx)
+                }
+
+                let frame = rect(20, 16, 184, 118, 14)
+                context.fill(frame, with: .color(LumaTheme.background))
+                context.stroke(frame, with: .color(LumaTheme.outline), lineWidth: 1.5 * sx)
+
+                // Navy awning top + 7 scallops
+                context.fill(rect(20, 16, 184, 22, 10), with: .color(LumaTheme.primary))
+                context.fill(rect(20, 28, 184, 10, 0), with: .color(LumaTheme.primary))
+                let scallops: [(CGFloat, CGFloat)] = [(20, 26), (46, 26), (72, 26), (98, 28), (126, 26), (152, 26), (178, 26)]
+                for (index, scallop) in scallops.enumerated() {
+                    let color = index.isMultiple(of: 2) ? LumaTheme.glacierHighlight : LumaTheme.primaryContainer
+                    var path = Path()
+                    let x0 = scallop.0 * sx
+                    let w = scallop.1 * sx
+                    path.move(to: CGPoint(x: x0, y: 38 * sy))
+                    path.addLine(to: CGPoint(x: x0 + w, y: 38 * sy))
+                    path.addLine(to: CGPoint(x: x0 + w, y: 45 * sy))
+                    path.addQuadCurve(to: CGPoint(x: x0, y: 45 * sy), control: CGPoint(x: x0 + w / 2, y: 57 * sy))
+                    path.closeSubpath()
+                    context.fill(path, with: .color(color))
+                }
+
+                // 3 Mini Item Tiles
+                let tiles: [CGFloat] = [34, 89, 144]
+                for (index, x) in tiles.enumerated() {
+                    let card = rect(x, 84, 46, 40, 8)
+                    context.fill(card, with: .color(LumaTheme.surface))
+                    context.stroke(card, with: .color(LumaTheme.outlineVariant), lineWidth: 1)
+                    if index == 0 {
+                        context.fill(rect(x + 10, 94, 26, 14, 3), with: .color(LumaTheme.glacierHighlight.opacity(0.35)))
+                    } else if index == 1 {
+                        context.fill(
+                            Path(ellipseIn: CGRect(x: 104 * sx, y: 93 * sy, width: 16 * sx, height: 16 * sy)),
+                            with: .color(LumaTheme.glacierActive.opacity(0.25))
+                        )
+                    } else {
+                        context.fill(rect(x + 11, 94, 24, 14, 3), with: .color(LumaTheme.primaryContainer))
+                    }
+                    context.fill(rect(x + 8, 114, 30, 4, 2), with: .color(LumaTheme.primary.opacity(0.4)))
+                }
+
+                // Small pot plant
+                context.fill(rect(212, 114, 18, 20, 6), with: .color(LumaTheme.primary))
+                context.fill(
+                    Path(ellipseIn: CGRect(x: 209 * sx, y: 94 * sy, width: 12 * sx, height: 18 * sy)),
+                    with: .color(LumaTheme.glacierHighlight)
+                )
+                context.fill(
+                    Path(ellipseIn: CGRect(x: 220 * sx, y: 93 * sy, width: 12 * sx, height: 18 * sy)),
+                    with: .color(LumaTheme.glacierActive)
+                )
+            }
+
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(LumaTheme.navyInk)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 156)
+                .position(x: 112, y: 69)
+        }
+    }
+}
+
+/// Pill progress indicator shared between D02 and D03 (`Langkah X dari 2`).
 struct OnboardingProgressBar: View {
     let currentStep: Int
     let totalSteps: Int
@@ -278,10 +365,11 @@ struct OnboardingProgressBar: View {
         HStack(spacing: 6) {
             ForEach(1...totalSteps, id: \.self) { step in
                 Capsule()
-                    .fill(step == currentStep ? LumaTheme.forest : LumaTheme.ink.opacity(0.16))
-                    .frame(width: step == currentStep ? 24 : 8, height: 6)
+                    .fill(step == currentStep ? LumaTheme.primary : LumaTheme.outline)
+                    .frame(width: step == currentStep ? 24 : 6, height: 6)
             }
         }
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Langkah \(currentStep) dari \(totalSteps)")
     }
 }

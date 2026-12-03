@@ -1,9 +1,9 @@
 import SwiftUI
 import LumaStore
 
-/// D03 · Pengaturan awal. Fixed Indonesia · Rupiah summary, PPN toggle OFF by
-/// default revealing percentage entry with inline validation only when active,
-/// and offline-capable Mulai jualan completion (IMG_4087 hierarchy, ONB-01/02).
+/// D03 · Pengaturan awal: Glacier Blue fixed Indonesia & Rupiah cards,
+/// two-card PPN picker (`Ya, pakai PPN` / `Tidak pakai`), and rate field
+/// shown when enabled (ONB-01/02).
 struct InitialSettingsStepView: View {
     @ObservedObject var session: AppSession
 
@@ -16,42 +16,43 @@ struct InitialSettingsStepView: View {
             VStack(alignment: .leading, spacing: 20) {
                 header
 
-                localeCard
+                localeSection
 
-                ppnCard
+                ppnSection
 
                 if let errorText {
                     Label(errorText, systemImage: "exclamationmark.triangle")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.amber)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.warning)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("onboarding-ppn-error")
                 }
             }
-            .padding(24)
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, LumaTheme.gutterMD)
         }
-        .background(LumaTheme.paper.ignoresSafeArea())
+        .background(LumaTheme.surface.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 12) {
+            VStack(spacing: 14) {
                 OnboardingProgressBar(currentStep: 2, totalSteps: 2)
 
                 Button(action: finish) {
                     if session.isSaving {
                         ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                            .tint(LumaTheme.onPrimary)
                     } else {
                         Text("Mulai jualan")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(LumaTheme.forest)
+                .buttonStyle(GlacierPrimaryPillButtonStyle())
                 .accessibilityIdentifier("onboarding-finish")
                 .disabled(session.isSaving)
             }
-            .padding(24)
-            .background(LumaTheme.paper)
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, LumaTheme.gutterLG)
+            .background(LumaTheme.surface)
         }
         .onAppear {
             rateText = session.draft.ppnRateBasisPoints.map(PPNPercent.text(fromBasisPoints:)) ?? ""
@@ -62,6 +63,9 @@ struct InitialSettingsStepView: View {
                 rateFocused = false
                 session.draft.ppnRateBasisPoints = nil
             } else {
+                if rateText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    rateText = "11"
+                }
                 session.draft.ppnRateBasisPoints = PPNPercent.basisPoints(from: rateText)
             }
             Task { await session.persistDraft() }
@@ -81,112 +85,218 @@ struct InitialSettingsStepView: View {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("Selesai") { rateFocused = false }
-                    .tint(LumaTheme.forest)
+                    .tint(LumaTheme.primary)
             }
         }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button {
-                    rateFocused = false
-                    session.returnToShopProfile()
-                } label: {
-                    Label("Kembali", systemImage: "chevron.left")
-                        .font(LumaTheme.helper.weight(.semibold))
-                }
-                .tint(LumaTheme.forest)
-                .frame(minHeight: LumaTheme.minimumHitTarget)
-                .accessibilityIdentifier("onboarding-back")
-
-                Spacer()
-
-                Text("Langkah 2 dari 2")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+        HStack(spacing: 12) {
+            Button {
+                rateFocused = false
+                session.returnToShopProfile()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                    .background(LumaTheme.background.opacity(0.65), in: Circle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Kembali ke Profil toko")
+            .accessibilityIdentifier("onboarding-back")
 
             Text("Pengaturan awal")
-                .font(LumaTheme.screenTitle)
-                .foregroundStyle(LumaTheme.ink)
+                .font(LumaTheme.headlineLG)
+                .foregroundStyle(LumaTheme.navyInk)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("Bahasa dan mata uang tetap untuk V1. PPN bisa dinyalakan sekarang atau nanti.")
-                .font(LumaTheme.body)
-                .foregroundStyle(LumaTheme.ink.opacity(0.75))
-                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
         }
     }
 
-    private var localeCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Indonesia · Rupiah", systemImage: "globe.asia.australia")
-                    .font(LumaTheme.body.weight(.semibold))
-                    .foregroundStyle(LumaTheme.ink)
-                Spacer()
-                Text("IDR")
-                    .font(LumaTheme.helper.weight(.semibold))
-                    .foregroundStyle(LumaTheme.forest)
-            }
-            if !session.draft.shopName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Toko: \(session.draft.shopName)")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(LumaTheme.ink.opacity(0.1))
-        )
-    }
-
-    private var ppnCard: some View {
+    private var localeSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle("Tambahkan PPN", isOn: $session.draft.ppnEnabled)
-                .font(LumaTheme.body.weight(.semibold))
-                .tint(LumaTheme.forest)
-                .accessibilityIdentifier("onboarding-ppn-toggle")
+            Text("Wilayah & mata uang")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+
+            HStack(spacing: 12) {
+                Text("ID")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.primary)
+                    .frame(width: 40, height: 40)
+                    .background(LumaTheme.background, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
+
+                Text("Indonesia")
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
+                Spacer()
+
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(LumaTheme.glacierActive)
+            }
+            .padding(14)
+            .glacierCard(background: LumaTheme.surface, borderColor: LumaTheme.outline, radius: LumaTheme.radiusLG)
+
+            HStack(spacing: 12) {
+                Text("Rp")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.onPrimaryContainer)
+                    .frame(width: 40, height: 40)
+                    .background(LumaTheme.primaryContainer, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Rupiah (IDR)")
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                    Text("Format Rp10.000 · 0,5 kg")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .monospacedDigit()
+                }
+
+                Spacer()
+
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(LumaTheme.glacierActive)
+            }
+            .padding(14)
+            .glacierCard(background: LumaTheme.surface, borderColor: LumaTheme.outline, radius: LumaTheme.radiusLG)
+        }
+    }
+
+    private var ppnSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Apakah toko memungut PPN?")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+
+            HStack(spacing: 12) {
+                ppnChoiceCard(
+                    title: "Ya, pakai PPN",
+                    icon: "checkmark.seal",
+                    selected: session.draft.ppnEnabled,
+                    identifier: "onboarding-ppn-yes"
+                ) {
+                    session.draft.ppnEnabled = true
+                }
+
+                ppnChoiceCard(
+                    title: "Tidak pakai",
+                    icon: "doc.plaintext",
+                    selected: !session.draft.ppnEnabled,
+                    identifier: "onboarding-ppn-no"
+                ) {
+                    session.draft.ppnEnabled = false
+                }
+            }
+            .accessibilityIdentifier("onboarding-ppn-toggle")
 
             if session.draft.ppnEnabled {
-                Text("Tarif PPN (%)")
-                    .font(LumaTheme.helper.weight(.semibold))
-                    .foregroundStyle(LumaTheme.ink)
-                TextField("Contoh: 11 atau 11,5", text: $rateText)
-                    .font(LumaTheme.body)
-                    .keyboardType(.decimalPad)
-                    .submitLabel(.done)
-                    .onSubmit { finish() }
-                    .focused($rateFocused)
-                    .padding(12)
-                    .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(errorText != nil ? LumaTheme.amber : LumaTheme.ink.opacity(0.12))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Tarif PPN (%)")
+                        .font(LumaTheme.labelMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+
+                    HStack(spacing: 8) {
+                        TextField("11", text: $rateText)
+                            .font(LumaTheme.bodyLG)
+                            .foregroundStyle(LumaTheme.navyInk)
+                            .monospacedDigit()
+                            .keyboardType(.decimalPad)
+                            .submitLabel(.done)
+                            .onSubmit { finish() }
+                            .focused($rateFocused)
+                            .accessibilityIdentifier("onboarding-ppn-rate")
+
+                        Text("%")
+                            .font(LumaTheme.labelLG)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: errorText != nil ? LumaTheme.warning : (rateFocused ? LumaTheme.glacierActive : LumaTheme.outline),
+                        lineWidth: (errorText != nil || rateFocused) ? 1.5 : 1,
+                        radius: LumaTheme.radiusMD
                     )
-                    .accessibilityIdentifier("onboarding-ppn-rate")
-                Text("Berlaku untuk penjualan berikutnya. Bisa diubah di Pengaturan.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.65))
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("PPN mati. Penjualan dicatat tanpa pajak tambahan.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.65))
-                    .fixedSize(horizontal: false, vertical: true)
+
+                    Text("Diskon transaksi dihitung sebelum PPN.")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(LumaTheme.gutterMD)
+                .glacierCard(
+                    background: LumaTheme.background,
+                    borderColor: LumaTheme.outlineVariant,
+                    radius: LumaTheme.radiusLG
+                )
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(LumaTheme.ink.opacity(0.12))
-        )
+    }
+
+    private func ppnChoiceCard(
+        title: String,
+        icon: String,
+        selected: Bool,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(selected ? LumaTheme.onPrimary : LumaTheme.primary)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            selected ? LumaTheme.primary : LumaTheme.background,
+                            in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                        )
+
+                    Spacer()
+
+                    ZStack {
+                        Circle()
+                            .fill(selected ? LumaTheme.glacierActive : Color.clear)
+                            .frame(width: 20, height: 20)
+                        Circle()
+                            .stroke(selected ? LumaTheme.glacierActive : LumaTheme.outline, lineWidth: 2)
+                            .frame(width: 20, height: 20)
+                        if selected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(LumaTheme.onPrimary)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                Text(title)
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(LumaTheme.gutterMD)
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+            .glacierCard(
+                background: selected ? LumaTheme.primaryContainer.opacity(0.35) : LumaTheme.surface,
+                borderColor: selected ? LumaTheme.glacierActive : LumaTheme.outline,
+                lineWidth: selected ? 2 : 1,
+                radius: LumaTheme.radiusLG
+            )
+            .contentShape(RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
     }
 
     private func finish() {
