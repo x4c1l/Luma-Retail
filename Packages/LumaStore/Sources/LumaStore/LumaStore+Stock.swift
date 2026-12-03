@@ -208,7 +208,7 @@ extension LumaStore {
         try Self.lastReceiptCost(productID: productID, connection: connection)
     }
 
-    /// Newest receipt that carried a cost, by event time then id.
+    /// Newest receipt that carried a cost, by event time then rowid.
     static func lastReceiptCost(
         productID: UUID,
         connection: SQLiteConnection
@@ -217,7 +217,7 @@ extension LumaStore {
             SELECT unit_cost_rupiah
             FROM stock_movement
             WHERE product_id = ? AND kind = 'receipt' AND unit_cost_rupiah IS NOT NULL
-            ORDER BY event_at_ms DESC, id DESC
+            ORDER BY event_at_ms DESC, rowid DESC
             LIMIT 1
             """)
         try statement.bindText(productID.uuidString, at: 1)

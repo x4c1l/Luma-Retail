@@ -480,7 +480,7 @@ final class StockStoreTests: XCTestCase {
                   AND b.quantity_thousandths <> (
                       SELECT balance_after_thousandths FROM stock_movement
                       WHERE product_id = b.product_id
-                      ORDER BY event_at_ms DESC, id DESC LIMIT 1
+                      ORDER BY event_at_ms DESC, rowid DESC LIMIT 1
                   )
                 """),
             0
@@ -491,7 +491,7 @@ final class StockStoreTests: XCTestCase {
 
     // MARK: - STK-03 reads
 
-    /// The history is ordered by event time, with id as the tie-break, and it
+    /// The history is ordered by event time, with rowid as the tie-break, and it
     /// carries the source, the supplier and the reason.
     func testHistoryIsOrderedByEventTimeAndCarriesTheSource() async throws {
         let (database, store, product) = try await makeStore()
@@ -538,6 +538,157 @@ final class StockStoreTests: XCTestCase {
         XCTAssertEqual(history.map(\.occurredAt), [first, second, third])
         XCTAssertEqual(history.map(\.sourceReference), ["Nota A", "Nota C", "Nota B"])
         XCTAssertEqual(history.map(\.supplier), ["Toko A", "Toko C", "Toko B"])
+        await store.close()
+        _ = database
+    }
+
+    /// Deterministic repro for same-millisecond writes with inverted UUIDs:
+    /// `stockMovements` must follow write order (`rowid`) and survive VACUUM + backup/restore.
+    func testSameMillisecondMovementsPreserveWriteOrderAgainstInvertedUUIDs() async throws {
+        let (database, store, product) = try await makeStore(
+            opening: Quantity(thousandths: 10_000)
+        )
+        _ = try await store.receiveStock(
+            StockReceiptRequest(
+                productID: product.id,
+                unitID: product.baseUnitID,
+                quantityThousandths: 5_000,
+                costPerUnitRupiah: 2_000,
+                supplier: "CV Pertama",
+                sourceReference: "Nota-1"
+            )
+        )
+        _ = try await store.addToCart(productID: product.id, quantityThousandths: 2_000)
+        _ = try await store.checkout(CheckoutRequest(checkoutID: UUID(), method: .cash))
+        _ = try await store.correctStockCount(
+            StockCountRequest(
+                productID: product.id,
+                countedThousandths: 20_000,
+                reason: "Opname"
+            )
+        )
+
+        let raw = try database.rawConnection()
+        var rowIDs: [Int64] = []
+        let select = try raw.prepare(
+            "SELECT rowid FROM stock_movement WHERE product_id = ? ORDER BY rowid"
+        )
+        try select.bindText(product.id.uuidString, at: 1)
+        while try select.step() {
+            rowIDs.append(select.columnInt64(0))
+        }
+        XCTAssertEqual(rowIDs.count, 4)
+
+        let invertedUUIDs = [
+            "FFFFFFFF-0000-4000-8000-000000000001",
+            "BBBBBBBB-0000-4000-8000-000000000002",
+            "77777777-0000-4000-8000-000000000003",
+            "00000000-0000-4000-8000-000000000004"
+        ]
+        let sameTimestampMs: Int64 = 1_700_000_000_000
+        for (rowID, forcedUUID) in zip(rowIDs, invertedUUIDs) {
+            let update = try raw.prepare(
+                "UPDATE stock_movement SET id = ?, event_at_ms = ? WHERE rowid = ?"
+            )
+            try update.bindText(forcedUUID, at: 1)
+            try update.bindInt64(sameTimestampMs, at: 2)
+            try update.bindInt64(rowID, at: 3)
+            try update.run()
+        }
+        raw.close()
+
+        let history = try await store.stockMovements(productID: product.id)
+        XCTAssertEqual(history.map(\.kind), [.opening, .receipt, .sale, .count])
+        XCTAssertEqual(history.map(\.id.uuidString), invertedUUIDs)
+        for index in 1..<history.count {
+            XCTAssertEqual(history[index].balanceBefore, history[index - 1].balanceAfter)
+        }
+        XCTAssertEqual(history.last?.balanceAfter, Quantity(thousandths: 20_000))
+
+        // Verify VACUUM and backup/restore both preserve relative rowid order.
+        let vacuumConn = try database.rawConnection()
+        try vacuumConn.execute("VACUUM")
+        vacuumConn.close()
+        let afterVacuum = try await store.stockMovements(productID: product.id)
+        XCTAssertEqual(afterVacuum.map(\.kind), [.opening, .receipt, .sale, .count])
+
+        let backupURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stock-rowid-\(UUID().uuidString).lumabackup")
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+        _ = try await store.exportBackup(to: backupURL)
+        await store.close()
+
+        let restoredDB = try makeTestDatabase()
+        let restoredStore = try restoredDB.open()
+        let preview = try await restoredStore.inspectBackup(at: backupURL)
+        _ = try await restoredStore.replaceStore(using: preview)
+        let afterRestore = try await restoredStore.stockMovements(productID: product.id)
+        XCTAssertEqual(afterRestore.map(\.kind), [.opening, .receipt, .sale, .count])
+        XCTAssertEqual(afterRestore.map(\.id.uuidString), invertedUUIDs)
+        await restoredStore.close()
+        _ = restoredDB
+        _ = database
+    }
+
+    /// Deterministic repro for same-millisecond receipts with inverted UUIDs:
+    /// `lastReceiptCost` and follow-up costless receipts must pick the last written receipt.
+    func testSameMillisecondReceiptsUseWriteOrderForLastReceiptCost() async throws {
+        let (database, store, product) = try await makeStore(opening: nil)
+        let sameTime = Date(epochMilliseconds: 1_700_000_123_456)
+        _ = try await store.receiveStock(
+            StockReceiptRequest(
+                productID: product.id,
+                unitID: product.baseUnitID,
+                quantityThousandths: 2_000,
+                costPerUnitRupiah: 1_800,
+                occurredAt: sameTime
+            )
+        )
+        _ = try await store.receiveStock(
+            StockReceiptRequest(
+                productID: product.id,
+                unitID: product.baseUnitID,
+                quantityThousandths: 2_000,
+                costPerUnitRupiah: 2_400,
+                occurredAt: sameTime
+            )
+        )
+
+        let raw = try database.rawConnection()
+        var rowIDs: [Int64] = []
+        let select = try raw.prepare(
+            "SELECT rowid FROM stock_movement WHERE product_id = ? AND kind = 'receipt' ORDER BY rowid"
+        )
+        try select.bindText(product.id.uuidString, at: 1)
+        while try select.step() {
+            rowIDs.append(select.columnInt64(0))
+        }
+        XCTAssertEqual(rowIDs.count, 2)
+
+        let invertedUUIDs = [
+            "FFFFFFFF-0000-4000-8000-000000000010",
+            "00000000-0000-4000-8000-000000000020"
+        ]
+        for (rowID, forcedUUID) in zip(rowIDs, invertedUUIDs) {
+            let update = try raw.prepare("UPDATE stock_movement SET id = ? WHERE rowid = ?")
+            try update.bindText(forcedUUID, at: 1)
+            try update.bindInt64(rowID, at: 2)
+            try update.run()
+        }
+        raw.close()
+
+        let latestCost = try await store.lastReceiptCost(productID: product.id)
+        XCTAssertEqual(latestCost, Money(rupiah: 2_400))
+
+        let inherited = try await store.receiveStock(
+            StockReceiptRequest(
+                productID: product.id,
+                unitID: product.baseUnitID,
+                quantityThousandths: 1_000,
+                occurredAt: Date(epochMilliseconds: 1_700_000_123_500)
+            )
+        )
+        XCTAssertEqual(inherited.unitCost, Money(rupiah: 2_400))
         await store.close()
         _ = database
     }

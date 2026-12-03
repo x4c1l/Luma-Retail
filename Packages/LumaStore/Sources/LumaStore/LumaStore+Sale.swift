@@ -235,7 +235,7 @@ extension LumaStore {
             SELECT id, product_id, quantity_delta_thousandths
             FROM stock_movement
             WHERE kind = 'sale' AND source_reference = ?
-            ORDER BY event_at_ms, id
+            ORDER BY event_at_ms, rowid
             """)
         try statement.bindText(sale.reference, at: 1)
 

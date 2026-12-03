@@ -69,7 +69,7 @@ extension LumaStore {
                    supplier, reason, source_reference
             FROM stock_movement
             WHERE product_id = ?
-            ORDER BY event_at_ms, id
+            ORDER BY event_at_ms, rowid
             """)
         try statement.bindText(productID.uuidString, at: 1)
 
