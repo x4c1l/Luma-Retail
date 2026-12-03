@@ -97,7 +97,7 @@ struct InitialSettingsStepView: View {
                 session.returnToShopProfile()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 24, weight: .regular))
                     .foregroundStyle(LumaTheme.navyInk)
                     .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
                     .contentShape(Circle())

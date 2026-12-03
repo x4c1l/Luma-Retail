@@ -387,7 +387,7 @@ struct HomeView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                             .accessibilityIdentifier("summary-net")
-                            .accessibilityLabel("Penjualan bersih sebelum PPN \(MoneyDisplay.rupiah(day.netSales))")
+                            .accessibilityLabel("Total penjualan sebelum PPN \(MoneyDisplay.rupiah(day.netSales))")
                     }
 
                     HStack(spacing: 8) {
@@ -479,28 +479,25 @@ struct HomeView: View {
         let profit = day.grossProfit
         let profitText = profit.amount.map(MoneyDisplay.rupiah) ?? "—"
         return VStack(alignment: .leading, spacing: 4) {
-            if taxDifference != 0 {
-                let isNegativeDiff = taxDifference < 0
-                let diffTitle = isNegativeDiff ? "Pembayaran termasuk PPN dibatalkan" : "Pembayaran termasuk PPN"
-                let diffMoney = Money(rupiah: isNegativeDiff ? -taxDifference : taxDifference)
-                let diffText = MoneyDisplay.rupiah(diffMoney)
-                let voiceOverText = isNegativeDiff
-                    ? "Total pembayaran Tunai dan QRIS \(MoneyDisplay.rupiah(day.recordedTotal)), termasuk selisih PPN yang dibatalkan \(diffText)."
-                    : "Total pembayaran Tunai dan QRIS \(MoneyDisplay.rupiah(day.recordedTotal)), melebihi penjualan sebelum PPN sebesar PPN \(diffText)."
+            if let taxNote = HomeTaxDifferenceCopy.make(
+                taxDifference: taxDifference,
+                netSales: day.netSales,
+                recordedTotal: day.recordedTotal
+            ) {
                 HStack(spacing: 8) {
-                    Text(diffTitle)
+                    Text(taxNote.title)
                         .font(LumaTheme.labelSM)
                         .foregroundStyle(LumaTheme.primaryContainer)
 
                     Spacer(minLength: 4)
 
-                    Text(diffText)
+                    Text(taxNote.amountText)
                         .font(LumaTheme.labelMD)
                         .foregroundStyle(LumaTheme.onPrimary)
                         .monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(voiceOverText)
+                .accessibilityLabel(taxNote.voiceOverText)
                 .accessibilityIdentifier("summary-tax-note")
             }
 
@@ -919,5 +916,36 @@ private struct HeroStorefrontSilhouette: View {
             context.fill(rect(34, 62, 24, 42, 3), with: .color(LumaTheme.primary))
             context.fill(rect(66, 62, 26, 22, 3), with: .color(LumaTheme.background))
         }
+    }
+}
+
+/// Visual & VoiceOver copy for the D04 PPN payment-vs-net difference strip.
+/// Returns `nil` when `taxDifference == 0` (e.g. PPN OFF).
+private struct HomeTaxDifferenceCopy {
+    let title: String
+    let amountText: String
+    let voiceOverText: String
+
+    static func make(
+        taxDifference: Int64,
+        netSales: Money,
+        recordedTotal: Money
+    ) -> HomeTaxDifferenceCopy? {
+        guard taxDifference != 0 else { return nil }
+        let amountText = MoneyDisplay.rupiah(Money(rupiah: taxDifference))
+        let netText = MoneyDisplay.rupiah(netSales)
+        let recordedText = MoneyDisplay.rupiah(recordedTotal)
+        if taxDifference > 0 {
+            return HomeTaxDifferenceCopy(
+                title: "PPN dalam pembayaran",
+                amountText: amountText,
+                voiceOverText: "PPN dalam pembayaran \(amountText). Total pembayaran Tunai dan QRIS \(recordedText), lebih besar dari total penjualan sebelum PPN \(netText)."
+            )
+        }
+        return HomeTaxDifferenceCopy(
+            title: "Selisih PPN pembayaran",
+            amountText: amountText,
+            voiceOverText: "Selisih PPN pembayaran \(amountText). Total pembayaran Tunai dan QRIS \(recordedText), lebih kecil dari total penjualan sebelum PPN \(netText)."
+        )
     }
 }
