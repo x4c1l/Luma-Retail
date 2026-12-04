@@ -2,8 +2,9 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D08 Detail produk: summary, balance, price, cost, stock history and the
-/// archive/restore action.
+/// D08 Detail produk (Glacier Blue): hero product/stock card, 3-column stock
+/// actions (Tambah stok, Koreksi stok, Satuan lain), stock movement history,
+/// unit & metadata card, and archive/restore action.
 struct ProductDetailView: View {
     @ObservedObject var catalog: ProductCatalogModel
     let productID: UUID
@@ -28,63 +29,50 @@ struct ProductDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+
                 if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.amber)
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(LumaTheme.warning)
+                        Text(errorMessage)
+                            .font(LumaTheme.bodyMD)
+                            .foregroundStyle(LumaTheme.onWarningContainer)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glacierCard(
+                        background: LumaTheme.warningContainer,
+                        borderColor: LumaTheme.warning.opacity(0.25),
+                        radius: LumaTheme.radiusLG
+                    )
                 }
 
                 if let product {
-                    summaryCard(product)
-                    if product.isActive {
-                        stockQuickActions(product)
-                    }
                     if !product.isActive {
                         archivedNotice
                     }
-                    unitSection(product)
-                    movementSection
+                    heroCard(product)
+                    if product.isActive {
+                        stockQuickActions
+                    }
+                    movementSection(product)
+                    unitAndDetailsSection(product)
+                    archiveRestoreButton(product)
                 } else if isLoading {
                     ProgressView("Memuat produk…")
+                        .tint(LumaTheme.primary)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 32)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 10)
+            .padding(.bottom, LumaTheme.gutterLG)
         }
-        .background(LumaTheme.paper.ignoresSafeArea())
-        .navigationTitle(product?.name ?? "Produk")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    if let product {
-                        if product.isActive {
-                            Button {
-                                showEdit = true
-                            } label: {
-                                Label("Edit produk", systemImage: "pencil")
-                            }
-                            Button(role: .destructive) {
-                                showArchiveConfirm = true
-                            } label: {
-                                Label("Arsipkan produk", systemImage: "archivebox")
-                            }
-                        } else {
-                            Button {
-                                Task { await restore() }
-                            } label: {
-                                Label("Pulihkan produk", systemImage: "arrow.uturn.backward")
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Aksi produk", systemImage: "ellipsis.circle")
-                }
-                .disabled(product == nil || isWorking)
-            }
-        }
+        .background(LumaTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .task { await load() }
         .sheet(isPresented: $showUnitForm) {
             if let product {
@@ -159,101 +147,277 @@ struct ProductDetailView: View {
         }
     }
 
-    // MARK: - Sections
+    // MARK: - Header (`d08_detail_produk/code.html:108-117`)
 
-    private func summaryCard(_ product: Product) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(product.name)
-                    .font(LumaTheme.sectionTitle)
-                    .foregroundStyle(LumaTheme.ink)
-                    .accessibilityIdentifier("product-detail-name")
+    private var header: some View {
+        HStack(spacing: 8) {
+            GlacierCircleBackButton(accessibilityLabel: "Kembali ke Produk") {
+                dismiss()
+            }
+
+            Spacer()
+
+            Text("Detail Produk")
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .accessibilityAddTraits(.isHeader)
+
+            Spacer()
+
+            if let product, product.isActive {
+                Button {
+                    showEdit = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("Edit")
+                            .font(LumaTheme.labelMD)
+                    }
+                    .foregroundStyle(LumaTheme.primary)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: LumaTheme.minimumHitTarget)
+                    .background(LumaTheme.surface, in: Capsule())
+                    .overlay(Capsule().stroke(LumaTheme.outlineVariant, lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+                .accessibilityIdentifier("product-detail-edit")
+            } else {
+                Spacer()
+                    .frame(width: LumaTheme.minimumHitTarget)
+            }
+        }
+    }
+
+    // MARK: - Hero Card (`d08_detail_produk/code.html:127-146`)
+
+    private func heroCard(_ product: Product) -> some View {
+        let firstAltUnit = units.first { !$0.isBase && $0.isActive }
+        let altUnitBadge = firstAltUnit?.equivalenceText(baseUnitLabel: product.baseUnitLabel)
+
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(product.name)
+                        .lumaHeadlineLG()
+                        .foregroundStyle(LumaTheme.onPrimary)
+                        .accessibilityIdentifier("product-detail-name")
+
+                    if let barcode = product.barcode, !barcode.isEmpty {
+                        Text(barcode)
+                            .font(LumaTheme.monoReceipt)
+                            .foregroundStyle(LumaTheme.primaryContainer)
+                    }
+                }
+
                 Spacer(minLength: 8)
+
                 if !product.isActive {
                     Text("Diarsipkan")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(LumaTheme.sage, in: Capsule())
-                        .foregroundStyle(LumaTheme.forest)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onWarningContainer)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(LumaTheme.warningContainer, in: Capsule())
+                } else if let altUnitBadge {
+                    Text(altUnitBadge)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.15), in: Capsule())
                 }
             }
 
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Harga jual")
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                    Text(MoneyDisplay.rupiah(product.sellingPrice))
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(LumaTheme.ink)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("Stok")
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Stok saat ini")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.primaryContainer)
+
                     Text(ProductFormat.stock(product.balance, unit: product.baseUnitLabel))
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(
-                            product.balance.isNegative ? LumaTheme.amber : LumaTheme.ink
-                        )
+                        .font(LumaTheme.headlineMD)
+                        .foregroundStyle(LumaTheme.onPrimary)
+                        .monospacedDigit()
                         .accessibilityIdentifier("product-detail-balance")
+
                     if product.balance.isNegative {
                         Text("Stok minus")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(LumaTheme.amber)
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onWarningContainer)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(LumaTheme.warningContainer, in: Capsule())
                             .accessibilityIdentifier("product-detail-stock-negative")
                     }
                 }
-            }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    Color.white.opacity(0.15),
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
+                )
 
-            Divider()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Harga jual")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.primaryContainer)
 
-            detailRow("Satuan dasar", product.baseUnitLabel)
-            detailRow("Kelipatan jual", product.baseIncrement.displayText)
-            if let category = product.category {
-                detailRow("Kategori", category)
+                    Text(MoneyDisplay.rupiah(product.sellingPrice))
+                        .font(LumaTheme.headlineMD)
+                        .foregroundStyle(LumaTheme.onPrimary)
+                        .monospacedDigit()
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    Color.white.opacity(0.15),
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
+                )
             }
-            detailRow("Barcode", product.barcode ?? ProductFormat.notSet, monospaced: product.barcode != nil)
-            detailRow(
-                "Biaya terakhir",
-                product.lastCost.map { MoneyDisplay.rupiah($0) } ?? "Belum dicatat"
-            )
-            if let source = product.costSource {
-                detailRow("Sumber biaya", source.displayName)
-            }
-            detailRow("Ditambahkan", ProductFormat.date(product.createdAt))
         }
-        .padding(16)
-        .background(LumaTheme.sage.opacity(0.5), in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LumaTheme.primary,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous)
+        )
     }
 
-    /// D08 unit list: the base unit first, then every alternative unit with its
-    /// base-equivalent, its price and how the current balance reads in it.
-    private func unitSection(_ product: Product) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Satuan")
-                    .font(LumaTheme.sectionTitle)
-                    .foregroundStyle(LumaTheme.ink)
-                Spacer()
-                if product.isActive {
-                    Button {
-                        editingUnit = nil
-                        showUnitForm = true
-                    } label: {
-                        Label("Tambah satuan", systemImage: "plus")
-                            .font(LumaTheme.helper)
-                            .frame(minHeight: LumaTheme.minimumHitTarget)
-                    }
-                    .disabled(isWorking)
-                    .accessibilityIdentifier("product-add-unit")
-                }
+    // MARK: - 3-Column Stock Actions (`d08_detail_produk/code.html:149-168`)
+
+    private var stockQuickActions: some View {
+        HStack(spacing: 10) {
+            actionTile(title: "Tambah stok", icon: "plus.square") {
+                showReceipt = true
             }
+            .accessibilityIdentifier("product-receive-stock")
+
+            actionTile(title: "Koreksi stok", icon: "checklist") {
+                showCount = true
+            }
+            .accessibilityIdentifier("product-correct-stock")
+
+            actionTile(title: "Satuan lain", icon: "shippingbox") {
+                editingUnit = nil
+                showUnitForm = true
+            }
+            .accessibilityIdentifier("product-add-unit")
+        }
+    }
+
+    private func actionTile(title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(LumaTheme.primary)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        LumaTheme.background,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity)
+            .glacierCard(
+                background: LumaTheme.surface,
+                borderColor: LumaTheme.outlineVariant,
+                radius: LumaTheme.radiusXL
+            )
+            .contentShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isWorking)
+    }
+
+    private var archivedNotice: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "archivebox")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(LumaTheme.warning)
+                .accessibilityHidden(true)
+
+            Text("Produk ini sedang diarsipkan dan tidak muncul di kasir.")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.onWarningContainer)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glacierCard(
+            background: LumaTheme.warningContainer,
+            borderColor: LumaTheme.warning.opacity(0.25),
+            radius: LumaTheme.radiusXL
+        )
+    }
+
+    // MARK: - Riwayat Mutasi Stok (`d08_detail_produk/code.html:171-211`)
+
+    private func movementSection(_ product: Product) -> some View {
+        let ordered = Array(movements.reversed())
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Riwayat mutasi stok")
+                .font(LumaTheme.titleMD)
+                .foregroundStyle(LumaTheme.navyInk)
+
+            if ordered.isEmpty {
+                Text("Belum ada pergerakan stok.")
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: LumaTheme.outlineVariant,
+                        radius: LumaTheme.radiusXL
+                    )
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(ordered.enumerated()), id: \.element.id) { index, movement in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(LumaTheme.outlineVariant)
+                                .frame(height: 1)
+                        }
+                        MovementRow(movement: movement, unit: product.baseUnitLabel)
+                    }
+                }
+                .glacierCard(
+                    background: LumaTheme.surface,
+                    borderColor: LumaTheme.outlineVariant,
+                    radius: LumaTheme.radiusXL
+                )
+                .clipShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
+            }
+        }
+    }
+
+    // MARK: - Satuan & Info Produk
+
+    private func unitAndDetailsSection(_ product: Product) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Satuan & info produk")
+                .font(LumaTheme.titleMD)
+                .foregroundStyle(LumaTheme.navyInk)
 
             VStack(spacing: 0) {
-                ForEach(units) { unit in
+                ForEach(Array(units.enumerated()), id: \.element.id) { index, unit in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(LumaTheme.outlineVariant)
+                            .frame(height: 1)
+                    }
                     UnitRow(
                         unit: unit,
                         baseUnitLabel: product.baseUnitLabel,
@@ -265,105 +429,98 @@ struct ProductDetailView: View {
                         },
                         onArchive: { archiveUnitTarget = unit }
                     )
-                    if unit.id != units.last?.id {
-                        Divider()
+                }
+
+                Rectangle()
+                    .fill(LumaTheme.outlineVariant)
+                    .frame(height: 1)
+
+                VStack(spacing: 8) {
+                    detailRow("Kelipatan jual", "\(product.baseIncrement.displayText) \(product.baseUnitLabel)")
+                    if let category = product.category {
+                        detailRow("Kategori", category)
+                    }
+                    detailRow(
+                        "Biaya terakhir",
+                        product.lastCost.map { MoneyDisplay.rupiah($0) } ?? "Belum dicatat"
+                    )
+                    if let source = product.costSource {
+                        detailRow("Sumber biaya", source.displayName)
+                    }
+                    detailRow("Ditambahkan", ProductFormat.date(product.createdAt))
+                    if product.hasMovements {
+                        Text("Satuan dasar terkunci karena produk sudah punya riwayat stok.")
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .padding(16)
             }
-            .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-            .overlay(
-                RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                    .stroke(LumaTheme.ink.opacity(0.1))
+            .glacierCard(
+                background: LumaTheme.surface,
+                borderColor: LumaTheme.outlineVariant,
+                radius: LumaTheme.radiusXL
             )
-
-            if product.hasMovements {
-                Text("Satuan dasar terkunci karena produk sudah punya riwayat stok.")
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
-            }
+            .clipShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
         }
     }
 
-    /// D08 quick stock actions: the entry points to D10 and D11.
-    private func stockQuickActions(_ product: Product) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                showReceipt = true
-            } label: {
-                Label("Terima stok", systemImage: "shippingbox")
-                    .font(LumaTheme.helper)
-                    .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-            }
-            .buttonStyle(.bordered)
-            .tint(LumaTheme.forest)
-            .accessibilityIdentifier("product-receive-stock")
-
-            Button {
-                showCount = true
-            } label: {
-                Label("Koreksi stok", systemImage: "checklist")
-                    .font(LumaTheme.helper)
-                    .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-            }
-            .buttonStyle(.bordered)
-            .tint(LumaTheme.forest)
-            .accessibilityIdentifier("product-correct-stock")
-        }
-    }
-
-    private var archivedNotice: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Produk diarsipkan")
-                .font(LumaTheme.body.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink)
-            Text("Tidak muncul di daftar aktif. Pulihkan lewat menu di atas untuk menjual atau mengubahnya lagi.")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-    }
-
-    private var movementSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Riwayat stok")
-                .font(LumaTheme.sectionTitle)
-                .foregroundStyle(LumaTheme.ink)
-
-            if movements.isEmpty {
-                Text("Belum ada pergerakan stok.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                    .padding(.vertical, 8)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(movements) { movement in
-                        MovementRow(movement: movement, unit: product?.baseUnitLabel ?? "")
-                        if movement.id != movements.last?.id {
-                            Divider()
-                        }
-                    }
-                }
-                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                        .stroke(LumaTheme.ink.opacity(0.1))
-                )
-            }
-        }
-    }
-
-    private func detailRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
+    private func detailRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
             Spacer(minLength: 12)
             Text(value)
-                .font(monospaced ? .subheadline.monospaced() : LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink)
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .monospacedDigit()
                 .multilineTextAlignment(.trailing)
+        }
+    }
+
+    // MARK: - Archive / Restore (`d08_detail_produk/code.html:214-217`)
+
+    @ViewBuilder
+    private func archiveRestoreButton(_ product: Product) -> some View {
+        if product.isActive {
+            Button {
+                showArchiveConfirm = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "archivebox")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Arsipkan produk")
+                        .font(LumaTheme.labelLG)
+                }
+                .foregroundStyle(LumaTheme.error)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(LumaTheme.surface, in: Capsule())
+                .overlay(Capsule().stroke(LumaTheme.outline, lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isWorking)
+            .accessibilityIdentifier("product-detail-archive")
+        } else {
+            Button {
+                Task { await restore() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Pulihkan produk")
+                        .font(LumaTheme.labelLG)
+                }
+                .foregroundStyle(LumaTheme.onPrimaryContainer)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(LumaTheme.primaryContainer, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isWorking)
+            .accessibilityIdentifier("product-detail-restore")
         }
     }
 
@@ -465,42 +622,44 @@ private struct UnitRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(unit.label)
-                        .font(LumaTheme.body.weight(.semibold))
-                        .foregroundStyle(LumaTheme.ink)
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.navyInk)
                     if unit.isBase {
                         Text("Dasar")
-                            .font(.caption2.weight(.semibold))
+                            .font(LumaTheme.labelSM)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
-                            .background(LumaTheme.sage, in: Capsule())
-                            .foregroundStyle(LumaTheme.forest)
+                            .background(LumaTheme.primaryContainer, in: Capsule())
+                            .foregroundStyle(LumaTheme.onPrimaryContainer)
                     }
                     if !unit.isActive {
                         Text("Diarsipkan")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(LumaTheme.amber)
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.warning)
                     }
                 }
                 if let equivalence = unit.equivalenceText(baseUnitLabel: baseUnitLabel) {
                     Text(equivalence)
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
                 }
                 Text(
                     unit.sellingPrice.map { MoneyDisplay.rupiah($0) + " per " + unit.label }
                         ?? "Tidak dijual, hanya untuk hitung stok"
                 )
-                .font(.caption)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .monospacedDigit()
+
                 if let balanceInUnit {
                     Text("Stok setara \(balanceInUnit)")
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
                 }
                 if let barcode = unit.barcode {
                     Text("Barcode \(barcode)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                        .font(LumaTheme.monoReceipt)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
                 }
             }
 
@@ -519,55 +678,128 @@ private struct UnitRow: View {
                         Label("Arsipkan satuan", systemImage: "archivebox")
                     }
                 } label: {
-                    Label("Aksi satuan", systemImage: "ellipsis.circle")
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(LumaTheme.primary)
+                        .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
                 }
+                .accessibilityLabel("Aksi satuan")
             }
         }
-        .padding(12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .contentShape(Rectangle())
     }
 }
 
-/// One row of the stock history: what happened, when, and the balance after.
+/// One row of D08 stock history: contextual icon badge, movement title, date/note, and signed delta.
 private struct MovementRow: View {
     let movement: StockMovement
     let unit: String
 
+    private var iconName: String {
+        switch movement.kind {
+        case .opening, .receipt: return "arrow.down.left"
+        case .sale: return "doc.text"
+        case .void: return "arrow.uturn.backward"
+        case .count: return "slider.horizontal.3"
+        }
+    }
+
+    private var iconBackground: Color {
+        switch movement.kind {
+        case .opening, .receipt: return LumaTheme.successContainer
+        case .sale, .void: return LumaTheme.background
+        case .count: return LumaTheme.warningContainer
+        }
+    }
+
+    private var iconForeground: Color {
+        switch movement.kind {
+        case .opening, .receipt: return LumaTheme.success
+        case .sale, .void: return LumaTheme.primary
+        case .count: return LumaTheme.warning
+        }
+    }
+
+    private var titleText: String {
+        switch movement.kind {
+        case .receipt:
+            return "Stok masuk"
+        case .count:
+            if let reason = movement.reason, !reason.isEmpty {
+                return "Koreksi · \(reason)"
+            }
+            return movement.kind.displayName
+        default:
+            return movement.kind.displayName
+        }
+    }
+
+    private var subtitleText: String {
+        var parts = [ProductFormat.date(movement.occurredAt)]
+        if movement.kind != .count, let note = ProductFormat.movementNote(movement) {
+            parts.append(note)
+        } else if let ref = movement.sourceReference, !ref.isEmpty {
+            parts.append(ref)
+        }
+        if let cost = movement.unitCost {
+            parts.append(MoneyDisplay.rupiah(cost) + "/" + unit)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var deltaColor: Color {
+        if movement.quantityDelta.thousandths > 0 {
+            return LumaTheme.success
+        }
+        if movement.kind == .count {
+            return LumaTheme.error
+        }
+        return LumaTheme.navyInk
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(movement.kind.displayName)
-                    .font(LumaTheme.body.weight(.semibold))
-                    .foregroundStyle(LumaTheme.ink)
-                Text(ProductFormat.date(movement.occurredAt))
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                if let note = ProductFormat.movementNote(movement) {
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                }
-                if let cost = movement.unitCost {
-                    Text("Biaya \(MoneyDisplay.rupiah(cost)) per \(unit)")
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                }
+        HStack(spacing: 12) {
+            Image(systemName: iconName)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(iconForeground)
+                .frame(width: 40, height: 40)
+                .background(
+                    iconBackground,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                )
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(titleText)
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(subtitleText)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .lineLimit(2)
             }
 
             Spacer(minLength: 8)
 
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: 2) {
                 Text(ProductFormat.signed(movement.quantityDelta))
-                    .font(LumaTheme.body.weight(.semibold))
-                    .foregroundStyle(
-                        movement.quantityDelta.isNegative ? LumaTheme.amber : LumaTheme.forest
-                    )
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(deltaColor)
+                    .monospacedDigit()
+
                 Text("Saldo \(ProductFormat.stock(movement.balanceAfter, unit: unit))")
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.65))
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .monospacedDigit()
             }
         }
-        .padding(12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .accessibilityElement(children: .combine)
     }
 }

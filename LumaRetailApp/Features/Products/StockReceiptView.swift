@@ -2,11 +2,9 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D10 Terima stok: satu penerimaan barang untuk satu produk.
-///
-/// Satuan dan kuantitas di atas, hasil konversinya ke satuan dasar di bawahnya,
-/// lalu biaya, supplier, dan catatan opsional. Simpan yang gagal dibuang di
-/// dalam store: tidak ada movement setengah jadi yang bisa tampak di layar.
+/// D10 Tambah / Terima Stok (Glacier Blue): product context card, unit selector
+/// pills + stepper/editable quantity, live projected stock card, optional buying
+/// cost and supplier/note, and sticky bottom CTA.
 struct StockReceiptView: View {
     @ObservedObject var catalog: ProductCatalogModel
     let product: Product
@@ -16,13 +14,41 @@ struct StockReceiptView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var unitID: UUID?
-    @State private var quantityText = ""
-    @State private var costText = ""
-    @State private var supplierText = ""
+    @State private var quantityText: String
+    @State private var costText: String
+    @State private var supplierText: String
     @State private var referenceText = ""
     @State private var lastCost: Money?
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case quantity
+        case cost
+        case supplier
+        case reference
+    }
+
+    init(
+        catalog: ProductCatalogModel,
+        product: Product,
+        units: [ProductUnit],
+        initialUnitID: UUID? = nil,
+        initialQuantityText: String = "",
+        initialCostText: String = "",
+        initialSupplierText: String = "",
+        onPosted: @escaping (StockMovement) -> Void
+    ) {
+        self.catalog = catalog
+        self.product = product
+        self.units = units
+        self.onPosted = onPosted
+        _unitID = State(initialValue: initialUnitID)
+        _quantityText = State(initialValue: initialQuantityText)
+        _costText = State(initialValue: initialCostText)
+        _supplierText = State(initialValue: initialSupplierText)
+    }
 
     private var selectedUnit: ProductUnit? {
         units.first { $0.id == unitID }
@@ -32,82 +58,56 @@ struct StockReceiptView: View {
         product.baseUnitLabel
     }
 
+    private var primaryAlternativeUnit: ProductUnit? {
+        units.first { !$0.isBase }
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.amber)
-                    }
-                }
+            VStack(spacing: 0) {
+                header
 
-                Section {
-                    Picker("Satuan", selection: $unitID) {
-                        ForEach(units) { unit in
-                            Text(receiptUnitLabel(unit)).tag(Optional(unit.id))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if let errorMessage {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .foregroundStyle(LumaTheme.warning)
+                                Text(errorMessage)
+                                    .font(LumaTheme.bodyMD)
+                                    .foregroundStyle(LumaTheme.onWarningContainer)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glacierCard(
+                                background: LumaTheme.warningContainer,
+                                borderColor: LumaTheme.warning.opacity(0.25),
+                                radius: LumaTheme.radiusLG
+                            )
                         }
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("stock-receipt-unit")
 
-                    labeledField(
-                        "Jumlah \(selectedUnit?.label ?? "satuan")",
-                        helper: selectedUnit?.isBase == false
-                            ? "Hanya jumlah bulat, misalnya 1 atau 2."
-                            : "Boleh pecahan, misalnya 0,5."
-                    ) {
-                        TextField("Contoh: 1", text: $quantityText)
-                            .keyboardType(.decimalPad)
-                            .accessibilityIdentifier("stock-receipt-quantity")
+                        productContextCard
+                        unitAndQuantityCard
+                        conversionResultCard
+                        optionalPurchaseCard
                     }
-
-                    conversionRow
-                } header: {
-                    Text("Barang masuk")
+                    .padding(.horizontal, LumaTheme.gutterMD)
+                    .padding(.top, 8)
+                    .padding(.bottom, LumaTheme.gutterLG)
                 }
+                .background(LumaTheme.background)
 
-                Section {
-                    labeledField(
-                        "Biaya per \(selectedUnit?.label ?? "satuan")",
-                        helper: lastCostHelper
-                    ) {
-                        TextField("Contoh: 120000", text: $costText)
-                            .keyboardType(.numberPad)
-                            .accessibilityIdentifier("stock-receipt-cost")
-                    }
-
-                    labeledField("Supplier", helper: "Opsional.") {
-                        TextField("Contoh: CV Sumber Makmur", text: $supplierText)
-                            .textInputAutocapitalization(.words)
-                    }
-
-                    labeledField("Catatan", helper: "Opsional, misalnya nomor nota.") {
-                        TextField("Contoh: Nota 001", text: $referenceText)
-                    }
-                } header: {
-                    Text("Biaya dan sumber")
-                } footer: {
-                    Text("Biaya disimpan per \(baseUnitLabel), dibulatkan bila tidak habis dibagi.")
+                if focusedField == nil {
+                    stickyFooter
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Terima stok")
-            .navigationBarTitleDisplayMode(.inline)
+            .background(LumaTheme.background.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Batal") { dismiss() }
-                        .disabled(isSaving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isSaving {
-                        ProgressView()
-                    } else {
-                        Button("Simpan") { save() }
-                            .accessibilityIdentifier("stock-receipt-save")
-                    }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Selesai") { focusedField = nil }
+                        .tint(LumaTheme.primary)
                 }
             }
             .task {
@@ -119,28 +119,347 @@ struct StockReceiptView: View {
         }
     }
 
-    private var conversionRow: some View {
-        Group {
-            if let conversion = convertedBase {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Setara")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                    Spacer()
-                    Text(ProductFormat.stock(conversion, unit: baseUnitLabel))
-                        .font(LumaTheme.body.weight(.semibold))
-                        .foregroundStyle(LumaTheme.forest)
+    // MARK: - Header & Footer (`d10_tambah_stok/code.html`)
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            GlacierCircleBackButton(accessibilityLabel: "Kembali ke Detail Produk") {
+                focusedField = nil
+                dismiss()
+            }
+            .disabled(isSaving)
+
+            Spacer()
+
+            Text("Tambah Stok")
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .accessibilityAddTraits(.isHeader)
+
+            Spacer()
+
+            Spacer()
+                .frame(width: LumaTheme.minimumHitTarget)
+        }
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+    }
+
+    private var stickyFooter: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+
+            Button {
+                focusedField = nil
+                save()
+            } label: {
+                if isSaving {
+                    ProgressView()
+                        .tint(LumaTheme.onPrimary)
+                } else {
+                    Text("Simpan stok masuk")
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("stock-receipt-preview")
-            } else if quantityText.trimmingCharacters(in: .whitespaces).isEmpty {
-                EmptyView()
-            } else {
-                Label("Jumlah tidak bisa dikonversi ke \(baseUnitLabel).", systemImage: "exclamationmark.triangle")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.amber)
+            }
+            .buttonStyle(GlacierPrimaryPillButtonStyle())
+            .disabled(isSaving)
+            .accessibilityIdentifier("stock-receipt-save")
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, LumaTheme.gutterMD)
+        }
+        .background(LumaTheme.surface)
+    }
+
+    // MARK: - Cards
+
+    private var productContextCard: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(product.name)
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                Text("Stok sekarang: \(ProductFormat.stock(product.balance, unit: baseUnitLabel))")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .monospacedDigit()
+            }
+
+            Spacer(minLength: 8)
+
+            if let alt = primaryAlternativeUnit,
+               let amount = UnitMath.equivalenceText(factorThousandths: alt.factor.thousandths) {
+                Text("1 \(alt.label) = \(amount)")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(LumaTheme.background, in: Capsule())
             }
         }
+        .padding(LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glacierCard(
+            background: LumaTheme.surface,
+            borderColor: LumaTheme.outlineVariant,
+            radius: LumaTheme.radiusXL
+        )
+    }
+
+    private var unitAndQuantityCard: some View {
+        VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Satuan masuk")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
+                let columns = [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8),
+                ]
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(units) { unit in
+                        let selected = unit.id == unitID
+                        Button {
+                            focusedField = nil
+                            unitID = unit.id
+                        } label: {
+                            Text(unitPillLabel(unit))
+                                .font(LumaTheme.labelMD)
+                                .foregroundStyle(selected ? LumaTheme.onPrimaryContainer : LumaTheme.navyInk)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                                .background(
+                                    selected ? LumaTheme.primaryContainer : LumaTheme.background,
+                                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("stock-receipt-unit-\(unit.label)")
+                    }
+                }
+                .accessibilityIdentifier("stock-receipt-unit")
+            }
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Jumlah masuk")
+                        .font(LumaTheme.labelMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                    Text(
+                        selectedUnit?.isBase == false
+                            ? "Jumlah bulat \(selectedUnit?.label ?? "satuan")"
+                            : "Boleh pecahan, mis. 0,5"
+                    )
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 8) {
+                    Button {
+                        focusedField = nil
+                        stepQuantity(-1)
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(LumaTheme.navyInk)
+                            .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                            .background(LumaTheme.background, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Kurangi jumlah")
+
+                    TextField("1", text: $quantityText)
+                        .focused($focusedField, equals: .quantity)
+                        .font(LumaTheme.headlineMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                        .monospacedDigit()
+                        .multilineTextAlignment(.center)
+                        .keyboardType(.decimalPad)
+                        .frame(minWidth: 44, maxWidth: 64, minHeight: LumaTheme.minimumHitTarget)
+                        .background(
+                            LumaTheme.surfaceVariant,
+                            in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                        )
+                        .accessibilityLabel("Jumlah \(selectedUnit?.label ?? "satuan")")
+                        .accessibilityIdentifier("stock-receipt-quantity")
+
+                    Button {
+                        focusedField = nil
+                        stepQuantity(1)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(LumaTheme.onPrimary)
+                            .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                            .background(LumaTheme.primary, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Tambah jumlah")
+                }
+            }
+        }
+        .padding(LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glacierCard(
+            background: LumaTheme.surface,
+            borderColor: LumaTheme.outlineVariant,
+            radius: LumaTheme.radiusXL
+        )
+    }
+
+    private var conversionResultCard: some View {
+        let isInvalid = !quantityText.trimmingCharacters(in: .whitespaces).isEmpty && convertedBase == nil
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Perkiraan stok akhir")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(isInvalid ? LumaTheme.onWarningContainer : LumaTheme.onPrimaryContainer)
+
+                if let conversion = convertedBase {
+                    let projected = Quantity(thousandths: product.balance.thousandths + conversion.thousandths)
+                    Text("\(product.balance.displayText) + \(conversion.displayText) = \(projected.displayText) \(baseUnitLabel)")
+                        .font(LumaTheme.headlineMD)
+                        .foregroundStyle(LumaTheme.onPrimaryContainer)
+                        .monospacedDigit()
+                        .accessibilityIdentifier("stock-receipt-preview")
+                } else if isInvalid {
+                    Text("Jumlah tidak bisa dikonversi ke \(baseUnitLabel).")
+                        .font(LumaTheme.labelMD)
+                        .foregroundStyle(LumaTheme.onWarningContainer)
+                } else {
+                    Text("\(ProductFormat.stock(product.balance, unit: baseUnitLabel)) (isi jumlah masuk)")
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.onPrimaryContainer.opacity(0.8))
+                        .monospacedDigit()
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Image(systemName: isInvalid ? "exclamationmark.triangle" : "chart.line.uptrend.xyaxis")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(isInvalid ? LumaTheme.warning : LumaTheme.primary)
+                .accessibilityHidden(true)
+        }
+        .padding(LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            isInvalid ? LumaTheme.warningContainer : LumaTheme.primaryContainer,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous)
+        )
+    }
+
+    private var optionalPurchaseCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Harga beli (opsional)")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
+                HStack(spacing: 8) {
+                    Text("Rp")
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+
+                    TextField("118.000", text: $costText)
+                        .focused($focusedField, equals: .cost)
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                        .monospacedDigit()
+                        .keyboardType(.numberPad)
+                        .accessibilityLabel("Biaya per \(selectedUnit?.label ?? "satuan")")
+                        .accessibilityIdentifier("stock-receipt-cost")
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .glacierCard(
+                    background: LumaTheme.surface,
+                    borderColor: focusedField == .cost ? LumaTheme.glacierActive : LumaTheme.outline,
+                    lineWidth: focusedField == .cost ? 1.5 : 1,
+                    radius: LumaTheme.radiusLG
+                )
+
+                Text(lastCostHelper)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Pemasok / catatan (opsional)")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
+                TextField("Contoh: Agen Sumber Jaya", text: $supplierText)
+                    .focused($focusedField, equals: .supplier)
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .textInputAutocapitalization(.words)
+                    .submitLabel(.next)
+                    .onSubmit { focusedField = .reference }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: focusedField == .supplier ? LumaTheme.glacierActive : LumaTheme.outline,
+                        lineWidth: focusedField == .supplier ? 1.5 : 1,
+                        radius: LumaTheme.radiusLG
+                    )
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Nomor nota / referensi (opsional)")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+
+                TextField("Contoh: Nota 001", text: $referenceText)
+                    .focused($focusedField, equals: .reference)
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .submitLabel(.done)
+                    .onSubmit { focusedField = nil }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: focusedField == .reference ? LumaTheme.glacierActive : LumaTheme.outline,
+                        lineWidth: focusedField == .reference ? 1.5 : 1,
+                        radius: LumaTheme.radiusMD
+                    )
+            }
+        }
+        .padding(LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glacierCard(
+            background: LumaTheme.surface,
+            borderColor: LumaTheme.outlineVariant,
+            radius: LumaTheme.radiusXL
+        )
+    }
+
+    // MARK: - Helpers & Save
+
+    private func unitPillLabel(_ unit: ProductUnit) -> String {
+        if !unit.isBase, let amount = UnitMath.equivalenceText(factorThousandths: unit.factor.thousandths) {
+            return "\(unit.label.capitalized) (\(amount) \(baseUnitLabel))"
+        }
+        return unit.label.capitalized
+    }
+
+    private func stepQuantity(_ delta: Int64) {
+        let current = (try? Quantity.parse(quantityText))?.thousandths ?? 0
+        let nextThousandths = max(UnitMath.thousandthsPerUnit, current + delta * UnitMath.thousandthsPerUnit)
+        quantityText = Quantity(thousandths: nextThousandths).displayText
     }
 
     /// Base-unit quantity for the typed amount, or `nil` when it is not a
@@ -157,31 +476,9 @@ struct StockReceiptView: View {
 
     private var lastCostHelper: String {
         if let lastCost {
-            return "Opsional. Kosongkan untuk memakai biaya terakhir \(MoneyDisplay.rupiah(lastCost)) per \(baseUnitLabel)."
+            return "Kosongkan untuk memakai biaya terakhir \(MoneyDisplay.rupiah(lastCost)) per \(baseUnitLabel)."
         }
-        return "Opsional. Kosongkan bila belum diketahui."
-    }
-
-    private func receiptUnitLabel(_ unit: ProductUnit) -> String {
-        unit.isBase ? "\(unit.label) (dasar)" : unit.label
-    }
-
-    private func labeledField(
-        _ title: String,
-        helper: String? = nil,
-        @ViewBuilder field: () -> some View
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
-            field()
-            if let helper {
-                Text(helper)
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.55))
-            }
-        }
+        return "Biaya disimpan per \(baseUnitLabel), dibulatkan bila tidak habis dibagi."
     }
 
     private func loadLastCost() async {

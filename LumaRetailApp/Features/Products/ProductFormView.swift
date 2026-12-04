@@ -1,11 +1,9 @@
 import SwiftUI
 import LumaStore
 
-/// D07 Tambah/Edit produk.
-///
-/// The main fields stay short: name, selling price, base unit, barcode.
-/// "Detail lainnya" opens the optional fields. Validation runs before the write
-/// and the sheet stays open on failure so saving can be retried.
+/// D07 Tambah/Edit produk (Glacier Blue): short core fields, base unit chips,
+/// optional barcode + scan, expandable "Detail lainnya" (respecting create vs
+/// edit and stock/cost locks), and sticky bottom save CTA.
 struct ProductFormView: View {
     @ObservedObject var catalog: ProductCatalogModel
     /// `nil` creates a product; a value edits that product.
@@ -18,6 +16,7 @@ struct ProductFormView: View {
     @State private var name: String
     @State private var priceText: String
     @State private var unitLabel: String
+    @State private var isCustomUnit: Bool
     @State private var barcode: String
     @State private var category: String
     @State private var incrementText: String
@@ -33,12 +32,37 @@ struct ProductFormView: View {
     @State private var errorMessage: String?
     @State private var didSave = false
     @State private var showDiscardConfirm = false
+    @FocusState private var focusedField: Field?
+
+    private let initialSnapshotValues: Snapshot
+
+    private enum Field: Hashable {
+        case name
+        case price
+        case customUnit
+        case barcode
+        case opening
+        case openingCost
+        case lastCost
+        case category
+        case increment
+    }
+
+    private static let presetUnits: [(value: String, display: String)] = [
+        ("bungkus", "Bungkus"),
+        ("kg", "Kg"),
+        ("botol", "Botol"),
+        ("dus", "Dus"),
+    ]
 
     init(
         catalog: ProductCatalogModel,
         product: Product?,
         scanner: any BarcodeStore,
         prefillBarcode: String? = nil,
+        prefillName: String? = nil,
+        prefillPriceText: String? = nil,
+        prefillUnitLabel: String? = nil,
         onSaved: @escaping (Product) -> Void
     ) {
         self.catalog = catalog
@@ -46,20 +70,41 @@ struct ProductFormView: View {
         self.scanner = scanner
         self.onSaved = onSaved
 
-        _name = State(initialValue: product?.name ?? "")
-        _priceText = State(initialValue: ProductFormat.rupiahFieldText(product?.sellingPrice))
-        _unitLabel = State(initialValue: product?.baseUnitLabel ?? "pcs")
-        _barcode = State(initialValue: product?.barcode ?? prefillBarcode ?? "")
-        _category = State(initialValue: product?.category ?? "")
-        _incrementText = State(
-            initialValue: product.map { $0.baseIncrement.displayText } ?? "1"
-        )
+        let initialName = product?.name ?? prefillName ?? ""
+        let initialPrice = product.map { ProductFormat.rupiahFieldText($0.sellingPrice) }
+            ?? (prefillPriceText ?? "")
+        let initialUnit = product?.baseUnitLabel ?? prefillUnitLabel ?? "bungkus"
+        let matchesPreset = Self.presetUnits.contains {
+            $0.value.caseInsensitiveCompare(initialUnit) == .orderedSame
+        }
+        let initialBarcode = product?.barcode ?? prefillBarcode ?? ""
+        let initialCategory = product?.category ?? ""
+        let initialIncrement = product.map { $0.baseIncrement.displayText } ?? "1"
+        let initialLastCost = product?.lastCost.map { MoneyDisplay.grouped(Int($0.rupiah)) } ?? ""
+
+        _name = State(initialValue: initialName)
+        _priceText = State(initialValue: initialPrice)
+        _unitLabel = State(initialValue: initialUnit)
+        _isCustomUnit = State(initialValue: !matchesPreset)
+        _barcode = State(initialValue: initialBarcode)
+        _category = State(initialValue: initialCategory)
+        _incrementText = State(initialValue: initialIncrement)
         _openingText = State(initialValue: "")
         _openingCostText = State(initialValue: "")
-        _lastCostText = State(
-            initialValue: product?.lastCost.map { MoneyDisplay.grouped(Int($0.rupiah)) } ?? ""
-        )
+        _lastCostText = State(initialValue: initialLastCost)
         _showDetails = State(initialValue: false)
+
+        self.initialSnapshotValues = Snapshot(
+            name: product?.name ?? "",
+            priceText: ProductFormat.rupiahFieldText(product?.sellingPrice),
+            unitLabel: product?.baseUnitLabel ?? "bungkus",
+            barcode: product?.barcode ?? "",
+            category: initialCategory,
+            incrementText: initialIncrement,
+            openingText: "",
+            openingCostText: "",
+            lastCostText: initialLastCost
+        )
     }
 
     private var isEditing: Bool { product != nil }
@@ -72,162 +117,58 @@ struct ProductFormView: View {
     /// The last cost of a product fed by goods receipts comes from the stock
     /// movement, not from the owner's free text: editing it here would desync
     /// D07 from the history and from the next costless receipt (LR-3.3 audit).
-    /// A cost entered by hand or as opening stock stays editable.
     private var locksLastCost: Bool {
         product?.costSource == .receipt
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.amber)
+            VStack(spacing: 0) {
+                sheetHeader
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+                        if let errorMessage {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .foregroundStyle(LumaTheme.warning)
+                                Text(errorMessage)
+                                    .font(LumaTheme.bodyMD)
+                                    .foregroundStyle(LumaTheme.onWarningContainer)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .glacierCard(
+                                background: LumaTheme.warningContainer,
+                                borderColor: LumaTheme.warning.opacity(0.25),
+                                radius: LumaTheme.radiusLG
+                            )
+                        }
+
+                        nameField
+                        priceField
+                        unitSection
+                        barcodeSection
+                        detailsCard
                     }
+                    .padding(.horizontal, LumaTheme.gutterMD)
+                    .padding(.top, 20)
+                    .padding(.bottom, LumaTheme.gutterLG)
                 }
+                .background(LumaTheme.background)
 
-                Section {
-                    labeledField(
-                        "Nama produk",
-                        helper: "Wajib. Muncul di daftar produk dan struk."
-                    ) {
-                        TextField("Contoh: Kopi Bubuk", text: $name)
-                            .textInputAutocapitalization(.words)
-                            .submitLabel(.next)
-                            .accessibilityIdentifier("product-form-name")
-                    }
-
-                    labeledField(
-                        "Harga jual (Rp)",
-                        helper: "Rupiah bulat, tanpa desimal."
-                    ) {
-                        TextField("Contoh: 25000", text: $priceText)
-                            .keyboardType(.numberPad)
-                            .accessibilityIdentifier("product-form-price")
-                    }
-
-                    labeledField(
-                        "Satuan dasar",
-                        helper: locksBaseUnit
-                            ? "Tidak bisa diubah karena produk sudah punya riwayat stok."
-                            : "Satuan terkecil yang dijual, misalnya pcs atau kg."
-                    ) {
-                        TextField("Contoh: pcs", text: $unitLabel)
-                            .textInputAutocapitalization(.never)
-                            .disabled(locksBaseUnit)
-                    }
-
-                    labeledField(
-                        "Barcode",
-                        helper: "Opsional. Angka nol di depan tetap disimpan."
-                    ) {
-                        HStack(spacing: 8) {
-                            TextField("Kosongkan bila tidak ada", text: $barcode)
-                                .keyboardType(.asciiCapable)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-
-                            Button {
-                                showScan = true
-                            } label: {
-                                Label("Scan", systemImage: "barcode.viewfinder")
-                                    .labelStyle(.iconOnly)
-                                    .frame(width: 44, height: 44)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(LumaTheme.forest)
-                            .accessibilityLabel("Scan barcode")
-                        }
-                    }
-                } header: {
-                    Text("Wajib")
-                }
-
-                Section {
-                    DisclosureGroup(isExpanded: $showDetails) {
-                        labeledField("Kategori", helper: "Opsional.") {
-                            TextField("Contoh: Minuman", text: $category)
-                                .textInputAutocapitalization(.words)
-                        }
-
-                        labeledField(
-                            "Kelipatan jual",
-                            helper: locksBaseUnit
-                                ? "Tidak bisa diubah karena produk sudah punya riwayat stok."
-                                : "Langkah terkecil saat menjual, dalam satuan dasar."
-                        ) {
-                            TextField("Contoh: 1", text: $incrementText)
-                                .keyboardType(.decimalPad)
-                                .disabled(locksBaseUnit)
-                        }
-
-                        if isEditing {
-                            labeledField(
-                                "Biaya terakhir per \(unitLabel.isEmpty ? "satuan" : unitLabel)",
-                                helper: locksLastCost
-                                    ? "Mengikuti penerimaan stok terakhir. Untuk mengubahnya, catat penerimaan baru."
-                                    : "Opsional. Kosongkan bila belum diketahui."
-                            ) {
-                                TextField("Belum dicatat", text: $lastCostText)
-                                    .keyboardType(.numberPad)
-                                    .disabled(locksLastCost)
-                            }
-                        } else {
-                            labeledField(
-                                "Saldo awal",
-                                helper: "Opsional. Dicatat sebagai pergerakan Saldo awal."
-                            ) {
-                                TextField("Contoh: 12", text: $openingText)
-                                    .keyboardType(.decimalPad)
-                            }
-
-                            labeledField(
-                                "Biaya awal per satuan",
-                                helper: "Opsional. Isi setelah saldo awal diisi."
-                            ) {
-                                TextField("Contoh: 18000", text: $openingCostText)
-                                    .keyboardType(.numberPad)
-                            }
-                        }
-
-                        if isEditing {
-                            alternativeUnitsRows
-                        }
-                    } label: {
-                        Text("Detail lainnya")
-                            .font(LumaTheme.body.weight(.semibold))
-                            .foregroundStyle(LumaTheme.forest)
-                    }
-                } footer: {
-                    if let source = product?.costSource, isEditing {
-                        Text("Sumber biaya terakhir: \(source.displayName).")
-                    }
+                if focusedField == nil {
+                    stickyFooter
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle(isEditing ? "Edit produk" : "Tambah produk")
-            .navigationBarTitleDisplayMode(.inline)
+            .background(LumaTheme.background.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Batal") {
-                        if isDirty, !didSave {
-                            showDiscardConfirm = true
-                        } else {
-                            dismiss()
-                        }
-                    }
-                    .disabled(isSaving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isSaving {
-                        ProgressView()
-                    } else {
-                        Button("Simpan") { save() }
-                            .accessibilityIdentifier("product-form-save")
-                    }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Selesai") { focusedField = nil }
+                        .tint(LumaTheme.primary)
                 }
             }
             .interactiveDismissDisabled(isDirty && !didSave)
@@ -257,50 +198,522 @@ struct ProductFormView: View {
         }
     }
 
+    // MARK: - Header & Footer (`d07_tambah_edit_produk/code.html`)
+
+    private var sheetHeader: some View {
+        VStack(spacing: 10) {
+            Capsule()
+                .fill(LumaTheme.outline)
+                .frame(width: 40, height: 4)
+                .padding(.top, 10)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 8) {
+                Button {
+                    focusedField = nil
+                    if isDirty, !didSave {
+                        showDiscardConfirm = true
+                    } else {
+                        dismiss()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(LumaTheme.navyInk)
+                        .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isSaving)
+                .accessibilityLabel("Tutup form produk")
+
+                Spacer()
+
+                Text(isEditing ? "Edit Produk" : "Tambah Produk")
+                    .font(LumaTheme.headlineMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer()
+
+                Text(isEditing ? "Edit" : "Baru")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onPrimaryContainer)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(LumaTheme.primaryContainer, in: Capsule())
+            }
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.bottom, 10)
+
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+        }
+        .background(LumaTheme.surface)
+    }
+
+    private var stickyFooter: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+
+            Button {
+                focusedField = nil
+                save()
+            } label: {
+                if isSaving {
+                    ProgressView()
+                        .tint(LumaTheme.onPrimary)
+                } else {
+                    Text("Simpan produk")
+                }
+            }
+            .buttonStyle(GlacierPrimaryPillButtonStyle())
+            .disabled(isSaving)
+            .accessibilityIdentifier("product-form-save")
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, LumaTheme.gutterMD)
+        }
+        .background(LumaTheme.surface)
+    }
+
+    // MARK: - Core Fields
+
+    private var nameField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Nama produk")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.navyInk)
+
+            TextField("Contoh: Mi Goreng", text: $name)
+                .focused($focusedField, equals: .name)
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .textInputAutocapitalization(.words)
+                .submitLabel(.next)
+                .onSubmit { focusedField = .price }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .glacierCard(
+                    background: LumaTheme.surface,
+                    borderColor: focusedField == .name ? LumaTheme.glacierActive : LumaTheme.outline,
+                    lineWidth: focusedField == .name ? 1.5 : 1,
+                    radius: LumaTheme.radiusLG
+                )
+                .accessibilityLabel("Nama produk")
+                .accessibilityIdentifier("product-form-name")
+        }
+    }
+
+    private var priceField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Harga jual (Rp)")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.navyInk)
+
+            HStack(spacing: 8) {
+                Text("Rp")
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+
+                TextField("3.500", text: $priceText)
+                    .focused($focusedField, equals: .price)
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .monospacedDigit()
+                    .keyboardType(.numberPad)
+                    .accessibilityLabel("Harga jual")
+                    .accessibilityIdentifier("product-form-price")
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .glacierCard(
+                background: LumaTheme.surface,
+                borderColor: focusedField == .price ? LumaTheme.glacierActive : LumaTheme.outline,
+                lineWidth: focusedField == .price ? 1.5 : 1,
+                radius: LumaTheme.radiusLG
+            )
+        }
+    }
+
+    private var unitSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Satuan dasar")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.navyInk)
+
+            GlacierFlowLayout(spacing: 8) {
+                ForEach(Self.presetUnits, id: \.value) { preset in
+                    let selected = !isCustomUnit
+                        && unitLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .caseInsensitiveCompare(preset.value) == .orderedSame
+                    unitChip(title: preset.display, selected: selected) {
+                        focusedField = nil
+                        isCustomUnit = false
+                        unitLabel = preset.value
+                    }
+                    .accessibilityIdentifier("product-form-unit-\(preset.value)")
+                }
+
+                unitChip(title: "Lainnya", selected: isCustomUnit) {
+                    isCustomUnit = true
+                    if Self.presetUnits.contains(where: {
+                        $0.value.caseInsensitiveCompare(unitLabel) == .orderedSame
+                    }) {
+                        unitLabel = ""
+                    }
+                    focusedField = .customUnit
+                }
+                .accessibilityIdentifier("product-form-unit-other")
+            }
+            .disabled(locksBaseUnit)
+            .opacity(locksBaseUnit ? 0.6 : 1)
+
+            if isCustomUnit {
+                TextField("Satuan lain, misalnya pcs atau pak", text: $unitLabel)
+                    .focused($focusedField, equals: .customUnit)
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .textInputAutocapitalization(.never)
+                    .disabled(locksBaseUnit)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: focusedField == .customUnit ? LumaTheme.glacierActive : LumaTheme.outline,
+                        lineWidth: focusedField == .customUnit ? 1.5 : 1,
+                        radius: LumaTheme.radiusLG
+                    )
+                    .accessibilityIdentifier("product-form-unit-custom")
+            }
+
+            if locksBaseUnit {
+                Text("Tidak bisa diubah karena produk sudah punya riwayat stok.")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    private func unitChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(selected ? LumaTheme.onPrimaryContainer : LumaTheme.navyInk)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 40)
+                .background(
+                    Capsule()
+                        .fill(selected ? LumaTheme.primaryContainer : LumaTheme.surface)
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(selected ? Color.clear : LumaTheme.outline, lineWidth: 1)
+                )
+                .frame(minHeight: LumaTheme.minimumHitTarget)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var barcodeSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Kode barcode (opsional)")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.navyInk)
+
+            HStack(spacing: 8) {
+                TextField("Kosongkan bila tidak ada", text: $barcode)
+                    .focused($focusedField, equals: .barcode)
+                    .font(LumaTheme.monoReceipt)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .keyboardType(.asciiCapable)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { focusedField = nil }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: focusedField == .barcode ? LumaTheme.glacierActive : LumaTheme.outline,
+                        lineWidth: focusedField == .barcode ? 1.5 : 1,
+                        radius: LumaTheme.radiusLG
+                    )
+                    .accessibilityLabel("Kode barcode")
+                    .accessibilityIdentifier("product-form-barcode")
+
+                Button {
+                    focusedField = nil
+                    showScan = true
+                } label: {
+                    Image(systemName: "barcode.viewfinder")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(LumaTheme.onPrimary)
+                        .frame(width: 48, height: 48)
+                        .background(
+                            LumaTheme.primary,
+                            in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Scan barcode produk")
+            }
+        }
+    }
+
+    // MARK: - Detail Lainnya (`d07_tambah_edit_produk/code.html:162-192`)
+
+    private var detailsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                focusedField = nil
+                showDetails.toggle()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(LumaTheme.primary)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            LumaTheme.background,
+                            in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                        )
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Detail lainnya")
+                            .font(LumaTheme.titleMD)
+                            .foregroundStyle(LumaTheme.navyInk)
+                        Text(isEditing ? "Harga modal, kategori, satuan lain" : "Stok awal, harga modal, satuan dus")
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    }
+
+                    Spacer()
+
+                    Image(systemName: showDetails ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(LumaTheme.primary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: LumaTheme.minimumHitTarget)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("product-form-details-toggle")
+
+            if showDetails {
+                Rectangle()
+                    .fill(LumaTheme.outlineVariant)
+                    .frame(height: 1)
+
+                if isEditing {
+                    editDetailsContent
+                } else {
+                    createDetailsContent
+                }
+            }
+        }
+        .padding(LumaTheme.gutterMD)
+        .background(
+            LumaTheme.surface,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                .foregroundStyle(LumaTheme.outline)
+        )
+    }
+
+    @ViewBuilder
+    private var createDetailsContent: some View {
+        HStack(spacing: 10) {
+            compactField("Stok awal", helper: nil) {
+                TextField("Contoh: 28", text: $openingText)
+                    .focused($focusedField, equals: .opening)
+                    .keyboardType(.decimalPad)
+                    .monospacedDigit()
+            }
+
+            compactField("Harga modal (Rp)", helper: nil) {
+                TextField("Contoh: 2.950", text: $openingCostText)
+                    .focused($focusedField, equals: .openingCost)
+                    .keyboardType(.numberPad)
+                    .monospacedDigit()
+            }
+        }
+
+        compactField("Kategori (opsional)", helper: nil) {
+            TextField("Contoh: Makanan", text: $category)
+                .focused($focusedField, equals: .category)
+                .textInputAutocapitalization(.words)
+        }
+
+        compactField(
+            "Kelipatan jual",
+            helper: "Langkah terkecil saat menjual, dalam satuan dasar."
+        ) {
+            TextField("1", text: $incrementText)
+                .focused($focusedField, equals: .increment)
+                .keyboardType(.decimalPad)
+                .monospacedDigit()
+        }
+
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(LumaTheme.primary)
+            Text("Satuan tambahan (seperti dus) dapat diatur setelah produk disimpan.")
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LumaTheme.background,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+        )
+    }
+
+    @ViewBuilder
+    private var editDetailsContent: some View {
+        compactField(
+            "Biaya terakhir per \(unitLabel.isEmpty ? "satuan" : unitLabel)",
+            helper: locksLastCost
+                ? "Mengikuti penerimaan stok terakhir. Untuk mengubahnya, catat penerimaan baru."
+                : "Opsional. Kosongkan bila belum diketahui."
+        ) {
+            TextField("Belum dicatat", text: $lastCostText)
+                .focused($focusedField, equals: .lastCost)
+                .keyboardType(.numberPad)
+                .monospacedDigit()
+                .disabled(locksLastCost)
+        }
+
+        if let source = product?.costSource {
+            Text("Sumber biaya terakhir: \(source.displayName).")
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+        }
+
+        compactField("Kategori (opsional)", helper: nil) {
+            TextField("Contoh: Minuman", text: $category)
+                .focused($focusedField, equals: .category)
+                .textInputAutocapitalization(.words)
+        }
+
+        compactField(
+            "Kelipatan jual",
+            helper: locksBaseUnit
+                ? "Tidak bisa diubah karena produk sudah punya riwayat stok."
+                : "Langkah terkecil saat menjual, dalam satuan dasar."
+        ) {
+            TextField("1", text: $incrementText)
+                .focused($focusedField, equals: .increment)
+                .keyboardType(.decimalPad)
+                .monospacedDigit()
+                .disabled(locksBaseUnit)
+        }
+
+        alternativeUnitsRows
+    }
+
+    private func compactField<FieldView: View>(
+        _ title: String,
+        helper: String?,
+        @ViewBuilder content: () -> FieldView
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.navyInk)
+
+            content()
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .glacierCard(
+                    background: LumaTheme.surface,
+                    borderColor: LumaTheme.outline,
+                    radius: LumaTheme.radiusMD
+                )
+
+            if let helper {
+                Text(helper)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
     /// D07: the alternative units of an existing product live inside
     /// "Detail lainnya" (Design Brief D07), added through the same D09 sheet
     /// D08 uses and shown with the `1 dus = 40 bungkus` preview.
     @ViewBuilder
     private var alternativeUnitsRows: some View {
-        Text("Satuan lain")
-            .font(LumaTheme.helper)
-            .foregroundStyle(LumaTheme.ink.opacity(0.7))
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Satuan lain")
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.navyInk)
 
-        if units.isEmpty {
-            Text("Belum ada satuan lain. Produk dijual dalam \(unitLabel.isEmpty ? "satuan dasar" : unitLabel).")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
-        } else {
-            ForEach(units) { unit in
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(unit.label)
-                            .font(LumaTheme.body)
-                            .foregroundStyle(LumaTheme.ink)
-                        if let equivalence = unit.equivalenceText(baseUnitLabel: unitLabel) {
-                            Text(equivalence)
-                                .font(.caption)
-                                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+            if units.isEmpty {
+                Text("Belum ada satuan lain. Produk dijual dalam \(unitLabel.isEmpty ? "satuan dasar" : unitLabel).")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            } else {
+                ForEach(units) { unit in
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(unit.label)
+                                .font(LumaTheme.bodyMD.weight(.semibold))
+                                .foregroundStyle(LumaTheme.navyInk)
+                            if let equivalence = unit.equivalenceText(baseUnitLabel: unitLabel) {
+                                Text(equivalence)
+                                    .font(LumaTheme.labelSM)
+                                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                            }
                         }
+                        Spacer(minLength: 8)
+                        Text(unit.sellingPrice.map(MoneyDisplay.rupiah) ?? "Tidak dijual")
+                            .font(LumaTheme.labelMD)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
+                            .monospacedDigit()
                     }
-                    Spacer(minLength: 8)
-                    Text(unit.sellingPrice.map(MoneyDisplay.rupiah) ?? "Tidak dijual")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .padding(.vertical, 4)
                 }
             }
-        }
 
-        Button {
-            showUnitForm = true
-        } label: {
-            Label("Tambah satuan", systemImage: "plus")
+            Button {
+                focusedField = nil
+                showUnitForm = true
+            } label: {
+                HStack {
+                    Text("Atur satuan tambahan")
+                        .font(LumaTheme.labelMD)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(LumaTheme.primary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(
+                    LumaTheme.background,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(product?.isActive != true)
         }
-        .disabled(product?.isActive != true)
-
-        Text("Satuan lain dijual dalam jumlah bulat, misalnya 1 dus = 40 bungkus. Satuan dasar tetap dipakai untuk stok.")
-            .font(.caption)
-            .foregroundStyle(LumaTheme.ink.opacity(0.55))
     }
 
     private func loadUnits() async {
@@ -309,29 +722,6 @@ struct ProductFormView: View {
             return
         }
         units = (try? await catalog.units(productID: product.id)) ?? []
-    }
-
-    // MARK: - Field helper
-
-    private func labeledField<Field: View>(
-        _ title: String,
-        helper: String,
-        @ViewBuilder field: () -> Field
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-            field()
-                .font(LumaTheme.body)
-                .foregroundStyle(LumaTheme.ink)
-            Text(helper)
-                .font(.caption)
-                .foregroundStyle(LumaTheme.ink.opacity(0.55))
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
     }
 
     // MARK: - Save
@@ -351,21 +741,7 @@ struct ProductFormView: View {
     }
 
     private var isDirty: Bool {
-        snapshot != initialSnapshot
-    }
-
-    private var initialSnapshot: Snapshot {
-        Snapshot(
-            name: product?.name ?? "",
-            priceText: ProductFormat.rupiahFieldText(product?.sellingPrice),
-            unitLabel: product?.baseUnitLabel ?? "pcs",
-            barcode: product?.barcode ?? "",
-            category: product?.category ?? "",
-            incrementText: product.map { $0.baseIncrement.displayText } ?? "1",
-            openingText: "",
-            openingCostText: "",
-            lastCostText: product?.lastCost.map { MoneyDisplay.grouped(Int($0.rupiah)) } ?? ""
-        )
+        snapshot != initialSnapshotValues
     }
 
     private func save() {

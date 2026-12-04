@@ -72,7 +72,55 @@ struct ScreenshotHostView: View {
 
         case .d07:
             if let catalog = session.catalog, let scanner = session.scanner {
-                ProductFormView(catalog: catalog, product: nil, scanner: scanner) { _ in }
+                ProductFormView(
+                    catalog: catalog,
+                    product: nil,
+                    scanner: scanner,
+                    prefillBarcode: "8998866200014",
+                    prefillName: "Mi Goreng",
+                    prefillPriceText: "3.500",
+                    prefillUnitLabel: "bungkus"
+                ) { _ in }
+            }
+
+        case .d08:
+            if let product = harness.batch2Product {
+                tabShell(session, tab: .products, initialProductID: product.id)
+            }
+
+        case .d09:
+            if let catalog = session.catalog, let product = harness.batch2Product {
+                UnitFormView(
+                    catalog: catalog,
+                    product: product,
+                    unit: nil,
+                    prefillLabel: "Dus",
+                    prefillFactorText: "40",
+                    prefillPriceText: "132.000"
+                ) { _ in }
+            }
+
+        case .d10:
+            if let catalog = session.catalog, let product = harness.batch2Product {
+                StockReceiptView(
+                    catalog: catalog,
+                    product: product,
+                    units: harness.batch2Units,
+                    initialUnitID: harness.batch2AltUnitID,
+                    initialQuantityText: "1",
+                    initialCostText: "118.000",
+                    initialSupplierText: "Agen Sumber Jaya"
+                ) { _ in }
+            }
+
+        case .d11:
+            if let catalog = session.catalog, let product = harness.batch2Product {
+                StockCountView(
+                    catalog: catalog,
+                    product: product,
+                    initialCountedText: "66",
+                    initialReasonChip: "Rusak"
+                ) {}
             }
 
         case .d12:
@@ -173,7 +221,12 @@ struct ScreenshotHostView: View {
     }
 
     @ViewBuilder
-    private func tabShell(_ session: AppSession, tab: RootTab, showStockAlerts: Bool = false) -> some View {
+    private func tabShell(
+        _ session: AppSession,
+        tab: RootTab,
+        showStockAlerts: Bool = false,
+        initialProductID: UUID? = nil
+    ) -> some View {
         if let catalog = session.catalog,
            let cart = session.cart,
            let salesHistory = session.salesHistory,
@@ -198,6 +251,7 @@ struct ScreenshotHostView: View {
                 backupRestore: backupRestore,
                 initialTab: tab,
                 initialShowStockAlerts: showStockAlerts,
+                initialProductID: initialProductID,
                 timeZoneIdentifier: "Asia/Jakarta"
             )
         }
@@ -230,6 +284,10 @@ final class ScreenshotHarness: ObservableObject {
     @Published private(set) var session: AppSession?
     /// The seeded paid sale, so D17 has a real receipt instead of an empty one.
     @Published private(set) var sale: Sale?
+    /// Batch 2 seeded product (`Mi Goreng`) and its units for D08–D11 captures.
+    @Published private(set) var batch2Product: Product?
+    @Published private(set) var batch2Units: [ProductUnit] = []
+    @Published private(set) var batch2AltUnitID: UUID?
 
     private var isPreparing = false
 
@@ -240,15 +298,29 @@ final class ScreenshotHarness: ObservableObject {
 
         do {
             let store = try Self.openSeedDatabase()
+            let isBatch2Screen: Bool
             switch screen {
             case .d04Empty:
+                isBatch2Screen = false
                 try await Self.seedShopOnly(store: store)
             case .d04FirstSale:
+                isBatch2Screen = false
                 try await Self.seedShopOnly(store: store)
                 _ = try await Self.seedCatalog(store: store)
             case .d04Healthy:
+                isBatch2Screen = false
                 sale = try await Self.seed(store: store, negativeStockForAlerts: false)
+            case .d06, .d07, .d08, .d09, .d10, .d11:
+                isBatch2Screen = true
+                let seeded = try await Self.seedBatch2(
+                    store: store,
+                    includeExtraReceiptForCount: screen == .d11
+                )
+                batch2Product = seeded.product
+                batch2Units = seeded.units
+                batch2AltUnitID = seeded.altUnitID
             default:
+                isBatch2Screen = false
                 sale = try await Self.seed(store: store, negativeStockForAlerts: true)
             }
 
@@ -268,7 +340,7 @@ final class ScreenshotHarness: ObservableObject {
             // The tab screens show the shop name as their title. It comes from
             // the draft because the harness renders them without a full load.
             if screen != .onboardingShop && screen != .onboardingStep && screen != .d03 && screen != .d03Keyboard {
-                session.draft.shopName = "Luma"
+                session.draft.shopName = isBatch2Screen ? "Toko Sinar Pagi" : "Luma"
             }
 
             await session.catalog?.refresh()
@@ -413,6 +485,157 @@ final class ScreenshotHarness: ObservableObject {
         _ = try await store.addToCart(productID: sugar.id, quantityThousandths: 500)
 
         return sale
+    }
+
+    /// Equivalent upfront seed for Batch 2 (D06–D11) matching Stitch sample catalog
+    /// (`Toko Sinar Pagi`, 6 products: 5 active, 2 negative stock, 1 archived, `Mi Goreng`
+    /// with `1 dus = 40 bungkus` and realistic stock movements).
+    private static func seedBatch2(
+        store: LumaStore,
+        includeExtraReceiptForCount: Bool
+    ) async throws -> (product: Product, units: [ProductUnit], altUnitID: UUID?) {
+        try await store.saveShop(
+            Shop(
+                name: "Toko Sinar Pagi",
+                timeZoneIdentifier: "Asia/Jakarta",
+                ppnEnabled: false,
+                ppnRateBasisPoints: 0
+            )
+        )
+
+        let miGoreng = try await store.createProduct(
+            ProductDraft(
+                name: "Mi Goreng",
+                baseUnitLabel: "bungkus",
+                sellingPriceRupiah: 3_500,
+                barcode: "8998866200014",
+                openingQuantity: nil,
+                openingCostRupiah: nil,
+                lastCostRupiah: 2_950,
+                costSource: .manual
+            )
+        )
+        let dusUnit = try await store.createUnit(
+            UnitDraft(
+                productID: miGoreng.id,
+                label: "dus",
+                factor: Quantity(thousandths: 40_000),
+                sellingPriceRupiah: 132_000
+            )
+        )
+        _ = try await store.receiveStock(
+            StockReceiptRequest(
+                productID: miGoreng.id,
+                unitID: dusUnit.id,
+                quantityThousandths: 1_000,
+                costPerUnitRupiah: 118_000,
+                supplier: "Agen Sumber Jaya"
+            )
+        )
+        _ = try await store.addToCart(productID: miGoreng.id, quantityThousandths: 11_000)
+        _ = try await store.checkout(
+            CheckoutRequest(
+                checkoutID: UUID(uuidString: "00000000-0000-4000-8000-000000000011")!,
+                method: .cash
+            )
+        )
+        _ = try await store.correctStockCount(
+            StockCountRequest(
+                productID: miGoreng.id,
+                countedThousandths: 28_000,
+                reason: "Rusak",
+                expectedThousandths: 29_000
+            )
+        )
+        if includeExtraReceiptForCount {
+            _ = try await store.receiveStock(
+                StockReceiptRequest(
+                    productID: miGoreng.id,
+                    unitID: dusUnit.id,
+                    quantityThousandths: 1_000,
+                    costPerUnitRupiah: 118_000,
+                    supplier: "Agen Sumber Jaya"
+                )
+            )
+        }
+
+        let beras = try await store.createProduct(
+            ProductDraft(
+                name: "Beras 0,5 kg",
+                baseUnitLabel: "kg",
+                baseIncrement: Quantity(thousandths: 500),
+                sellingPriceRupiah: 7_500,
+                barcode: "8990011223344",
+                openingQuantity: Quantity(thousandths: 14_000),
+                openingCostRupiah: 6_500
+            )
+        )
+        _ = try await store.createUnit(
+            UnitDraft(
+                productID: beras.id,
+                label: "karung",
+                factor: Quantity(thousandths: 25_000),
+                sellingPriceRupiah: 360_000
+            )
+        )
+
+        _ = try await store.createProduct(
+            ProductDraft(
+                name: "Gula 1 kg",
+                baseUnitLabel: "bungkus",
+                sellingPriceRupiah: 16_000,
+                openingQuantity: Quantity(thousandths: 19_000),
+                openingCostRupiah: 14_000
+            )
+        )
+
+        let telur = try await store.createProduct(
+            ProductDraft(
+                name: "Telur Ayam",
+                baseUnitLabel: "kg",
+                sellingPriceRupiah: 28_000,
+                openingQuantity: Quantity(thousandths: 1_000),
+                openingCostRupiah: 22_000
+            )
+        )
+        let minyak = try await store.createProduct(
+            ProductDraft(
+                name: "Minyak Goreng 1L",
+                baseUnitLabel: "botol",
+                sellingPriceRupiah: 18_500,
+                openingQuantity: Quantity(thousandths: 1_000),
+                openingCostRupiah: 15_000
+            )
+        )
+        _ = try await store.addToCart(productID: telur.id, quantityThousandths: 3_000)
+        _ = try await store.addToCart(productID: minyak.id, quantityThousandths: 2_000)
+        _ = try await store.checkout(
+            CheckoutRequest(
+                checkoutID: UUID(uuidString: "00000000-0000-4000-8000-000000000012")!,
+                method: .cash
+            )
+        )
+
+        let teh = try await store.createProduct(
+            ProductDraft(
+                name: "Teh Celup Kotak",
+                baseUnitLabel: "kotak",
+                sellingPriceRupiah: 6_500,
+                openingQuantity: nil
+            )
+        )
+        try await store.archiveProduct(id: teh.id)
+
+        guard let refreshedMi = try await store.product(id: miGoreng.id) else {
+            throw StoreError.productNotFound
+        }
+        let units = try await store.units(productID: miGoreng.id).filter(\.isActive)
+        // Put alternative unit first on D10 so the screen previews `Dus (40 bungkus)` selected.
+        let orderedUnits = units.sorted { lhs, rhs in
+            if lhs.isBase != rhs.isBase { return !lhs.isBase }
+            return lhs.label < rhs.label
+        }
+        return (refreshedMi, orderedUnits, dusUnit.id)
     }
 }
 #endif

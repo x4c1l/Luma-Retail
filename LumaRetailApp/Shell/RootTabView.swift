@@ -42,6 +42,7 @@ struct RootTabView: View {
     /// Active tab destination.
     @State private var destination: RootTab
     private let initialShowStockAlerts: Bool
+    private let initialProductID: UUID?
     private let timeZoneIdentifier: String?
     @State private var showScan = false
     @State private var showCreateProduct = false
@@ -66,6 +67,7 @@ struct RootTabView: View {
         backupRestore: BackupRestoreModel,
         initialTab: RootTab = .home,
         initialShowStockAlerts: Bool = false,
+        initialProductID: UUID? = nil,
         timeZoneIdentifier: String? = nil
     ) {
         self.storeName = storeName
@@ -81,6 +83,7 @@ struct RootTabView: View {
         self.backupRestore = backupRestore
         _destination = State(initialValue: initialTab.destination ?? .home)
         self.initialShowStockAlerts = initialShowStockAlerts
+        self.initialProductID = initialProductID
         self.timeZoneIdentifier = timeZoneIdentifier
     }
 
@@ -99,9 +102,14 @@ struct RootTabView: View {
             .toolbar(.hidden, for: .tabBar)
             .tag(RootTab.home)
 
-            ProductsView(catalog: catalog, scanner: scanner)
-                .toolbar(.hidden, for: .tabBar)
-                .tag(RootTab.products)
+            ProductsView(
+                storeName: storeName,
+                catalog: catalog,
+                scanner: scanner,
+                initialProductID: initialProductID
+            )
+            .toolbar(.hidden, for: .tabBar)
+            .tag(RootTab.products)
 
             SalesView(cart: cart, sales: salesHistory, catalog: catalog, scanner: scanner)
                 .toolbar(.hidden, for: .tabBar)

@@ -38,7 +38,7 @@ if [ ! -f "$CHECKER" ]; then
   exit 2
 fi
 
-SCREENS=(welcome onboarding-shop onboarding-step D03 D03-keyboard D04 D04-empty D04-first-sale D04-healthy D05 D06 D07 D14 D15 D16 D17 D20 D22 D12)
+SCREENS=(welcome onboarding-shop onboarding-step D03 D03-keyboard D04 D04-empty D04-first-sale D04-healthy D05 D06 D07 D08 D09 D10 D11 D14 D15 D16 D17 D20 D22 D12)
 
 # D03-keyboard is the same Pengaturan awal screen as D03 (PPN ON, 11%) with
 # the tariff field focused so the software keyboard is up. The field uses a

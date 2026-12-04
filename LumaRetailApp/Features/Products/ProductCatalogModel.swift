@@ -13,24 +13,23 @@ final class ProductCatalogModel: ObservableObject {
     /// What the D06 filter chip shows.
     enum Filter: String, CaseIterable, Identifiable {
         case active
+        case negativeStock
         case archived
-        case all
 
         var id: String { rawValue }
 
         var label: String {
             switch self {
             case .active: return "Aktif"
+            case .negativeStock: return "Stok minus"
             case .archived: return "Arsip"
-            case .all: return "Semua"
             }
         }
 
         var storeFilter: ProductActivityFilter {
             switch self {
-            case .active: return .active
+            case .active, .negativeStock: return .active
             case .archived: return .archived
-            case .all: return .all
             }
         }
     }
@@ -38,8 +37,24 @@ final class ProductCatalogModel: ObservableObject {
     @Published var searchText = ""
     @Published var filter: Filter = .active
     @Published private(set) var products: [ProductSummary] = []
+    @Published private(set) var activeCount = 0
+    @Published private(set) var negativeStockCount = 0
+    @Published private(set) var archivedCount = 0
+    @Published private(set) var alternativeUnitSummaries: [UUID: String] = [:]
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
+
+    var totalProductCount: Int {
+        activeCount + archivedCount
+    }
+
+    func count(for filter: Filter) -> Int {
+        switch filter {
+        case .active: return activeCount
+        case .negativeStock: return negativeStockCount
+        case .archived: return archivedCount
+        }
+    }
     /// Active vs archived product readiness for Beranda D04, independent of
     /// D06's active search text and activity filter.
     @Published private(set) var homeCatalogStatus: HomeJourneyBoard.CatalogStatus = .idle
@@ -78,11 +93,34 @@ final class ProductCatalogModel: ObservableObject {
             }
         }
         do {
+            let all = try await store.listProducts(ProductQuery(search: "", filter: .all))
             let found = try await store.listProducts(
                 ProductQuery(search: searchText, filter: filter.storeFilter)
             )
+            let filtered = filter == .negativeStock
+                ? found.filter(\.balance.isNegative)
+                : found
+            var unitSummaries: [UUID: String] = [:]
+            for product in filtered {
+                if let units = try? await store.units(productID: product.id) {
+                    let alternatives = units.filter { !$0.isBase && $0.isActive }
+                    if let first = alternatives.first,
+                       let amount = UnitMath.equivalenceText(factorThousandths: first.factor.thousandths) {
+                        if alternatives.count == 1 {
+                            unitSummaries[product.id] = "1 \(first.label) = \(amount)"
+                        } else {
+                            unitSummaries[product.id] = "1 \(first.label) = \(amount) · +\(alternatives.count - 1) satuan"
+                        }
+                    }
+                }
+            }
             guard token == generation, query == queryKey else { return }
-            products = found
+            let active = all.filter(\.isActive)
+            activeCount = active.count
+            negativeStockCount = active.filter(\.balance.isNegative).count
+            archivedCount = all.count - active.count
+            alternativeUnitSummaries = unitSummaries
+            products = filtered
             errorMessage = nil
         } catch {
             guard token == generation else { return }

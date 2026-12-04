@@ -2,12 +2,10 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D09 Tambah/Edit satuan: an alternative unit of one product.
+/// D09 Satuan Tambahan (Glacier Blue): an alternative unit of one product with
+/// live conversion preview (`1 Dus = 40 Bungkus`) and sticky bottom CTA.
 ///
-/// The factor is entered as "how many base units in one of this unit", and the
-/// sheet previews it as `1 dus = 40 bungkus` before saving, exactly what the
-/// owner will see on D08 and D14. The base unit itself is never edited here;
-/// its label and price belong to D07.
+/// The base unit itself is never edited here; its label and price belong to D07.
 struct UnitFormView: View {
     @ObservedObject var catalog: ProductCatalogModel
     /// The product the unit belongs to.
@@ -24,26 +22,40 @@ struct UnitFormView: View {
     @State private var barcode: String
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case label
+        case factor
+        case price
+        case barcode
+    }
 
     init(
         catalog: ProductCatalogModel,
         product: Product,
         unit: ProductUnit?,
+        prefillLabel: String? = nil,
+        prefillFactorText: String? = nil,
+        prefillPriceText: String? = nil,
         onSaved: @escaping (ProductUnit) -> Void
     ) {
         self.catalog = catalog
         self.product = product
         self.unit = unit
         self.onSaved = onSaved
-        _label = State(initialValue: unit?.label ?? "")
-        _factorText = State(initialValue: unit?.factor.displayText ?? "")
-        _priceText = State(initialValue: ProductFormat.rupiahFieldText(unit?.sellingPrice))
+        _label = State(initialValue: unit?.label ?? prefillLabel ?? "")
+        _factorText = State(initialValue: unit?.factor.displayText ?? prefillFactorText ?? "")
+        _priceText = State(
+            initialValue: unit.map { ProductFormat.rupiahFieldText($0.sellingPrice) }
+                ?? (prefillPriceText ?? "")
+        )
         _barcode = State(initialValue: unit?.barcode ?? "")
     }
 
     private var isEditing: Bool { unit != nil }
 
-    /// `1 dus = 40 bungkus`, or `nil` while the fields are incomplete.
+    /// `1 Dus = 40 Bungkus`, or `nil` while the fields are incomplete.
     private var preview: String? {
         guard let factor = try? Quantity.parse(factorText),
               let amount = UnitMath.equivalenceText(factorThousandths: factor.thousandths) else {
@@ -56,125 +68,296 @@ struct UnitFormView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.amber)
-                    }
+            VStack(spacing: 0) {
+                header
 
-                    referenceCard
-
-                    labeledField(
-                        "Nama satuan",
-                        helper: "Contoh: dus, karton, ikat. Maksimal 20 karakter."
-                    ) {
-                        TextField("dus", text: $label)
-                            .textInputAutocapitalization(.never)
-                            .accessibilityIdentifier("unit-label")
-                    }
-
-                    labeledField(
-                        "Isi satuan dasar",
-                        helper: "Berapa \(product.baseUnitLabel) dalam satu satuan ini. Contoh: 40."
-                    ) {
-                        TextField("40", text: $factorText)
-                            .keyboardType(.decimalPad)
-                            .accessibilityIdentifier("unit-factor")
-                    }
-
-                    if let preview {
-                        Text(preview)
-                            .font(LumaTheme.body.weight(.semibold))
-                            .foregroundStyle(LumaTheme.forest)
-                            .padding(12)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if let errorMessage {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .foregroundStyle(LumaTheme.warning)
+                                Text(errorMessage)
+                                    .font(LumaTheme.bodyMD)
+                                    .foregroundStyle(LumaTheme.onWarningContainer)
+                            }
+                            .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-                            .accessibilityIdentifier("unit-preview")
-                    }
+                            .glacierCard(
+                                background: LumaTheme.warningContainer,
+                                borderColor: LumaTheme.warning.opacity(0.25),
+                                radius: LumaTheme.radiusLG
+                            )
+                        }
 
-                    labeledField(
-                        "Harga per satuan (opsional)",
-                        helper: "Kosongkan bila satuan ini hanya untuk hitung stok, bukan untuk dijual. Tanpa harga, satuan tetap bisa dipakai terima stok."
-                    ) {
-                        TextField("38.000", text: $priceText)
-                            .keyboardType(.numberPad)
-                            .accessibilityIdentifier("unit-price")
+                        referenceCard
+                        formCard
+                        conversionPreviewCard
                     }
-
-                    labeledField(
-                        "Barcode satuan (opsional)",
-                        helper: "Kode khusus untuk satuan ini. Tidak boleh sama dengan barcode aktif lain."
-                    ) {
-                        TextField("Kosongkan bila tidak ada", text: $barcode)
-                            .keyboardType(.asciiCapable)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityIdentifier("unit-barcode")
-                    }
+                    .padding(.horizontal, LumaTheme.gutterMD)
+                    .padding(.top, 8)
+                    .padding(.bottom, LumaTheme.gutterLG)
                 }
-                .padding(16)
+                .background(LumaTheme.background)
+
+                if focusedField == nil {
+                    stickyFooter
+                }
             }
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle(isEditing ? "Edit satuan" : "Tambah satuan")
-            .navigationBarTitleDisplayMode(.inline)
+            .background(LumaTheme.background.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Batal") { dismiss() }
-                        .disabled(isSaving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isSaving {
-                        ProgressView()
-                    } else {
-                        Button("Simpan") { save() }
-                    }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Selesai") { focusedField = nil }
+                        .tint(LumaTheme.primary)
                 }
             }
             .interactiveDismissDisabled(isSaving)
         }
     }
 
-    private var referenceCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(product.name)
-                .font(LumaTheme.body.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink)
-            Text("Satuan dasar: \(product.baseUnitLabel) (\(product.baseIncrement.displayText) per langkah jual)")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-            if unit?.isActive == false {
-                Text("Satuan ini diarsipkan dan tidak bisa dipakai untuk penjualan baru.")
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.amber)
+    // MARK: - Header & Footer (`d09_satuan_tambahan/code.html`)
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            GlacierCircleBackButton(accessibilityLabel: "Kembali ke Detail Produk") {
+                focusedField = nil
+                dismiss()
             }
+            .disabled(isSaving)
+
+            Spacer()
+
+            Text(isEditing ? "Edit Satuan" : "Satuan Tambahan")
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .accessibilityAddTraits(.isHeader)
+
+            Spacer()
+
+            Spacer()
+                .frame(width: LumaTheme.minimumHitTarget)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(LumaTheme.sage.opacity(0.5), in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
     }
 
-    private func labeledField<Field: View>(
-        _ title: String,
-        helper: String,
-        @ViewBuilder field: () -> Field
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-            field()
-                .font(LumaTheme.body)
-                .foregroundStyle(LumaTheme.ink)
-            Text(helper)
-                .font(.caption)
-                .foregroundStyle(LumaTheme.ink.opacity(0.55))
+    private var stickyFooter: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+
+            Button {
+                focusedField = nil
+                save()
+            } label: {
+                if isSaving {
+                    ProgressView()
+                        .tint(LumaTheme.onPrimary)
+                } else {
+                    Text("Simpan satuan")
+                }
+            }
+            .buttonStyle(GlacierPrimaryPillButtonStyle())
+            .disabled(isSaving)
+            .accessibilityIdentifier("unit-save")
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, LumaTheme.gutterMD)
         }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
+        .background(LumaTheme.surface)
     }
+
+    // MARK: - Cards
+
+    private var referenceCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(LumaTheme.primary)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        LumaTheme.background,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(product.name)
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                    Text("Satuan dasar: \(product.baseUnitLabel) · \(MoneyDisplay.rupiah(product.sellingPrice))")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .monospacedDigit()
+                }
+            }
+
+            if unit?.isActive == false {
+                Text("Satuan ini diarsipkan dan tidak bisa dipakai untuk penjualan baru.")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.warning)
+            }
+        }
+        .padding(LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glacierCard(
+            background: LumaTheme.surface,
+            borderColor: LumaTheme.outlineVariant,
+            radius: LumaTheme.radiusXL
+        )
+    }
+
+    private var formCard: some View {
+        VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Nama satuan")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
+                TextField("Contoh: Dus", text: $label)
+                    .focused($focusedField, equals: .label)
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .textInputAutocapitalization(.words)
+                    .submitLabel(.next)
+                    .onSubmit { focusedField = .factor }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: focusedField == .label ? LumaTheme.glacierActive : LumaTheme.outline,
+                        lineWidth: focusedField == .label ? 1.5 : 1,
+                        radius: LumaTheme.radiusLG
+                    )
+                    .accessibilityLabel("Nama satuan")
+                    .accessibilityIdentifier("unit-label")
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Isi per satuan (dalam \(product.baseUnitLabel))")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
+                TextField("40", text: $factorText)
+                    .focused($focusedField, equals: .factor)
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .monospacedDigit()
+                    .keyboardType(.decimalPad)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: focusedField == .factor ? LumaTheme.glacierActive : LumaTheme.outline,
+                        lineWidth: focusedField == .factor ? 1.5 : 1,
+                        radius: LumaTheme.radiusLG
+                    )
+                    .accessibilityLabel("Isi satuan dasar")
+                    .accessibilityIdentifier("unit-factor")
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Harga jual khusus (opsional)")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
+                HStack(spacing: 8) {
+                    Text("Rp")
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+
+                    TextField("Kosongkan jika hanya untuk stok", text: $priceText)
+                        .focused($focusedField, equals: .price)
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                        .monospacedDigit()
+                        .keyboardType(.numberPad)
+                        .accessibilityLabel("Harga per satuan")
+                        .accessibilityIdentifier("unit-price")
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .glacierCard(
+                    background: LumaTheme.surface,
+                    borderColor: focusedField == .price ? LumaTheme.glacierActive : LumaTheme.outline,
+                    lineWidth: focusedField == .price ? 1.5 : 1,
+                    radius: LumaTheme.radiusLG
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Barcode satuan (opsional)")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
+                TextField("Kosongkan bila tidak ada", text: $barcode)
+                    .focused($focusedField, equals: .barcode)
+                    .font(LumaTheme.monoReceipt)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .keyboardType(.asciiCapable)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { focusedField = nil }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: focusedField == .barcode ? LumaTheme.glacierActive : LumaTheme.outline,
+                        lineWidth: focusedField == .barcode ? 1.5 : 1,
+                        radius: LumaTheme.radiusLG
+                    )
+                    .accessibilityLabel("Barcode satuan")
+                    .accessibilityIdentifier("unit-barcode")
+            }
+        }
+        .padding(LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glacierCard(
+            background: LumaTheme.surface,
+            borderColor: LumaTheme.outlineVariant,
+            radius: LumaTheme.radiusXL
+        )
+    }
+
+    private var conversionPreviewCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(LumaTheme.primary)
+                .frame(width: 40, height: 40)
+                .background(
+                    LumaTheme.surface,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                )
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(preview ?? "1 \(label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "satuan" : label) = ? \(product.baseUnitLabel)")
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.onPrimaryContainer)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("unit-preview")
+
+                Text("Stok otomatis bertambah atau berkurang dalam \(product.baseUnitLabel).")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onPrimaryContainer.opacity(0.85))
+            }
+        }
+        .padding(LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LumaTheme.primaryContainer,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous)
+        )
+    }
+
+    // MARK: - Save
 
     private func save() {
         guard !isSaving else { return }
@@ -182,8 +365,6 @@ struct UnitFormView: View {
 
         let draft: UnitDraft
         do {
-            // Validate through the store's own rules so the message matches the
-            // constraint the write would hit.
             let factor = try Quantity.parse(factorText)
             let normalized = try ProductValidator.normalizedUnit(
                 UnitDraft(
