@@ -244,6 +244,118 @@ final class LumaRetailE2ETests: XCTestCase {
         )
     }
 
+    /// Targeted interactive proof for D03 PPN ON + decimal pad + in-app `Selesai`
+    /// without altering the 14-step PPN-OFF/Scan E2E flow or adding exported PNG
+    /// attachments (collector expectation stays 19 gallery / 14 E2E).
+    func testD03InteractivePPNOnAndDoneFlow() throws {
+        let start = waitFor("welcome-start", "D01 welcome tidak muncul")
+        start.tap()
+
+        let shopName = waitFor("shop-name", "D02 kolom nama toko tidak muncul")
+        shopName.tap()
+        shopName.typeText("WarungPPN")
+        dismissKeyboard()
+        tap("shop-next", "D02 tombol Lanjut tidak muncul")
+
+        // Default D03 starts with Tidak pakai selected and Mulai jualan visible.
+        waitFor("onboarding-finish", "D03 tombol Mulai jualan tidak muncul")
+        let ppnYes = waitForButton("onboarding-ppn-yes", "D03 kartu Ya, pakai PPN tidak muncul")
+        let ppnNo = waitForButton("onboarding-ppn-no", "D03 kartu Tidak pakai tidak muncul")
+        XCTAssertFalse(ppnYes.isSelected, "D03 Ya, pakai PPN seharusnya belum terpilih di awal")
+        XCTAssertTrue(ppnNo.isSelected, "D03 Tidak pakai seharusnya terpilih di awal")
+
+        // 1 · Pilih aktif Ya, pakai PPN -> kartu terpilih dan tarif bawaan 11 muncul.
+        ppnYes.tap()
+        let selectedPredicate = NSPredicate(format: "isSelected == true")
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selectedPredicate, object: ppnYes)], timeout: 5),
+            .completed,
+            "D03 kartu Ya, pakai PPN tidak menjadi aktif setelah diketuk"
+        )
+        XCTAssertFalse(ppnNo.isSelected, "D03 kartu Tidak pakai masih aktif setelah memilih Ya, pakai PPN")
+
+        let rateField = waitFor("onboarding-ppn-rate", "D03 kolom Tarif PPN tidak muncul saat PPN aktif")
+        XCTAssertEqual(rateField.value as? String, "11", "D03 tarif PPN awal bukan 11")
+
+        // 2 · Fokus field tarif -> validasi nilai tidak sah lalu isi/validasi 11.
+        rateField.tap()
+        let doneButton = waitForButton("onboarding-ppn-done", "D03 tombol Selesai aplikasi tidak muncul saat kolom tarif fokus")
+        XCTAssertFalse(
+            element("onboarding-finish").exists,
+            "D03 tombol Mulai jualan masih tampil saat kolom tarif sedang fokus"
+        )
+
+        rateField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+        rateField.typeText("150")
+        waitFor("onboarding-ppn-error", "D03 pesan validasi tarif PPN di luar batas tidak muncul")
+
+        rateField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
+        rateField.typeText("11")
+        XCTAssertEqual(rateField.value as? String, "11", "D03 kolom Tarif PPN tidak bernilai 11")
+        let absentPredicate = NSPredicate(format: "exists == false")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: element("onboarding-ppn-error"))],
+                timeout: 5
+            ),
+            .completed,
+            "D03 pesan error PPN tidak hilang setelah diisi 11"
+        )
+
+        // 3 · Pastikan kontrol Selesai tidak menimpa %/field dan teks bantu berada di atas keyboard.
+        let percentUnit = waitFor("onboarding-ppn-percent-unit", "D03 simbol % tidak ditemukan")
+        let helperText = waitFor("onboarding-ppn-helper", "D03 teks bantu diskon sebelum PPN tidak ditemukan")
+        XCTAssertTrue(doneButton.isHittable, "D03 tombol Selesai tidak bisa diketuk")
+        XCTAssertFalse(
+            doneButton.frame.intersects(percentUnit.frame),
+            "D03 tombol Selesai masih menimpa simbol %: done=\(doneButton.frame), percent=\(percentUnit.frame)"
+        )
+        XCTAssertFalse(
+            doneButton.frame.intersects(rateField.frame),
+            "D03 tombol Selesai menimpa kolom tarif PPN: done=\(doneButton.frame), field=\(rateField.frame)"
+        )
+
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.waitForExistence(timeout: 5), keyboard.frame.height > 0 {
+            XCTAssertLessThan(
+                rateField.frame.maxY,
+                keyboard.frame.minY,
+                "D03 kolom Tarif PPN tertutup keyboard: field.maxY=\(rateField.frame.maxY), keyboard.minY=\(keyboard.frame.minY)"
+            )
+            XCTAssertLessThan(
+                helperText.frame.maxY,
+                keyboard.frame.minY,
+                "D03 teks bantu PPN tertutup keyboard: helper.maxY=\(helperText.frame.maxY), keyboard.minY=\(keyboard.frame.minY)"
+            )
+        }
+
+        // 4 · Ketuk Selesai -> keyboard tutup dan CTA Mulai jualan tampil kembali, lalu selesaikan onboarding.
+        tapButton("onboarding-ppn-done", "D03 tombol Selesai gagal diketuk")
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: doneButton)], timeout: 5),
+            .completed,
+            "D03 tombol Selesai masih tampil setelah fokus ditutup"
+        )
+        if keyboard.exists {
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: keyboard)], timeout: 10),
+                .completed,
+                "D03 keyboard belum tertutup setelah ketuk Selesai"
+            )
+        }
+
+        let finishCTA = waitForButton("onboarding-finish", "D03 CTA Mulai jualan tidak tampil kembali setelah Selesai")
+        let hittablePredicate = NSPredicate(format: "isHittable == true")
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittablePredicate, object: finishCTA)], timeout: 5),
+            .completed,
+            "D03 CTA Mulai jualan tidak hittable setelah keyboard ditutup"
+        )
+        finishCTA.tap()
+
+        waitForButton("tab-home", "Beranda tidak terbuka setelah menyelesaikan onboarding dengan PPN 11%")
+    }
+
     // MARK: - Helpers
 
     /// Any element with this identifier, whichever accessibility type it lands

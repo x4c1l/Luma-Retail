@@ -61,7 +61,7 @@ struct StockAlertSection: View {
                 Button(action: onOpenAll) {
                     HStack(spacing: 12) {
                         Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(LumaTheme.warning)
                             .frame(width: 40, height: 40)
                             .background(LumaTheme.warning.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
@@ -83,11 +83,12 @@ struct StockAlertSection: View {
                         Spacer(minLength: 8)
 
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(LumaTheme.warning)
                             .accessibilityHidden(true)
                     }
-                    .padding(14)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .glacierCard(
                         background: LumaTheme.warningContainer,
@@ -258,7 +259,7 @@ struct StockAlertsView: View {
     private var infoBanner: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "info.circle")
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(LumaTheme.warning)
                 .frame(width: 40, height: 40)
                 .background(LumaTheme.warning.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
@@ -285,8 +286,8 @@ struct StockAlertsView: View {
 private struct StockAlertHealthyCard: View {
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 20, weight: .semibold))
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(LumaTheme.success)
                 .frame(width: 40, height: 40)
                 .background(LumaTheme.successContainer, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
@@ -332,7 +333,7 @@ struct StockAlertRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: ProductFormat.symbolName(forProductNamed: summary.name, unit: summary.baseUnitLabel))
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(LumaTheme.warning)
                 .frame(width: 40, height: 40)
                 .background(LumaTheme.warningContainer, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
@@ -360,7 +361,7 @@ struct StockAlertRow: View {
                     .background(LumaTheme.warningContainer, in: Capsule())
 
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(LumaTheme.onSurfaceVariant)
                     .accessibilityHidden(true)
             }

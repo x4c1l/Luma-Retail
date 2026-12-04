@@ -218,7 +218,7 @@ private struct FloatingCapsuleTabBar: View {
                 .stroke(LumaTheme.outlineVariant, lineWidth: 1)
         )
         .padding(.horizontal, LumaTheme.gutterMD)
-        .padding(.top, 14)
+        .padding(.top, 8)
         .padding(.bottom, 8)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
@@ -255,27 +255,31 @@ private struct FloatingCapsuleTabBar: View {
         .accessibilityIdentifier(id)
     }
 
+    /// Symmetrically centered 56×56 Scan button with 4 pt outer `#EAF6FF` ring
+    /// (`64×64` total) matching Stitch `w-14 h-14 -my-3 ring-4 ring-background`:
+    /// symmetric `-10 pt` vertical padding keeps the capsule row at 44 pt (`56 pt`
+    /// total capsule height) while keeping the full 64×64 circular tap area.
     private var scanButton: some View {
         Button(action: onScan) {
             ZStack {
                 Circle()
+                    .fill(LumaTheme.background)
+                    .frame(width: 64, height: 64)
+                    .shadow(color: LumaTheme.navyInk.opacity(0.14), radius: 8, x: 0, y: 3)
+
+                Circle()
                     .fill(LumaTheme.primary)
                     .frame(width: 56, height: 56)
-                    .overlay(
-                        Circle()
-                            .stroke(LumaTheme.background, lineWidth: 4)
-                    )
-                    .shadow(color: LumaTheme.navyInk.opacity(0.16), radius: 8, x: 0, y: 3)
 
                 Image(systemName: "barcode.viewfinder")
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(LumaTheme.onPrimary)
             }
-            .offset(y: -12)
-            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+            .frame(maxWidth: .infinity, minHeight: 64)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, -10)
         .accessibilityLabel("Scan barcode")
         .accessibilityIdentifier("tab-scan")
     }

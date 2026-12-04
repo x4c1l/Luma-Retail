@@ -5,6 +5,8 @@ import LumaStore
 /// two-card PPN picker (`Ya, pakai PPN` / `Tidak pakai`), and rate field
 /// shown when enabled (ONB-01/02).
 struct InitialSettingsStepView: View {
+    private static let focusClearanceID = "ppn-focus-clearance"
+
     @ObservedObject var session: AppSession
     /// CI gallery only: focuses the tariff field so the capture shows the
     /// keyboard-up layout. Production leaves this off and starts unfocused.
@@ -22,39 +24,61 @@ struct InitialSettingsStepView: View {
             header
                 .padding(.horizontal, LumaTheme.gutterMD)
                 .padding(.top, 12)
+                .padding(.bottom, 4)
+                .background(LumaTheme.surface)
 
-            GeometryReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        Spacer(minLength: LumaTheme.gutterLG)
+            ScrollViewReader { scrollProxy in
+                GeometryReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: rateFocused ? 4 : LumaTheme.gutterLG)
 
-                        VStack(alignment: .leading, spacing: 20) {
-                            localeSection
+                            VStack(alignment: .leading, spacing: rateFocused ? 16 : 20) {
+                                localeSection
 
-                            ppnSection
+                                ppnSection
 
-                            if let errorText {
-                                Label(errorText, systemImage: "exclamationmark.triangle")
-                                    .font(LumaTheme.labelSM)
-                                    .foregroundStyle(LumaTheme.warning)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("onboarding-ppn-error")
+                                if let errorText {
+                                    Label(errorText, systemImage: "exclamationmark.triangle")
+                                        .font(LumaTheme.labelSM)
+                                        .foregroundStyle(LumaTheme.warning)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .accessibilityIdentifier("onboarding-ppn-error")
+                                }
                             }
-                        }
-                        .padding(.horizontal, LumaTheme.gutterMD)
-                        .padding(.vertical, LumaTheme.gutterMD)
+                            .padding(.horizontal, LumaTheme.gutterMD)
+                            .padding(.top, rateFocused ? 4 : LumaTheme.gutterMD)
+                            .padding(.bottom, LumaTheme.gutterMD)
 
-                        Spacer(minLength: LumaTheme.gutterLG)
+                            Spacer(minLength: rateFocused ? 64 : LumaTheme.gutterLG)
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id(Self.focusClearanceID)
+                        }
+                        .frame(minHeight: proxy.size.height)
                     }
-                    .frame(minHeight: proxy.size.height)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: proxy.size.height) { oldHeight, newHeight in
+                        if rateFocused, newHeight < oldHeight {
+                            scrollProxy.scrollTo(Self.focusClearanceID, anchor: .bottom)
+                        }
+                    }
                 }
-                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: rateFocused) { _, focused in
+                    guard focused else { return }
+                    scrollRateCardIntoClearView(using: scrollProxy)
+                }
+                .onChange(of: errorText) { _, newError in
+                    guard rateFocused, newError != nil else { return }
+                    scrollProxy.scrollTo(Self.focusClearanceID, anchor: .bottom)
+                }
             }
 
-            // While the tariff field is focused the keyboard's accessory
-            // toolbar (`Selesai`) sits directly above the keyboard. Hiding the
-            // footer keeps that toolbar from covering the CTA and gives the
-            // scroll view the full space so the field is never clipped.
+            // While the tariff field is focused, `Selesai` appears in the pinned
+            // top header (avoiding iOS 26's floating `.keyboard` glass pill over
+            // `%`) and the footer hides to give the scroll view full clearance
+            // above the decimal keypad.
             if !rateFocused {
                 footer
             }
@@ -96,18 +120,11 @@ struct InitialSettingsStepView: View {
                 errorText = nil
             }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Selesai") { rateFocused = false }
-                    .tint(LumaTheme.primary)
-            }
-        }
     }
 
     /// Progress dots and the Mulai jualan pill. Stitch D03 uses `pt-6 gap-4`
-    /// and a 32 pt bottom margin; the home-indicator inset plus 8 pt keeps the
-    /// pill at roughly the same distance from the bottom edge.
+    /// and a 32 pt bottom margin; `.padding(.bottom, 4)` above the 34 pt safe
+    /// area matches D01 and D02 closely to the Stitch reference.
     private var footer: some View {
         VStack(spacing: LumaTheme.gutterMD) {
             OnboardingProgressBar(currentStep: 2, totalSteps: 2)
@@ -125,8 +142,8 @@ struct InitialSettingsStepView: View {
             .disabled(session.isSaving)
         }
         .padding(.horizontal, LumaTheme.gutterMD)
-        .padding(.top, LumaTheme.gutterLG)
-        .padding(.bottom, 8)
+        .padding(.top, 16)
+        .padding(.bottom, 4)
     }
 
     private var header: some View {
@@ -148,9 +165,27 @@ struct InitialSettingsStepView: View {
             Text("Pengaturan awal")
                 .lumaHeadlineLG()
                 .foregroundStyle(LumaTheme.navyInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .accessibilityAddTraits(.isHeader)
 
-            Spacer()
+            Spacer(minLength: 8)
+
+            if rateFocused {
+                Button(action: doneEditingRate) {
+                    Text("Selesai")
+                        .font(LumaTheme.labelLG)
+                        .foregroundStyle(LumaTheme.onPrimary)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 36)
+                        .background(LumaTheme.primary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .frame(minHeight: LumaTheme.minimumHitTarget)
+                .contentShape(Rectangle())
+                .accessibilityLabel("Selesai")
+                .accessibilityIdentifier("onboarding-ppn-done")
+            }
         }
     }
 
@@ -173,8 +208,8 @@ struct InitialSettingsStepView: View {
 
                 Spacer()
 
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 20))
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(LumaTheme.glacierActive)
             }
             .padding(14)
@@ -199,8 +234,8 @@ struct InitialSettingsStepView: View {
 
                 Spacer()
 
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 20))
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(LumaTheme.glacierActive)
             }
             .padding(14)
@@ -233,7 +268,6 @@ struct InitialSettingsStepView: View {
                     session.draft.ppnEnabled = false
                 }
             }
-            .accessibilityIdentifier("onboarding-ppn-toggle")
 
             if session.draft.ppnEnabled {
                 VStack(alignment: .leading, spacing: 8) {
@@ -255,6 +289,7 @@ struct InitialSettingsStepView: View {
                         Text("%")
                             .font(LumaTheme.labelLG)
                             .foregroundStyle(LumaTheme.onSurfaceVariant)
+                            .accessibilityIdentifier("onboarding-ppn-percent-unit")
                     }
                     .padding(.horizontal, 14)
                     .frame(minHeight: 48)
@@ -269,6 +304,7 @@ struct InitialSettingsStepView: View {
                         .font(LumaTheme.labelSM)
                         .foregroundStyle(LumaTheme.onSurfaceVariant)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("onboarding-ppn-helper")
                 }
                 .padding(LumaTheme.gutterMD)
                 .glacierCard(
@@ -291,7 +327,7 @@ struct InitialSettingsStepView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Image(systemName: icon)
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(selected ? LumaTheme.onPrimary : LumaTheme.primary)
                         .frame(width: 40, height: 40)
                         .background(
@@ -334,6 +370,37 @@ struct InitialSettingsStepView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
+    }
+
+    private func scrollRateCardIntoClearView(using scrollProxy: ScrollViewProxy) {
+        scrollProxy.scrollTo(Self.focusClearanceID, anchor: .bottom)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            if rateFocused {
+                scrollProxy.scrollTo(Self.focusClearanceID, anchor: .bottom)
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            if rateFocused {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    scrollProxy.scrollTo(Self.focusClearanceID, anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    private func doneEditingRate() {
+        if session.draft.ppnEnabled {
+            if let parsed = PPNPercent.basisPoints(from: rateText) {
+                session.draft.ppnRateBasisPoints = parsed
+                rateText = PPNPercent.text(fromBasisPoints: parsed)
+                errorText = nil
+            } else {
+                session.draft.ppnRateBasisPoints = nil
+                errorText = "Masukkan tarif PPN antara 0 dan 100, maksimal dua angka desimal."
+            }
+        }
+        rateFocused = false
+        Task { await session.persistDraft() }
     }
 
     private func finish() {

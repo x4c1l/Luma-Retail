@@ -12,7 +12,7 @@ struct WelcomeView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private let highlights: [(icon: String, label: String)] = [
-        ("doc.plaintext", "Kasir"),
+        ("receipt", "Kasir"),
         ("shippingbox", "Kelola Stok"),
         ("wifi.slash", "Offline mode")
     ]
@@ -110,7 +110,9 @@ struct WelcomeView: View {
     }
 
     /// Stacked Mulai / Pulihkan cadangan pills, pinned above the home
-    /// indicator. Stitch D01 uses a 12 pt gap and a 32 pt bottom margin.
+    /// indicator. Stitch D01 uses a 12 pt gap and a 32 pt bottom margin;
+    /// `.padding(.bottom, 4)` sits as close as possible inside the safe area
+    /// and matches D02 and D03.
     private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let errorMessage = backupRestore.errorMessage {
@@ -136,7 +138,12 @@ struct WelcomeView: View {
                     ProgressView()
                         .tint(LumaTheme.primary)
                 } else {
-                    Label("Pulihkan cadangan", systemImage: "icloud.and.arrow.down")
+                    HStack(spacing: 8) {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .font(.system(size: 20, weight: .medium))
+                            .accessibilityHidden(true)
+                        Text("Pulihkan cadangan")
+                    }
                 }
             }
             .buttonStyle(GlacierSecondaryPillButtonStyle())
@@ -144,17 +151,25 @@ struct WelcomeView: View {
             .accessibilityIdentifier("welcome-restore")
         }
         .padding(.horizontal, LumaTheme.gutterMD)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
     private func highlightPill(icon: String, label: String) -> some View {
-        Label(label, systemImage: icon)
-            .font(LumaTheme.labelSM)
-            .foregroundStyle(LumaTheme.primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(LumaTheme.background, in: Capsule())
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .accessibilityHidden(true)
+            Text(label)
+                .font(LumaTheme.labelSM)
+                .lineLimit(1)
+        }
+        .foregroundStyle(LumaTheme.primary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .fixedSize(horizontal: true, vertical: false)
+        .background(LumaTheme.background, in: Capsule())
+        .accessibilityElement(children: .combine)
     }
 }
 

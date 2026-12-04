@@ -99,7 +99,7 @@ struct ShopProfileStepView: View {
         }
         .background(LumaTheme.surface.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 14) {
+            VStack(spacing: LumaTheme.gutterMD) {
                 OnboardingProgressBar(currentStep: 1, totalSteps: 2)
 
                 Button(action: advance) {
@@ -109,8 +109,8 @@ struct ShopProfileStepView: View {
                 .accessibilityIdentifier("shop-next")
             }
             .padding(.horizontal, LumaTheme.gutterMD)
-            .padding(.top, 12)
-            .padding(.bottom, LumaTheme.gutterLG)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
             .background(LumaTheme.surface)
         }
         .onAppear {
@@ -220,7 +220,7 @@ struct ShopProfileStepView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(iconColor)
                     .frame(width: 24)
                     .accessibilityHidden(true)

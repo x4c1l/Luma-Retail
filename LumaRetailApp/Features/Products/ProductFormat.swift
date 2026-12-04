@@ -120,28 +120,29 @@ enum ProductFormat {
         return "\(weekdays[weekdayIndex]), \(baseDate)"
     }
 
-    /// Contextual SF Symbol for warung products in D05 alerts with `shippingbox.fill` fallback.
+    /// Contextual outline SF Symbol for warung products in D05 alerts matching Stitch
+    /// Material Symbols Outlined (`water_drop`, `inventory_2`, etc.), with `shippingbox` fallback.
     static func symbolName(forProductNamed name: String, unit: String) -> String {
         let haystack = "\(name) \(unit)".lowercased()
         if haystack.contains("minyak") || haystack.contains("air ") || haystack == "air" || haystack.contains("susu") || haystack.contains("kecap") || haystack.contains("sirup") || haystack.contains("saos") || haystack.contains("saus") || haystack.contains("botol") || haystack.contains("liter") || haystack.contains("galon") {
-            return "drop.fill"
+            return "drop"
         }
         if haystack.contains("kopi") || haystack.contains("teh") || haystack.contains("coklat") {
-            return "cup.and.saucer.fill"
+            return "cup.and.saucer"
         }
         if haystack.contains("gas") || haystack.contains("lpg") || haystack.contains("tabung") || haystack.contains("korek") {
-            return "flame.fill"
+            return "flame"
         }
         if haystack.contains("sabun") || haystack.contains("deterjen") || haystack.contains("shampo") || haystack.contains("sampo") || haystack.contains("cuci") {
             return "sparkles"
         }
         if haystack.contains("obat") || haystack.contains("vitamin") || haystack.contains("paracetamol") {
-            return "pills.fill"
+            return "pills"
         }
         if haystack.contains("telur") || haystack.contains("beras") || haystack.contains("gula") || haystack.contains("mie") || haystack.contains("mi ") || haystack.contains("tepung") || haystack.contains("roti") || haystack.contains("garam") {
-            return "basket.fill"
+            return "basket"
         }
-        return "shippingbox.fill"
+        return "shippingbox"
     }
 
     /// One-line helper for a movement row: supplier, reason or the posted

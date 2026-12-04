@@ -61,13 +61,13 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 12) {
                     topBar
 
                     stageContent
                 }
                 .padding(.horizontal, LumaTheme.gutterMD)
-                .padding(.top, 8)
+                .padding(.top, 4)
                 .padding(.bottom, 20)
             }
             .background(LumaTheme.background.ignoresSafeArea())
@@ -151,8 +151,8 @@ struct HomeView: View {
     private var topBar: some View {
         HStack(spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: "storefront.fill")
-                    .font(.system(size: 18, weight: .semibold))
+                Image(systemName: "storefront")
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(LumaTheme.onPrimary)
                     .frame(width: 40, height: 40)
                     .background(LumaTheme.primary, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
@@ -173,7 +173,7 @@ struct HomeView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "bag")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(LumaTheme.primary)
                     Text("\(cart.lines.count)")
                         .font(LumaTheme.labelMD)
@@ -243,8 +243,8 @@ struct HomeView: View {
             }
 
         case .activeShop:
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
                     heroOmzetCard
                     homeSummaryDetailsSection
                 }
@@ -308,8 +308,8 @@ struct HomeView: View {
 
     private func firstSaleHeroCard(activeCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Image(systemName: "storefront.fill")
-                .font(.system(size: 22, weight: .semibold))
+            Image(systemName: "storefront")
+                .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(LumaTheme.onGlacierHighlight)
                 .frame(width: 48, height: 48)
                 .background(LumaTheme.glacierHighlight, in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous))
@@ -363,7 +363,7 @@ struct HomeView: View {
                 .padding(.trailing, 8)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Hari ini")
                         .font(LumaTheme.headlineMD)
@@ -433,7 +433,7 @@ struct HomeView: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
@@ -463,7 +463,8 @@ struct HomeView: View {
                 .accessibilityIdentifier(id)
                 .accessibilityLabel(voiceOverLabel)
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LumaTheme.onPrimary.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
     }
@@ -479,7 +480,7 @@ struct HomeView: View {
     }
 
     private func homeBusinessSummaryDetailsCard(_ summary: HomeSummaryPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if let taxNote = summary.taxDifference {
                 HStack(spacing: 8) {
                     Text(taxNote.title)
@@ -551,7 +552,7 @@ struct HomeView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glacierCard(
             background: LumaTheme.surface,
@@ -656,12 +657,17 @@ struct HomeView: View {
 
                     Spacer()
 
-                    Button("Buka keranjang") {
+                    Button {
                         showCart = true
+                    } label: {
+                        Text("Buka keranjang")
+                            .font(LumaTheme.labelMD)
+                            .foregroundStyle(LumaTheme.primary)
+                            .frame(minHeight: LumaTheme.minimumHitTarget)
+                            .contentShape(Rectangle())
                     }
-                    .font(LumaTheme.labelMD)
-                    .foregroundStyle(LumaTheme.primary)
-                    .frame(minHeight: LumaTheme.minimumHitTarget)
+                    .buttonStyle(.plain)
+                    .padding(.vertical, -10)
                     .accessibilityIdentifier("home-open-cart")
                 }
 
@@ -753,7 +759,7 @@ struct HomeView: View {
                 }
             }
             .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
             .glacierCard(
                 background: LumaTheme.surface,
                 borderColor: LumaTheme.outlineVariant,
