@@ -17,86 +17,29 @@ struct WelcomeView: View {
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: LumaTheme.gutterLG) {
-                Spacer(minLength: 20)
+        // Stitch D01 is `flex flex-col justify-between` with a `my-auto` main
+        // block: the illustration/brand/pills centre in the space above the
+        // footer, and the footer sits at the bottom edge (`pb-8`). Keeping the
+        // footer outside the scroll view pins the CTAs the same way while the
+        // hero still scrolls at large Dynamic Type sizes.
+        VStack(spacing: 0) {
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: LumaTheme.gutterLG)
 
-                WelcomeStorefrontArtwork()
-                    .frame(width: 310, height: 200)
-                    .accessibilityHidden(true)
+                        hero
 
-                VStack(spacing: 6) {
-                    Text("Luma Retail")
-                        .font(LumaTheme.displayLG)
-                        .foregroundStyle(LumaTheme.navyInk)
-                        .multilineTextAlignment(.center)
-                        .accessibilityAddTraits(.isHeader)
-
-                    Text("Kasir warung cepat dalam genggaman")
-                        .font(LumaTheme.bodyLG)
-                        .foregroundStyle(LumaTheme.onSurfaceVariant)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: LumaTheme.gutterSM) {
-                        ForEach(highlights, id: \.label) { item in
-                            highlightPill(icon: item.icon, label: item.label)
-                        }
+                        Spacer(minLength: LumaTheme.gutterLG)
                     }
-
-                    VStack(spacing: LumaTheme.gutterSM) {
-                        ForEach(highlights, id: \.label) { item in
-                            highlightPill(icon: item.icon, label: item.label)
-                        }
-                    }
+                    .frame(minHeight: proxy.size.height)
                 }
-
-                Spacer(minLength: 16)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, LumaTheme.gutterMD)
-            .padding(.vertical, 24)
-            .frame(maxWidth: .infinity)
+
+            footer
         }
         .background(LumaTheme.surface.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: 12) {
-                if let errorMessage = backupRestore.errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle")
-                        .font(LumaTheme.bodyMD)
-                        .foregroundStyle(LumaTheme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("welcome-restore-error")
-                }
-
-                Button(action: onStart) {
-                    Text("Mulai")
-                }
-                .buttonStyle(GlacierPrimaryPillButtonStyle())
-                .disabled(backupRestore.isInspecting || backupRestore.isRestoring)
-                .accessibilityIdentifier("welcome-start")
-
-                Button {
-                    backupRestore.clearMessages()
-                    backupRestore.isImporterPresented = true
-                } label: {
-                    if backupRestore.isInspecting {
-                        ProgressView()
-                            .tint(LumaTheme.primary)
-                    } else {
-                        Label("Pulihkan cadangan", systemImage: "icloud.and.arrow.down")
-                    }
-                }
-                .buttonStyle(GlacierSecondaryPillButtonStyle())
-                .disabled(backupRestore.isInspecting || backupRestore.isRestoring)
-                .accessibilityIdentifier("welcome-restore")
-            }
-            .padding(.horizontal, LumaTheme.gutterMD)
-            .padding(.top, 12)
-            .padding(.bottom, LumaTheme.gutterLG)
-            .background(LumaTheme.surface)
-        }
         #if canImport(UniformTypeIdentifiers)
         .fileImporter(
             isPresented: $backupRestore.isImporterPresented,
@@ -120,6 +63,84 @@ struct WelcomeView: View {
                 )
             }
         }
+    }
+
+    /// Illustration, brand title, and capability pills. Stitch D01 uses a
+    /// 24 pt gap (`gap-6`) between the three blocks.
+    private var hero: some View {
+        VStack(spacing: LumaTheme.gutterLG) {
+            WelcomeStorefrontArtwork()
+                .frame(width: 310, height: 200)
+                .accessibilityHidden(true)
+
+            VStack(spacing: 6) {
+                Text("Luma Retail")
+                    .font(LumaTheme.displayLG)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+
+                Text("Kasir warung cepat dalam genggaman")
+                    .font(LumaTheme.bodyLG)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: LumaTheme.gutterSM) {
+                    ForEach(highlights, id: \.label) { item in
+                        highlightPill(icon: item.icon, label: item.label)
+                    }
+                }
+
+                VStack(spacing: LumaTheme.gutterSM) {
+                    ForEach(highlights, id: \.label) { item in
+                        highlightPill(icon: item.icon, label: item.label)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, LumaTheme.gutterMD)
+    }
+
+    /// Stacked Mulai / Pulihkan cadangan pills, pinned above the home
+    /// indicator. Stitch D01 uses a 12 pt gap and a 32 pt bottom margin.
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let errorMessage = backupRestore.errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("welcome-restore-error")
+            }
+
+            Button(action: onStart) {
+                Text("Mulai")
+            }
+            .buttonStyle(GlacierPrimaryPillButtonStyle())
+            .disabled(backupRestore.isInspecting || backupRestore.isRestoring)
+            .accessibilityIdentifier("welcome-start")
+
+            Button {
+                backupRestore.clearMessages()
+                backupRestore.isImporterPresented = true
+            } label: {
+                if backupRestore.isInspecting {
+                    ProgressView()
+                        .tint(LumaTheme.primary)
+                } else {
+                    Label("Pulihkan cadangan", systemImage: "icloud.and.arrow.down")
+                }
+            }
+            .buttonStyle(GlacierSecondaryPillButtonStyle())
+            .disabled(backupRestore.isInspecting || backupRestore.isRestoring)
+            .accessibilityIdentifier("welcome-restore")
+        }
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
     }
 
     private func highlightPill(icon: String, label: String) -> some View {

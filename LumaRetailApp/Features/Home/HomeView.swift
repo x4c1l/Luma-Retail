@@ -172,8 +172,8 @@ struct HomeView: View {
                 showCart = true
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "bag.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "bag")
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(LumaTheme.primary)
                     Text("\(cart.lines.count)")
                         .font(LumaTheme.labelMD)
@@ -594,7 +594,7 @@ struct HomeView: View {
                     showScan = true
                 }
 
-                quickActionTile(icon: "cart.fill", title: "Keranjang", id: "home-quick-sale") {
+                quickActionTile(icon: "cart", title: "Keranjang", id: "home-quick-sale") {
                     showCart = true
                 }
 
@@ -619,8 +619,9 @@ struct HomeView: View {
     private func quickActionTile(icon: String, title: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
+                // Stitch draws the tile glyph at 24 pt inside the 56 pt squircle.
                 Image(systemName: icon)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(LumaTheme.primary)
                     .frame(width: 56, height: 56)
                     .glacierCard(

@@ -7,6 +7,11 @@ import LumaStore
 /// toggle card below the number (ONB-01..03, TR §7).
 struct ShopProfileStepView: View {
     @ObservedObject var session: AppSession
+    /// Production focuses the store-name field so the owner can type right
+    /// away. The CI gallery turns that off so the capture shows the page
+    /// instead of the keyboard's first-run QuickPath panel; consent, validation
+    /// and the focus behaviour itself are unchanged.
+    var autoFocusNameField: Bool = true
 
     @State private var nameError: String?
     @State private var phoneError: String?
@@ -93,7 +98,11 @@ struct ShopProfileStepView: View {
             .padding(.bottom, LumaTheme.gutterLG)
             .background(LumaTheme.surface)
         }
-        .onAppear { focusedField = .name }
+        .onAppear {
+            if autoFocusNameField {
+                focusedField = .name
+            }
+        }
         .onChange(of: session.draft.shopName) { _, newValue in
             guard nameError != nil else { return }
             if (try? ShopFieldValidator.normalizedName(newValue)) != nil {

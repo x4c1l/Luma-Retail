@@ -12,48 +12,45 @@ struct InitialSettingsStepView: View {
     @FocusState private var rateFocused: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
+        // Stitch D03 is `flex flex-col justify-between`: the header is pinned
+        // at the top, the form (`my-auto py-4`) centres vertically for both
+        // PPN states, and the progress dots + CTA sit at the bottom edge.
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.top, 12)
 
-                localeSection
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: LumaTheme.gutterLG)
 
-                ppnSection
+                        VStack(alignment: .leading, spacing: 20) {
+                            localeSection
 
-                if let errorText {
-                    Label(errorText, systemImage: "exclamationmark.triangle")
-                        .font(LumaTheme.labelSM)
-                        .foregroundStyle(LumaTheme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("onboarding-ppn-error")
+                            ppnSection
+
+                            if let errorText {
+                                Label(errorText, systemImage: "exclamationmark.triangle")
+                                    .font(LumaTheme.labelSM)
+                                    .foregroundStyle(LumaTheme.warning)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("onboarding-ppn-error")
+                            }
+                        }
+                        .padding(.horizontal, LumaTheme.gutterMD)
+                        .padding(.vertical, LumaTheme.gutterMD)
+
+                        Spacer(minLength: LumaTheme.gutterLG)
+                    }
+                    .frame(minHeight: proxy.size.height)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, LumaTheme.gutterMD)
-            .padding(.top, 12)
-            .padding(.bottom, LumaTheme.gutterMD)
+
+            footer
         }
         .background(LumaTheme.surface.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 14) {
-                OnboardingProgressBar(currentStep: 2, totalSteps: 2)
-
-                Button(action: finish) {
-                    if session.isSaving {
-                        ProgressView()
-                            .tint(LumaTheme.onPrimary)
-                    } else {
-                        Text("Mulai jualan")
-                    }
-                }
-                .buttonStyle(GlacierPrimaryPillButtonStyle())
-                .accessibilityIdentifier("onboarding-finish")
-                .disabled(session.isSaving)
-            }
-            .padding(.horizontal, LumaTheme.gutterMD)
-            .padding(.top, 12)
-            .padding(.bottom, LumaTheme.gutterLG)
-            .background(LumaTheme.surface)
-        }
         .onAppear {
             rateText = session.draft.ppnRateBasisPoints.map(PPNPercent.text(fromBasisPoints:)) ?? ""
         }
@@ -88,6 +85,30 @@ struct InitialSettingsStepView: View {
                     .tint(LumaTheme.primary)
             }
         }
+    }
+
+    /// Progress dots and the Mulai jualan pill. Stitch D03 uses `pt-6 gap-4`
+    /// and a 32 pt bottom margin; the home-indicator inset plus 8 pt keeps the
+    /// pill at roughly the same distance from the bottom edge.
+    private var footer: some View {
+        VStack(spacing: LumaTheme.gutterMD) {
+            OnboardingProgressBar(currentStep: 2, totalSteps: 2)
+
+            Button(action: finish) {
+                if session.isSaving {
+                    ProgressView()
+                        .tint(LumaTheme.onPrimary)
+                } else {
+                    Text("Mulai jualan")
+                }
+            }
+            .buttonStyle(GlacierPrimaryPillButtonStyle())
+            .accessibilityIdentifier("onboarding-finish")
+            .disabled(session.isSaving)
+        }
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.top, LumaTheme.gutterLG)
+        .padding(.bottom, 8)
     }
 
     private var header: some View {
@@ -187,7 +208,7 @@ struct InitialSettingsStepView: View {
 
                 ppnChoiceCard(
                     title: "Tidak pakai",
-                    icon: "doc.plaintext",
+                    icon: "receipt",
                     selected: !session.draft.ppnEnabled,
                     identifier: "onboarding-ppn-no"
                 ) {

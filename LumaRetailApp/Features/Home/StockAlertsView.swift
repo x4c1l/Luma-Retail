@@ -60,8 +60,8 @@ struct StockAlertSection: View {
             } else {
                 Button(action: onOpenAll) {
                     HStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 18, weight: .semibold))
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(LumaTheme.warning)
                             .frame(width: 40, height: 40)
                             .background(LumaTheme.warning.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
@@ -258,7 +258,7 @@ struct StockAlertsView: View {
     private var infoBanner: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "info.circle")
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(LumaTheme.warning)
                 .frame(width: 40, height: 40)
                 .background(LumaTheme.warning.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
@@ -332,7 +332,7 @@ struct StockAlertRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: ProductFormat.symbolName(forProductNamed: summary.name, unit: summary.baseUnitLabel))
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(LumaTheme.warning)
                 .frame(width: 40, height: 40)
                 .background(LumaTheme.warningContainer, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))

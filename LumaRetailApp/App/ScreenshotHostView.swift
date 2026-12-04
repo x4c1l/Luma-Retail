@@ -42,7 +42,9 @@ struct ScreenshotHostView: View {
             }
 
         case .onboardingShop:
-            ShopProfileStepView(session: session)
+            // No autofocus: the gallery capture must not raise the software
+            // keyboard, whose first-run QuickPath panel covers the form.
+            ShopProfileStepView(session: session, autoFocusNameField: false)
 
         case .onboardingStep:
             InitialSettingsStepView(session: session)
