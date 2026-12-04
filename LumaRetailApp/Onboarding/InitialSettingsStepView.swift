@@ -51,7 +51,13 @@ struct InitialSettingsStepView: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
 
-            footer
+            // While the tariff field is focused the keyboard's accessory
+            // toolbar (`Selesai`) sits directly above the keyboard. Hiding the
+            // footer keeps that toolbar from covering the CTA and gives the
+            // scroll view the full space so the field is never clipped.
+            if !rateFocused {
+                footer
+            }
         }
         .background(LumaTheme.surface.ignoresSafeArea())
         .onAppear {
@@ -310,15 +316,13 @@ struct InitialSettingsStepView: View {
                     }
                 }
 
-                Spacer(minLength: 0)
-
                 Text(title)
                     .font(LumaTheme.titleMD)
                     .foregroundStyle(LumaTheme.navyInk)
                     .multilineTextAlignment(.leading)
             }
             .padding(LumaTheme.gutterMD)
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
             .glacierCard(
                 background: selected ? LumaTheme.primaryContainer.opacity(0.35) : LumaTheme.surface,
                 borderColor: selected ? LumaTheme.glacierActive : LumaTheme.outline,

@@ -28,59 +28,74 @@ struct ShopProfileStepView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
+        // Stitch D02 is `flex flex-col justify-between`: the header is pinned
+        // at the top, the illustration + form (`my-auto py-4`) centre in the
+        // space above the footer, and the footer sits at the bottom edge.
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.top, 12)
 
-                HStack {
-                    Spacer()
-                    ProfileStorefrontArtwork(title: previewStoreTitle)
-                        .frame(width: 248, height: 148)
-                        .accessibilityHidden(true)
-                    Spacer()
-                }
-                .padding(.vertical, 4)
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: LumaTheme.gutterLG)
 
-                VStack(alignment: .leading, spacing: 14) {
-                    iconField(
-                        icon: "storefront",
-                        iconColor: LumaTheme.primary,
-                        isFocused: focusedField == .name,
-                        error: nameError,
-                        errorIdentifier: "shop-name-error"
-                    ) {
-                        TextField("Nama toko (wajib)", text: $session.draft.shopName)
-                            .focused($focusedField, equals: .name)
-                            .textInputAutocapitalization(.words)
-                            .submitLabel(.next)
-                            .onSubmit { handleNameNext() }
-                            .accessibilityLabel("Nama toko")
-                            .accessibilityIdentifier("shop-name")
+                        VStack(alignment: .leading, spacing: 20) {
+                            HStack {
+                                Spacer()
+                                ProfileStorefrontArtwork(title: previewStoreTitle)
+                                    .frame(width: 248, height: 148)
+                                    .accessibilityHidden(true)
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+
+                            VStack(alignment: .leading, spacing: 14) {
+                                iconField(
+                                    icon: "storefront",
+                                    iconColor: LumaTheme.primary,
+                                    isFocused: focusedField == .name,
+                                    error: nameError,
+                                    errorIdentifier: "shop-name-error"
+                                ) {
+                                    TextField("Nama toko (wajib)", text: $session.draft.shopName)
+                                        .focused($focusedField, equals: .name)
+                                        .textInputAutocapitalization(.words)
+                                        .submitLabel(.next)
+                                        .onSubmit { handleNameNext() }
+                                        .accessibilityLabel("Nama toko")
+                                        .accessibilityIdentifier("shop-name")
+                                }
+
+                                iconField(
+                                    icon: "phone",
+                                    iconColor: LumaTheme.onSurfaceVariant,
+                                    isFocused: focusedField == .phone,
+                                    error: phoneError,
+                                    errorIdentifier: "shop-phone-error"
+                                ) {
+                                    TextField("Nomor telepon (opsional)", text: phoneBinding)
+                                        .focused($focusedField, equals: .phone)
+                                        .keyboardType(.phonePad)
+                                        .submitLabel(.done)
+                                        .onSubmit { advance() }
+                                        .monospacedDigit()
+                                        .accessibilityLabel("Nomor telepon")
+                                        .accessibilityIdentifier("shop-phone")
+                                }
+
+                                consentCard
+                            }
+                        }
+                        .padding(.horizontal, LumaTheme.gutterMD)
+
+                        Spacer(minLength: LumaTheme.gutterLG)
                     }
-
-                    iconField(
-                        icon: "phone",
-                        iconColor: LumaTheme.onSurfaceVariant,
-                        isFocused: focusedField == .phone,
-                        error: phoneError,
-                        errorIdentifier: "shop-phone-error"
-                    ) {
-                        TextField("Nomor telepon (opsional)", text: phoneBinding)
-                            .focused($focusedField, equals: .phone)
-                            .keyboardType(.phonePad)
-                            .submitLabel(.done)
-                            .onSubmit { advance() }
-                            .monospacedDigit()
-                            .accessibilityLabel("Nomor telepon")
-                            .accessibilityIdentifier("shop-phone")
-                    }
-
-                    consentCard
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, LumaTheme.gutterMD)
-            .padding(.top, 12)
-            .padding(.bottom, LumaTheme.gutterMD)
         }
         .background(LumaTheme.surface.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {

@@ -54,7 +54,8 @@ struct ScreenshotHostView: View {
 
         case .d03Keyboard:
             // PPN ON with the tariff field focused: captures the keyboard-up
-            // state (field, pinned CTA, and the scroll room between them).
+            // state. The pinned footer is hidden while the field is focused so
+            // the keyboard toolbar never overlaps the CTA.
             InitialSettingsStepView(session: session, autoFocusRateField: true)
 
         case .d04, .d04Empty, .d04FirstSale, .d04Healthy:

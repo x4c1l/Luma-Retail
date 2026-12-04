@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 struct WelcomeView: View {
     let onStart: () -> Void
     @ObservedObject var backupRestore: BackupRestoreModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private let highlights: [(icon: String, label: String)] = [
         ("doc.plaintext", "Kasir"),
@@ -32,7 +33,7 @@ struct WelcomeView: View {
 
                         Spacer(minLength: LumaTheme.gutterLG)
                     }
-                    .frame(minHeight: proxy.size.height)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -87,21 +88,25 @@ struct WelcomeView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: LumaTheme.gutterSM) {
-                    ForEach(highlights, id: \.label) { item in
-                        highlightPill(icon: item.icon, label: item.label)
-                    }
-                }
-
-                VStack(spacing: LumaTheme.gutterSM) {
-                    ForEach(highlights, id: \.label) { item in
-                        highlightPill(icon: item.icon, label: item.label)
-                    }
-                }
-            }
+            highlightsRow
         }
         .padding(.horizontal, LumaTheme.gutterMD)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Three capability pills on one line at standard sizes, matching Stitch
+    /// D01 (`flex ... gap-1.5`). Only large Dynamic Type falls back to a
+    /// vertical stack so the labels never truncate.
+    private var highlightsRow: some View {
+        let layout: AnyLayout = dynamicTypeSize.isAccessibilitySize || dynamicTypeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: LumaTheme.gutterSM))
+            : AnyLayout(HStackLayout(spacing: LumaTheme.gutterSM))
+        return layout {
+            ForEach(highlights, id: \.label) { item in
+                highlightPill(icon: item.icon, label: item.label)
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     /// Stacked Mulai / Pulihkan cadangan pills, pinned above the home

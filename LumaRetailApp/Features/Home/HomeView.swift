@@ -558,7 +558,6 @@ struct HomeView: View {
             borderColor: LumaTheme.outlineVariant,
             radius: LumaTheme.radiusXL
         )
-        .accessibilityIdentifier("home-summary-details")
     }
 
     private func heroErrorRow(message: String) -> some View {
