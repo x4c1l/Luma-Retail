@@ -154,7 +154,11 @@ struct ProductFormView: View {
                     }
                     .padding(.horizontal, LumaTheme.gutterMD)
                     .padding(.top, 20)
-                    .padding(.bottom, LumaTheme.gutterLG)
+                    // While a field is focused the keyboard covers the lower
+                    // half; the extra bottom room keeps the last field (and
+                    // its helper) scrollable above the keyboard. Unfocused
+                    // layout is unchanged.
+                    .padding(.bottom, focusedField == nil ? LumaTheme.gutterLG : 80)
                 }
                 .background(LumaTheme.background)
 
@@ -164,13 +168,6 @@ struct ProductFormView: View {
             }
             .background(LumaTheme.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Selesai") { focusedField = nil }
-                        .tint(LumaTheme.primary)
-                }
-            }
             .interactiveDismissDisabled(isDirty && !didSave)
             .alert("Buang perubahan?", isPresented: $showDiscardConfirm) {
                 Button("Buang", role: .destructive) { dismiss() }
@@ -236,12 +233,20 @@ struct ProductFormView: View {
 
                 Spacer()
 
-                Text(isEditing ? "Edit" : "Baru")
-                    .font(LumaTheme.labelSM)
-                    .foregroundStyle(LumaTheme.onPrimaryContainer)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 32)
-                    .background(LumaTheme.primaryContainer, in: Capsule())
+                if focusedField != nil {
+                    // Keyboard dismissal lives here, not in a `.keyboard`
+                    // toolbar: iOS 26 floats that toolbar over the fields.
+                    GlacierKeyboardDoneButton(accessibilityIdentifier: "product-form-done") {
+                        focusedField = nil
+                    }
+                } else {
+                    Text(isEditing ? "Edit" : "Baru")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onPrimaryContainer)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(LumaTheme.primaryContainer, in: Capsule())
+                }
             }
             .padding(.horizontal, LumaTheme.gutterMD)
             .padding(.bottom, 10)

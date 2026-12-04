@@ -109,6 +109,12 @@ final class LumaRetailE2ETests: XCTestCase {
         let counted = waitFor("stock-count-field", "D11 kolom hasil hitung tidak muncul")
         counted.tap()
         counted.typeText("8")
+        // The difference banner appears from the count alone, before any reason.
+        waitFor("stock-count-difference", "D11 baris selisih tidak muncul")
+        // The reason card sits below the decimal pad, so close the keyboard
+        // with the header Selesai pill first (this also proves the control);
+        // tapping the note straight from the pad risks hitting the keyboard.
+        tap("stock-count-done", "D11 pil Selesai keyboard tidak muncul")
         let reason = waitFor("stock-count-reason", "D11 kolom alasan tidak muncul")
         reason.tap()
         reason.typeText("Rusak")
@@ -117,8 +123,19 @@ final class LumaRetailE2ETests: XCTestCase {
         capture("07-koreksi-hitung")
         tap("stock-count-save", "D11 tombol Simpan tidak muncul")
 
-        // 8 · D20 ke D14. Satu baris Kopi.
+        // 8 · D20 ke D14. Satu baris Kopi. The correction left it at -2, so
+        // the catalog row must carry the negative-stock marker in its combined
+        // VoiceOver label (the badge itself has no separate element).
         waitFor("product-detail-name", "D08 tidak kembali setelah koreksi stok")
+        tap("product-detail-back", "D08 tombol Kembali ke Produk tidak muncul")
+        let negativeRow = waitFor("product-row-Kopi", "D06 baris Kopi tidak muncul setelah koreksi")
+        let rowVoiceOverLabel = negativeRow.label.isEmpty
+            ? negativeRow.descendants(matching: .any).firstMatch.label
+            : negativeRow.label
+        XCTAssertTrue(
+            rowVoiceOverLabel.contains("stok minus"),
+            "D06 label baris Kopi tidak menandai stok minus: \(rowVoiceOverLabel)"
+        )
         tapButton("tab-sales", "D20 tombol tab Penjualan tidak muncul")
         tap("sales-quick-sale", "D20 tombol Jual Cepat tidak muncul")
         let search = app.searchFields.firstMatch
@@ -491,12 +508,22 @@ final class LumaRetailE2ETests: XCTestCase {
     }
 
     /// The software keyboard covers the lower half on an iPhone and hides
-    /// buttons below it. Keyboard toolbars in this app carry `Selesai`; the D14
-    /// search field has none, so it is submitted with Return instead.
+    /// buttons below it. The Batch 2 product/stock forms keep `Selesai` in
+    /// the pinned header while a field is focused (the iOS 26 `.keyboard`
+    /// toolbar floats over the fields); the other screens still carry the
+    /// keyboard toolbar, so it stays the fallback.
     private func dismissKeyboard() {
-        let done = app.toolbars.buttons["Selesai"]
-        if done.exists, done.isHittable {
-            done.tap()
+        for candidate in [
+            app.buttons["product-form-done"],
+            app.buttons["stock-receipt-done"],
+            app.buttons["stock-count-done"],
+            app.buttons["unit-done"],
+            app.toolbars.buttons["Selesai"],
+        ] {
+            if candidate.exists, candidate.isHittable {
+                candidate.tap()
+                return
+            }
         }
     }
 

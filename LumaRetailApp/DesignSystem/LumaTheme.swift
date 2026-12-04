@@ -202,6 +202,33 @@ struct GlacierCircleBackButton: View {
     }
 }
 
+/// `Selesai` pill pinned in a form header while a field is focused. It
+/// replaces the `.keyboard` toolbar: iOS 26 renders that toolbar as a
+/// floating glass pill that overlaps the fields it sits above (D03 evidence),
+/// while this button stays in the app's own header, clear of the keyboard.
+/// The label stays `"Selesai"` so VoiceOver and the E2E keyboard helper find
+/// it the same way as the old toolbar button.
+struct GlacierKeyboardDoneButton: View {
+    let accessibilityIdentifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("Selesai")
+                .font(LumaTheme.labelLG)
+                .foregroundStyle(LumaTheme.onPrimary)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 36)
+                .background(LumaTheme.primary, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .frame(minHeight: LumaTheme.minimumHitTarget)
+        .contentShape(Rectangle())
+        .accessibilityLabel("Selesai")
+        .accessibilityIdentifier(accessibilityIdentifier)
+    }
+}
+
 /// Wrapping horizontal layout for pill chips (D07 unit chips, D11 reason chips).
 struct GlacierFlowLayout: Layout {
     var spacing: CGFloat = 8

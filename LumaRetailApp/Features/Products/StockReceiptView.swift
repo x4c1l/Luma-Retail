@@ -93,7 +93,9 @@ struct StockReceiptView: View {
                     }
                     .padding(.horizontal, LumaTheme.gutterMD)
                     .padding(.top, 8)
-                    .padding(.bottom, LumaTheme.gutterLG)
+                    // Keyboard clearance while a field is focused (D03
+                    // mitigation); unfocused layout is unchanged.
+                    .padding(.bottom, focusedField == nil ? LumaTheme.gutterLG : 80)
                 }
                 .background(LumaTheme.background)
 
@@ -103,13 +105,6 @@ struct StockReceiptView: View {
             }
             .background(LumaTheme.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Selesai") { focusedField = nil }
-                        .tint(LumaTheme.primary)
-                }
-            }
             .task {
                 if unitID == nil {
                     unitID = units.first?.id
@@ -138,8 +133,14 @@ struct StockReceiptView: View {
 
             Spacer()
 
-            Spacer()
-                .frame(width: LumaTheme.minimumHitTarget)
+            if focusedField != nil {
+                GlacierKeyboardDoneButton(accessibilityIdentifier: "stock-receipt-done") {
+                    focusedField = nil
+                }
+            } else {
+                Spacer()
+                    .frame(width: LumaTheme.minimumHitTarget)
+            }
         }
         .padding(.horizontal, LumaTheme.gutterMD)
         .padding(.top, 12)

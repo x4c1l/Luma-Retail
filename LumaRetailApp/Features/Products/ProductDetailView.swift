@@ -154,6 +154,7 @@ struct ProductDetailView: View {
             GlacierCircleBackButton(accessibilityLabel: "Kembali ke Produk") {
                 dismiss()
             }
+            .accessibilityIdentifier("product-detail-back")
 
             Spacer()
 

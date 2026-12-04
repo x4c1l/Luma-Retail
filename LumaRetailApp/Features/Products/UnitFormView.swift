@@ -96,7 +96,9 @@ struct UnitFormView: View {
                     }
                     .padding(.horizontal, LumaTheme.gutterMD)
                     .padding(.top, 8)
-                    .padding(.bottom, LumaTheme.gutterLG)
+                    // Keyboard clearance while a field is focused (D03
+                    // mitigation); unfocused layout is unchanged.
+                    .padding(.bottom, focusedField == nil ? LumaTheme.gutterLG : 80)
                 }
                 .background(LumaTheme.background)
 
@@ -106,13 +108,6 @@ struct UnitFormView: View {
             }
             .background(LumaTheme.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Selesai") { focusedField = nil }
-                        .tint(LumaTheme.primary)
-                }
-            }
             .interactiveDismissDisabled(isSaving)
         }
     }
@@ -136,8 +131,14 @@ struct UnitFormView: View {
 
             Spacer()
 
-            Spacer()
-                .frame(width: LumaTheme.minimumHitTarget)
+            if focusedField != nil {
+                GlacierKeyboardDoneButton(accessibilityIdentifier: "unit-done") {
+                    focusedField = nil
+                }
+            } else {
+                Spacer()
+                    .frame(width: LumaTheme.minimumHitTarget)
+            }
         }
         .padding(.horizontal, LumaTheme.gutterMD)
         .padding(.top, 12)
