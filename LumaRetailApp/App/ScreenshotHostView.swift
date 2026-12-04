@@ -52,6 +52,11 @@ struct ScreenshotHostView: View {
         case .d03:
             InitialSettingsStepView(session: session)
 
+        case .d03Keyboard:
+            // PPN ON with the tariff field focused: captures the keyboard-up
+            // state (field, pinned CTA, and the scroll room between them).
+            InitialSettingsStepView(session: session, autoFocusRateField: true)
+
         case .d04, .d04Empty, .d04FirstSale, .d04Healthy:
             tabShell(session, tab: .home)
 
@@ -253,14 +258,15 @@ final class ScreenshotHarness: ObservableObject {
             // Stitch `d03_pengaturan_awal` hides `#ppn-rate-box` with "Tidak pakai"
             // selected (PPN OFF), which is captured by `onboarding-step`.
             // `D03` switches PPN ON at 11% so the conditional tariff box state
-            // is also covered in the screenshot gallery.
-            if screen == .d03 {
+            // is also covered in the screenshot gallery. `D03-keyboard` uses
+            // the same PPN ON state with the tariff field focused.
+            if screen == .d03 || screen == .d03Keyboard {
                 session.draft.ppnEnabled = true
                 session.draft.ppnRateBasisPoints = 1_100
             }
             // The tab screens show the shop name as their title. It comes from
             // the draft because the harness renders them without a full load.
-            if screen != .onboardingShop && screen != .onboardingStep && screen != .d03 {
+            if screen != .onboardingShop && screen != .onboardingStep && screen != .d03 && screen != .d03Keyboard {
                 session.draft.shopName = "Luma"
             }
 

@@ -15,6 +15,9 @@ enum ScreenshotScreen: String, CaseIterable {
     case onboardingShop = "onboarding-shop"
     case onboardingStep = "onboarding-step"
     case d03 = "D03"
+    /// PPN ON with the tariff field focused, so the gallery records the
+    /// keyboard-up layout. Same screen as `D03`, different input state.
+    case d03Keyboard = "D03-keyboard"
     case d04 = "D04"
     case d04Empty = "D04-empty"
     case d04FirstSale = "D04-first-sale"

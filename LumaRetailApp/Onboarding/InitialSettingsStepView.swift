@@ -6,6 +6,9 @@ import LumaStore
 /// shown when enabled (ONB-01/02).
 struct InitialSettingsStepView: View {
     @ObservedObject var session: AppSession
+    /// CI gallery only: focuses the tariff field so the capture shows the
+    /// keyboard-up layout. Production leaves this off and starts unfocused.
+    var autoFocusRateField: Bool = false
 
     @State private var rateText = ""
     @State private var errorText: String?
@@ -53,6 +56,15 @@ struct InitialSettingsStepView: View {
         .background(LumaTheme.surface.ignoresSafeArea())
         .onAppear {
             rateText = session.draft.ppnRateBasisPoints.map(PPNPercent.text(fromBasisPoints:)) ?? ""
+            if autoFocusRateField {
+                // Gallery only. Focus one beat after the first layout so the
+                // seeded 11% is on screen before the keyboard slides in; the
+                // capture script gives this screen a longer wait than the rest.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    rateFocused = true
+                }
+            }
         }
         .onChange(of: session.draft.ppnEnabled) { _, enabled in
             errorText = nil

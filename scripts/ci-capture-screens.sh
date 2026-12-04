@@ -20,8 +20,13 @@ if [ -z "$UDID" ] || [ -z "$APP" ] || [ -z "$OUT" ]; then
   exit 2
 fi
 
-SCREENS=(welcome onboarding-shop onboarding-step D03 D04 D04-empty D04-first-sale D04-healthy D05 D06 D07 D14 D15 D16 D17 D20 D22 D12)
+SCREENS=(welcome onboarding-shop onboarding-step D03 D03-keyboard D04 D04-empty D04-first-sale D04-healthy D05 D06 D07 D14 D15 D16 D17 D20 D22 D12)
 
+# D03-keyboard is the same Pengaturan awal screen as D03 (PPN ON, 11%) with
+# the tariff field focused so the software keyboard is up. The field uses a
+# decimal pad, so the first-run QuickPath panel that covers D02 cannot appear.
+# The extra wait covers focus scheduling plus the keyboard slide-in.
+#
 # D12 is captured last on purpose. Opening the scanner asks for camera access,
 # and that system dialog outlives the app process: captured in the middle of
 # the list it floats over every later screenshot (D14, D15, D16, D17, D20,
@@ -41,6 +46,11 @@ for screen in "${SCREENS[@]}"; do
     continue
   fi
   sleep 2
+  # The keyboard route needs focus scheduling plus the slide-in animation to
+  # finish before the frame is taken.
+  if [ "$screen" = "D03-keyboard" ]; then
+    sleep 2
+  fi
   if ! xcrun simctl io "$UDID" screenshot "$OUT/$screen.png" >/dev/null 2>&1; then
     FAILED+=("$screen:capture")
   fi
