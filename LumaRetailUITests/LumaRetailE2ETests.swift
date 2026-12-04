@@ -7,7 +7,7 @@ import XCTest
 /// attaches a screenshot per step, so a CI run proves the journey end to end
 /// instead of proving that fifteen screens can be opened.
 ///
-/// Steps and attachment names (12, matching the screen codes in
+/// Steps and attachment names (14, matching the screen codes in
 /// `docs/v1/planning/screenshot-reference-map.md`):
 ///
 /// 1. `01-welcome`             D01 welcome
@@ -22,11 +22,15 @@ import XCTest
 /// 10. `10-pembayaran`         D16 pembayaran tunai
 /// 11. `11-struk`              D17 struk penjualan tersimpan
 /// 12. `12-penjualan`          D20 penjualan memuat transaksi baru
+/// 13. `13-beranda-ppn-off`    D04 Beranda dari penjualan itu, PPN mati
+/// 14. `14-scan-dari-tab`      D12 scanner jual dari tab Scan tengah
 ///
 /// Determinism: `-lumaResetStore` (DEBUG only) removes the owner database
 /// before the store opens, so the run always starts at D01. Sample numbers are
-/// fixed, no network is used, no camera is opened, and the only typing is a
-/// short store name plus one product name and one price.
+/// fixed, no network is used, and the only typing is a short store name plus
+/// one product name and one price. The camera permission of step 14 is reset in
+/// `setUpWithError` and granted through SpringBoard, so the sheet does not
+/// depend on the machine that runs the test.
 final class LumaRetailE2ETests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -38,6 +42,10 @@ final class LumaRetailE2ETests: XCTestCase {
             "-AppleLocale", "id_ID",
             "-AppleLanguages", "(id)",
         ]
+        // Step 14 is the only camera use in the flow. The sheet the simulator
+        // shows depends on the machine's TCC state, so start from the known
+        // `notDetermined` state and let the step answer it.
+        app.resetAuthorizationStatus(for: .camera)
         app.launch()
     }
 
@@ -180,6 +188,60 @@ final class LumaRetailE2ETests: XCTestCase {
         let saved = waitFor("sales-row", "D20 daftar penjualan tidak memuat penjualan baru")
         XCTAssertTrue(saved.isHittable, "D20 baris penjualan tidak bisa diketuk")
         capture("12-penjualan")
+
+        // 13 · D04 on the shop this run created. D03 left PPN off, so the hero
+        // states the plain total, no PPN line appears, and the profit estimate
+        // still shows with its own note (Patra's D04 PPN-off rule, RPT-02).
+        tapButton("tab-home", "D04 tombol tab Beranda tidak muncul setelah penjualan")
+        let net = waitFor("summary-net", "D04 ringkasan penjualan hari ini tidak muncul")
+        let netLoaded = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Total penjualan Rp9.000"),
+            object: net
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [netLoaded], timeout: 30),
+            .completed,
+            "D04 total penjualan tidak memuat penjualan Rp9.000 tanpa kualifikasi PPN"
+        )
+        XCTAssertFalse(
+            app.staticTexts["Total penjualan · sebelum PPN"].exists,
+            "D04 label total masih menyebut PPN walau PPN toko mati"
+        )
+        XCTAssertFalse(
+            element("summary-tax-note").exists,
+            "D04 menampilkan baris PPN walau tidak ada selisih PPN"
+        )
+        let profit = waitFor("summary-profit", "D04 estimasi laba kotor tidak muncul")
+        XCTAssertTrue(
+            profit.label.hasPrefix("Estimasi laba kotor"),
+            "D04 estimasi laba kotor tidak berlabel PRD: \(profit.label)"
+        )
+        let profitNote = waitFor(
+            "summary-profit-note",
+            "D04 catatan laba kotor tidak muncul"
+        )
+        XCTAssertEqual(
+            profitNote.label,
+            "Harga modal belum tercatat.",
+            "D04 tidak menyebut harga modal yang belum tercatat"
+        )
+        capture("13-beranda-ppn-off")
+
+        // 14 · D12 from the center Scan capsule, then back to the same tab. The
+        // simulator has no camera; this proves the tab opens the sale scanner
+        // and that closing it returns to Beranda.
+        tapButton("tab-scan", "D12 tombol Scan tengah tidak muncul")
+        grantCameraPermissionIfAsked()
+        waitFor("scan-preview", "D12 layar scan tidak terbuka dari tab tengah")
+        let scanMode = waitFor("scan-mode-title", "D12 judul mode scan tidak muncul")
+        XCTAssertEqual(scanMode.label, "Scan untuk jual", "D12 tidak membuka mode jual")
+        capture("14-scan-dari-tab")
+        tapButton("scan-close", "D12 tombol Tutup scanner tidak muncul")
+        waitFor("summary-net", "D12 tidak kembali ke Beranda setelah scanner ditutup")
+        XCTAssertTrue(
+            app.buttons.matching(identifier: "tab-home").firstMatch.isSelected,
+            "D12 Beranda tidak aktif setelah scanner ditutup"
+        )
     }
 
     // MARK: - Helpers
@@ -278,6 +340,21 @@ final class LumaRetailE2ETests: XCTestCase {
             return
         }
         XCTFail(message)
+    }
+
+    /// The simulator's camera permission sheet belongs to SpringBoard, not to
+    /// the app, so an interruption monitor would need another app interaction
+    /// to fire. The sheet is answered here by its own positive button, in the
+    /// languages the runner can boot in, and only when it is actually shown.
+    private func grantCameraPermissionIfAsked(timeout: TimeInterval = 10) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.buttons.matching(
+            NSPredicate(format: "label IN %@", ["Allow", "Izinkan", "OK", "Setujui"])
+        ).firstMatch
+        // A machine that already granted the camera shows no sheet and loses no
+        // time beyond this wait.
+        guard allow.waitForExistence(timeout: timeout) else { return }
+        allow.tap()
     }
 
     /// One PNG per step. The name is the artifact file name after export.
