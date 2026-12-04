@@ -64,10 +64,11 @@ final class LumaRetailE2ETests: XCTestCase {
         capture("03-pengaturan-awal")
         element("onboarding-finish").tap()
 
-        // 4 · D06 kosong ke D07. Tab shell harus muncul dulu.
-        let tabBar = app.tabBars.firstMatch
-        XCTAssertTrue(tabBar.waitForExistence(timeout: 30), "Tab shell tidak muncul setelah onboarding")
-        tabBar.buttons["Produk"].tap()
+        // 4 · D06 kosong ke D07. Tab shell kapsul (`Navigasi utama`) muncul dulu;
+        // container ber-trait `.isTabBar` terekspos sebagai `Other`, sedangkan
+        // tiap tab memakai `Button` dengan ID stabil `tab-*`.
+        waitForButton("tab-home", "Tab shell tidak muncul setelah onboarding")
+        tapButton("tab-products", "D06 tombol tab Produk tidak muncul")
         tap("products-add-empty", "D06 Tambah produk tidak muncul di daftar kosong")
 
         let nameField = waitFor("product-form-name", "D07 kolom nama produk tidak muncul")
@@ -110,7 +111,7 @@ final class LumaRetailE2ETests: XCTestCase {
 
         // 8 · D20 ke D14. Satu baris Kopi.
         waitFor("product-detail-name", "D08 tidak kembali setelah koreksi stok")
-        app.tabBars.buttons["Penjualan"].tap()
+        tapButton("tab-sales", "D20 tombol tab Penjualan tidak muncul")
         tap("sales-quick-sale", "D20 tombol Jual Cepat tidak muncul")
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 30), "D14 kolom cari tidak muncul")
@@ -217,6 +218,33 @@ final class LumaRetailE2ETests: XCTestCase {
         }
     }
 
+    /// Waits for a `Button` strictly by its accessibility identifier.
+    @discardableResult
+    private func waitForButton(
+        _ identifier: String,
+        _ message: String,
+        timeout: TimeInterval = 30
+    ) -> XCUIElement {
+        let target = app.buttons.matching(identifier: identifier).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: timeout), message)
+        return target
+    }
+
+    /// Taps a fixed-chrome `Button` (such as a floating capsule tab button or
+    /// unique toolbar button) strictly by accessibility identifier, waiting for
+    /// transition animations to settle without swiping the underlying scroll view.
+    private func tapButton(
+        _ identifier: String,
+        _ message: String,
+        timeout: TimeInterval = 30
+    ) {
+        let target = waitForButton(identifier, message, timeout: timeout)
+        let hittable = NSPredicate(format: "isHittable == true")
+        let expectation = XCTNSPredicateExpectation(predicate: hittable, object: target)
+        _ = XCTWaiter.wait(for: [expectation], timeout: 10)
+        target.tap()
+    }
+
     /// Taps a toolbar button strictly by its unique accessibility identifier (never by
     /// shared `"Tutup"` label), waiting for sheet dismissal transitions to finish.
     private func tapUniqueToolbar(
@@ -224,12 +252,7 @@ final class LumaRetailE2ETests: XCTestCase {
         _ message: String,
         timeout: TimeInterval = 30
     ) {
-        let target = app.buttons.matching(identifier: identifier).firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout: timeout), message)
-        let hittable = NSPredicate(format: "isHittable == true")
-        let expectation = XCTNSPredicateExpectation(predicate: hittable, object: target)
-        _ = XCTWaiter.wait(for: [expectation], timeout: 10)
-        target.tap()
+        tapButton(identifier, message, timeout: timeout)
     }
 
     /// Toolbar buttons lose their accessibility identifier while the search
