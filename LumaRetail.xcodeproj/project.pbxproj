@@ -63,6 +63,7 @@
 		B200000000000000000000A9 /* BackupRestoreModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000A8 /* BackupRestoreModel.swift */; };
 		B200000000000000000000AB /* BackupSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000AA /* BackupSettingsView.swift */; };
 		B200000000000000000000AD /* PhoneRegistrationModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000AC /* PhoneRegistrationModel.swift */; };
+		B200000000000000000000AF /* THIRD_PARTY_NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = B200000000000000000000AE /* THIRD_PARTY_NOTICES.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -122,6 +123,7 @@
 		B200000000000000000000A8 /* BackupRestoreModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/BackupRestoreModel.swift; sourceTree = "<group>"; };
 		B200000000000000000000AA /* BackupSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/BackupSettingsView.swift; sourceTree = "<group>"; };
 		B200000000000000000000AC /* PhoneRegistrationModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PhoneRegistrationModel.swift; sourceTree = "<group>"; };
+		B200000000000000000000AE /* THIRD_PARTY_NOTICES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = THIRD_PARTY_NOTICES.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -142,6 +144,7 @@
 			children = (
 				B20000000000000000000004 /* LumaRetailApp */,
 				B2000000000000000000007E /* LumaRetailUITests */,
+				B200000000000000000000AE /* THIRD_PARTY_NOTICES.txt */,
 				B20000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -313,6 +316,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B200000000000000000000AF /* THIRD_PARTY_NOTICES.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

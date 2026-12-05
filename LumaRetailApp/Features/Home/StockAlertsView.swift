@@ -391,8 +391,23 @@ struct StockAlertRow: View {
     }
 }
 
-/// Local outline glyph for the `egg` product category in D05 (`20x20` box, `960` UPM
-/// Material Symbols Outlined geometry), used because SF Symbols has no egg symbol.
+/// Local outline glyph for the `egg` product category in D05 (`20x20` box, `960` UPM),
+/// used because SF Symbols has no egg symbol.
+///
+/// Attribution & Modification Notice (Apache License, Version 2.0):
+/// - Adapted from the `egg` glyph in Google Material Symbols Outlined
+///   (`Material Symbols Outlined 24pt Regular`, Version 2.987, `960` units-per-em),
+///   https://github.com/google/material-design-icons
+/// - Copyright 2026 Google LLC.  All Rights Reserved.
+/// - Licensed under the Apache License, Version 2.0; see `THIRD_PARTY_NOTICES.txt`
+///   at the repository root (and bundled in `LumaRetailApp.app`) for the full license
+///   text and third-party notice.
+/// - Modification / SwiftUI conversion: converted from upstream TrueType quadratic
+///   Bezier contours (`960x960` font units, `y`-up origin) into a native SwiftUI `Shape`
+///   `Path` (`addQuadCurve`) scaled to `rect` with `(960 - y)` top-down inversion and
+///   even-odd fill (`eoFill: true`) across the three non-degenerate subpaths (outer
+///   contour, inner cutout, and inner bottom-left reflection arc), omitting the
+///   zero-area variable-font anchor contour at `(480, 480)`.
 private struct StockAlertEggOutlineGlyph: Shape {
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / 960
