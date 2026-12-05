@@ -180,23 +180,46 @@ private struct WelcomeStorefrontArtwork: View {
             Canvas { context, size in
                 let sx = size.width / 310
                 let sy = size.height / 200
+                func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                    CGPoint(x: x * sx, y: y * sy)
+                }
                 func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ rx: CGFloat = 0) -> Path {
                     Path(roundedRect: CGRect(x: x * sx, y: y * sy, width: w * sx, height: h * sy), cornerRadius: rx * sx)
                 }
 
-                // Soft clouds
-                context.fill(
-                    Path(ellipseIn: CGRect(x: 92 * sx, y: 28 * sy, width: 58 * sx, height: 22 * sy)),
-                    with: .color(LumaTheme.primaryContainer)
-                )
-                context.fill(
-                    Path(ellipseIn: CGRect(x: 214 * sx, y: 58 * sy, width: 42 * sx, height: 16 * sy)),
-                    with: .color(LumaTheme.primaryContainer)
-                )
-                context.fill(
-                    Path(ellipseIn: CGRect(x: 24 * sx, y: 74 * sy, width: 30 * sx, height: 14 * sy)),
-                    with: .color(LumaTheme.primaryContainer)
-                )
+                // Soft clouds (exact Stitch D01 flat-bottom cubic SVG paths)
+                var cloud1 = Path()
+                cloud1.move(to: pt(98, 44))
+                cloud1.addCurve(to: pt(114, 28), control1: pt(98, 35.163), control2: pt(105.163, 28))
+                cloud1.addCurve(to: pt(125.3, 32.7), control1: pt(118.4, 28), control2: pt(122.4, 29.8))
+                cloud1.addCurve(to: pt(133, 31), control1: pt(127.6, 31.6), control2: pt(130.2, 31))
+                cloud1.addCurve(to: pt(150, 48), control1: pt(142.389, 31), control2: pt(150, 38.611))
+                cloud1.addLine(to: pt(90, 48))
+                cloud1.addCurve(to: pt(98, 44), control1: pt(90, 45.8), control2: pt(93.6, 44))
+                cloud1.closeSubpath()
+                context.fill(cloud1, with: .color(LumaTheme.primaryContainer))
+
+                var cloud2 = Path()
+                cloud2.move(to: pt(222, 68))
+                cloud2.addCurve(to: pt(232, 58), control1: pt(222, 62.477), control2: pt(226.477, 58))
+                cloud2.addCurve(to: pt(239, 60.8), control1: pt(234.7, 58), control2: pt(237.2, 59.1))
+                cloud2.addCurve(to: pt(244, 60), control1: pt(240.5, 60.3), control2: pt(242.2, 60))
+                cloud2.addCurve(to: pt(256, 72), control1: pt(250.627, 60), control2: pt(256, 65.373))
+                cloud2.addLine(to: pt(214, 72))
+                cloud2.addCurve(to: pt(222, 68), control1: pt(214, 69.8), control2: pt(217.6, 68))
+                cloud2.closeSubpath()
+                context.fill(cloud2, with: .color(LumaTheme.primaryContainer))
+
+                var cloud3 = Path()
+                cloud3.move(to: pt(30, 82))
+                cloud3.addCurve(to: pt(38, 74), control1: pt(30, 77.582), control2: pt(33.582, 74))
+                cloud3.addCurve(to: pt(45.8, 80.3), control1: pt(41.8, 74), control2: pt(45, 76.7))
+                cloud3.addCurve(to: pt(48, 80), control1: pt(46.5, 80.1), control2: pt(47.2, 80))
+                cloud3.addCurve(to: pt(54, 86), control1: pt(51.314, 80), control2: pt(54, 82.686))
+                cloud3.addLine(to: pt(24, 86))
+                cloud3.addCurve(to: pt(30, 82), control1: pt(24, 83.8), control2: pt(26.7, 82))
+                cloud3.closeSubpath()
+                context.fill(cloud3, with: .color(LumaTheme.primaryContainer))
 
                 // Ground foliage
                 context.fill(
@@ -237,16 +260,15 @@ private struct WelcomeStorefrontArtwork: View {
                 let awningXs: [(CGFloat, CGFloat)] = [(82, 16), (98, 16), (114, 16), (130, 16), (146, 18), (164, 16), (180, 16), (196, 16), (212, 16)]
                 for (index, stripe) in awningXs.enumerated() {
                     let color = index.isMultiple(of: 2) ? LumaTheme.background : LumaTheme.primary
+                    let x0 = stripe.0
+                    let x1 = stripe.0 + stripe.1
+                    let xMid = stripe.0 + stripe.1 / 2
                     var path = Path()
-                    let x0 = stripe.0 * sx
-                    let w = stripe.1 * sx
-                    let topY = 80 * sy
-                    let midY = 96 * sy
-                    let botY = 104 * sy
-                    path.move(to: CGPoint(x: x0, y: topY))
-                    path.addLine(to: CGPoint(x: x0 + w, y: topY))
-                    path.addLine(to: CGPoint(x: x0 + w, y: midY))
-                    path.addQuadCurve(to: CGPoint(x: x0, y: midY), control: CGPoint(x: x0 + w / 2, y: botY))
+                    path.move(to: pt(x0, 80))
+                    path.addLine(to: pt(x1, 80))
+                    path.addLine(to: pt(x1, 96))
+                    path.addCurve(to: pt(xMid, 104), control1: pt(x1, 100.418), control2: pt(x1 - 3.582, 104))
+                    path.addCurve(to: pt(x0, 96), control1: pt(x0 + 3.582, 104), control2: pt(x0, 100.418))
                     path.closeSubpath()
                     context.fill(path, with: .color(color))
                 }
