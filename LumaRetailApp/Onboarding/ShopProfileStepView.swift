@@ -173,20 +173,20 @@ struct ShopProfileStepView: View {
     private var consentCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: $session.draft.phoneConsent) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Simpan nomor Toko")
-                        .font(LumaTheme.labelLG)
-                        .foregroundStyle(LumaTheme.navyInk)
-
-                    Text(PhoneRegistrationConsentMetadata.approvedPurposeSummary)
-                        .font(LumaTheme.labelSM)
-                        .foregroundStyle(LumaTheme.onSurfaceVariant)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text("Simpan nomor Toko")
+                    .font(LumaTheme.labelLG)
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .tint(LumaTheme.glacierActive)
+            .frame(minHeight: LumaTheme.minimumHitTarget)
             .accessibilityLabel("Persetujuan pengiriman nomor toko")
             .accessibilityIdentifier("shop-phone-consent")
+
+            Text(PhoneRegistrationConsentMetadata.approvedPurposeSummary)
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
 
             if session.draft.phoneConsent && (session.draft.phone ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Label(
