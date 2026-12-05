@@ -62,13 +62,13 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     topBar
 
                     stageContent
                 }
                 .padding(.horizontal, LumaTheme.gutterMD)
-                .padding(.top, 2)
+                .padding(.top, 0)
                 .padding(.bottom, 88)
             }
             .background(LumaTheme.background.ignoresSafeArea())
@@ -250,8 +250,10 @@ struct HomeView: View {
                     homeSummaryDetailsSection
                 }
                 stockAlertsBanner
-                activeQuickActions
-                quickSellSection
+                VStack(alignment: .leading, spacing: 2) {
+                    activeQuickActions
+                    quickSellSection
+                }
                 recentActivity
             }
         }
@@ -435,7 +437,7 @@ struct HomeView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
@@ -466,7 +468,7 @@ struct HomeView: View {
                 .accessibilityLabel(voiceOverLabel)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LumaTheme.onPrimary.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
     }
@@ -651,35 +653,39 @@ struct HomeView: View {
     private var quickSellSection: some View {
         if !catalog.homeQuickProducts.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Jual Cepat")
-                        .font(LumaTheme.titleMD)
-                        .foregroundStyle(LumaTheme.navyInk)
-                        .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        Text("Jual Cepat")
+                            .font(LumaTheme.titleMD)
+                            .foregroundStyle(LumaTheme.navyInk)
+                            .padding(.bottom, 6)
+                            .accessibilityAddTraits(.isHeader)
 
-                    Spacer()
+                        Spacer(minLength: 8)
 
-                    Button {
-                        showCart = true
-                    } label: {
-                        Text("Buka keranjang")
-                            .font(LumaTheme.labelMD)
-                            .foregroundStyle(LumaTheme.primary)
-                            .frame(minHeight: LumaTheme.minimumHitTarget)
-                            .contentShape(Rectangle())
+                        Button {
+                            showCart = true
+                        } label: {
+                            Text("Buka keranjang")
+                                .font(LumaTheme.labelMD)
+                                .foregroundStyle(LumaTheme.primary)
+                                .padding(.leading, 8)
+                                .padding(.bottom, 7)
+                                .frame(minHeight: LumaTheme.minimumHitTarget, alignment: .bottomTrailing)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home-open-cart")
                     }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, -12)
-                    .accessibilityIdentifier("home-open-cart")
-                }
 
-                QuickSellGridLayout(
-                    spacing: 10,
-                    minTwoColumnWidth: 332,
-                    forceSingleColumn: dynamicTypeSize.isAccessibilitySize || dynamicTypeSize >= .xxxLarge
-                ) {
-                    ForEach(catalog.homeQuickProducts) { product in
-                        quickSellTile(product)
+                    QuickSellGridLayout(
+                        spacing: 10,
+                        minTwoColumnWidth: 332,
+                        forceSingleColumn: dynamicTypeSize.isAccessibilitySize || dynamicTypeSize >= .xxxLarge
+                    ) {
+                        ForEach(catalog.homeQuickProducts) { product in
+                            quickSellTile(product)
+                        }
                     }
                 }
 
@@ -859,7 +865,7 @@ struct HomeView: View {
             Image(systemName: isQris ? "qrcode" : "banknote")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(LumaTheme.primary)
-                .frame(width: 40, height: 40)
+                .frame(width: 38, height: 38)
                 .background(
                     isQris ? LumaTheme.primaryContainer.opacity(0.6) : LumaTheme.background,
                     in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
@@ -899,7 +905,7 @@ struct HomeView: View {
                 .monospacedDigit()
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
         .frame(minHeight: 54)
         .contentShape(Rectangle())
     }
