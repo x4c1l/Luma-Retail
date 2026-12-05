@@ -257,42 +257,96 @@ final class LumaRetailE2ETests: XCTestCase {
         dismissKeyboard()
         tap("shop-next", "D02 tombol Lanjut tidak muncul")
 
-        // Default D03 starts with Tidak pakai selected and Mulai jualan visible.
-        waitFor("onboarding-finish", "D03 tombol Mulai jualan tidak muncul")
+        // Default D03 (`session.draft.ppnEnabled == false`): `Tidak pakai` aktif,
+        // kedua kartu pilihan + `Mulai jualan` hittable, dan blok tarif PPN absen.
+        // Cek memakai keberadaan/ketiadaan `onboarding-ppn-rate` yang dikontrol
+        // boolean `session.draft.ppnEnabled` yang sama (bukan `ppnYes.isSelected`,
+        // karena SF Symbol `checkmark.seal` di dalam tombol mewariskan trait
+        // `.isSelected` pada iOS 26 sekalipun kartu belum dipilih).
+        let finishInitial = waitForButton("onboarding-finish", "D03 tombol Mulai jualan tidak muncul")
+        XCTAssertTrue(finishInitial.isHittable, "D03 tombol Mulai jualan tidak hittable di state awal")
         let ppnYes = waitForButton("onboarding-ppn-yes", "D03 kartu Ya, pakai PPN tidak muncul")
         let ppnNo = waitForButton("onboarding-ppn-no", "D03 kartu Tidak pakai tidak muncul")
-        XCTAssertFalse(ppnYes.isSelected, "D03 Ya, pakai PPN seharusnya belum terpilih di awal")
-        XCTAssertTrue(ppnNo.isSelected, "D03 Tidak pakai seharusnya terpilih di awal")
-
-        // 1 · Pilih aktif Ya, pakai PPN -> kartu terpilih dan tarif bawaan 11 muncul.
-        ppnYes.tap()
-        let selectedPredicate = NSPredicate(format: "isSelected == true")
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selectedPredicate, object: ppnYes)], timeout: 5),
-            .completed,
-            "D03 kartu Ya, pakai PPN tidak menjadi aktif setelah diketuk"
-        )
-        XCTAssertFalse(ppnNo.isSelected, "D03 kartu Tidak pakai masih aktif setelah memilih Ya, pakai PPN")
-
-        let rateField = waitFor("onboarding-ppn-rate", "D03 kolom Tarif PPN tidak muncul saat PPN aktif")
-        XCTAssertEqual(rateField.value as? String, "11", "D03 tarif PPN awal bukan 11")
-
-        // 2 · Fokus field tarif -> validasi nilai tidak sah lalu isi/validasi 11.
-        rateField.tap()
-        let doneButton = waitForButton("onboarding-ppn-done", "D03 tombol Selesai aplikasi tidak muncul saat kolom tarif fokus")
+        XCTAssertTrue(ppnYes.isHittable, "D03 kartu Ya, pakai PPN tidak hittable")
+        XCTAssertTrue(ppnNo.isHittable, "D03 kartu Tidak pakai tidak hittable")
         XCTAssertFalse(
-            element("onboarding-finish").exists,
+            element("onboarding-ppn-rate").exists,
+            "D03 kolom Tarif PPN seharusnya absen sebelum Ya, pakai PPN diketuk"
+        )
+        XCTAssertFalse(
+            element("onboarding-ppn-percent-unit").exists,
+            "D03 simbol % seharusnya absen sebelum Ya, pakai PPN diketuk"
+        )
+        XCTAssertFalse(
+            element("onboarding-ppn-helper").exists,
+            "D03 teks bantu PPN seharusnya absen sebelum Ya, pakai PPN diketuk"
+        )
+        XCTAssertFalse(
+            element("onboarding-ppn-done").exists,
+            "D03 pil Selesai seharusnya absen sebelum kolom tarif fokus"
+        )
+        XCTAssertFalse(
+            element("onboarding-ppn-error").exists,
+            "D03 pesan error PPN seharusnya tidak tampil di state awal"
+        )
+
+        // 1 · Ketuk `Ya, pakai PPN` -> `session.draft.ppnEnabled` menjadi true,
+        // kartu Tarif PPN muncul dengan nilai bawaan 11 beserta `%` dan helper.
+        ppnYes.tap()
+        let rateField = waitFor("onboarding-ppn-rate", "D03 kolom Tarif PPN tidak muncul saat PPN aktif")
+        let defaultRatePredicate = NSPredicate(format: "value == %@", "11")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: defaultRatePredicate, object: rateField)],
+                timeout: 5
+            ),
+            .completed,
+            "D03 tarif PPN bawaan bukan 11: \(String(describing: rateField.value))"
+        )
+        let percentUnit = waitFor("onboarding-ppn-percent-unit", "D03 simbol % tidak ditemukan")
+        let helperText = waitFor("onboarding-ppn-helper", "D03 teks bantu diskon sebelum PPN tidak ditemukan")
+        XCTAssertFalse(
+            element("onboarding-ppn-error").exists,
+            "D03 pesan error PPN muncul padahal tarif bawaan 11 sah"
+        )
+
+        // 2 · Fokus field tarif -> pil Selesai muncul, footer sembunyi, 150 invalid, 11 valid.
+        let hittablePredicate = NSPredicate(format: "isHittable == true")
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittablePredicate, object: rateField)], timeout: 5),
+            .completed,
+            "D03 kolom Tarif PPN tidak hittable saat PPN aktif"
+        )
+        rateField.tap()
+        let doneButton = waitForButton(
+            "onboarding-ppn-done",
+            "D03 tombol Selesai aplikasi tidak muncul saat kolom tarif fokus"
+        )
+        let absentPredicate = NSPredicate(format: "exists == false")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: element("onboarding-finish"))],
+                timeout: 5
+            ),
+            .completed,
             "D03 tombol Mulai jualan masih tampil saat kolom tarif sedang fokus"
         )
 
         rateField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
         rateField.typeText("150")
-        waitFor("onboarding-ppn-error", "D03 pesan validasi tarif PPN di luar batas tidak muncul")
+        let errorBanner = waitFor("onboarding-ppn-error", "D03 pesan validasi tarif PPN di luar batas tidak muncul")
+        XCTAssertFalse(errorBanner.label.isEmpty, "D03 pesan validasi tarif PPN kosong")
 
         rateField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
         rateField.typeText("11")
-        XCTAssertEqual(rateField.value as? String, "11", "D03 kolom Tarif PPN tidak bernilai 11")
-        let absentPredicate = NSPredicate(format: "exists == false")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: defaultRatePredicate, object: rateField)],
+                timeout: 5
+            ),
+            .completed,
+            "D03 kolom Tarif PPN tidak bernilai 11: \(String(describing: rateField.value))"
+        )
         XCTAssertEqual(
             XCTWaiter.wait(
                 for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: element("onboarding-ppn-error"))],
@@ -302,10 +356,21 @@ final class LumaRetailE2ETests: XCTestCase {
             "D03 pesan error PPN tidak hilang setelah diisi 11"
         )
 
-        // 3 · Pastikan kontrol Selesai tidak menimpa %/field dan teks bantu berada di atas keyboard.
-        let percentUnit = waitFor("onboarding-ppn-percent-unit", "D03 simbol % tidak ditemukan")
-        let helperText = waitFor("onboarding-ppn-helper", "D03 teks bantu diskon sebelum PPN tidak ditemukan")
+        // 3 · Pastikan keterbacaan & hitbox Selesai (>= 44 pt), tidak menimpa %/field/helper,
+        // serta field + % + teks bantu berada di atas keyboard.
         XCTAssertTrue(doneButton.isHittable, "D03 tombol Selesai tidak bisa diketuk")
+        XCTAssertGreaterThanOrEqual(
+            doneButton.frame.width,
+            43.5,
+            "D03 lebar hitbox Selesai kurang dari 44 pt: \(doneButton.frame)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            doneButton.frame.height,
+            43.5,
+            "D03 tinggi hitbox Selesai kurang dari 44 pt: \(doneButton.frame)"
+        )
+        XCTAssertGreaterThan(percentUnit.frame.width, 0, "D03 simbol % memiliki frame kosong")
+        XCTAssertGreaterThan(helperText.frame.height, 0, "D03 teks bantu PPN memiliki frame kosong")
         XCTAssertFalse(
             doneButton.frame.intersects(percentUnit.frame),
             "D03 tombol Selesai masih menimpa simbol %: done=\(doneButton.frame), percent=\(percentUnit.frame)"
@@ -314,13 +379,33 @@ final class LumaRetailE2ETests: XCTestCase {
             doneButton.frame.intersects(rateField.frame),
             "D03 tombol Selesai menimpa kolom tarif PPN: done=\(doneButton.frame), field=\(rateField.frame)"
         )
+        XCTAssertFalse(
+            doneButton.frame.intersects(helperText.frame),
+            "D03 tombol Selesai menimpa teks bantu PPN: done=\(doneButton.frame), helper=\(helperText.frame)"
+        )
 
         let keyboard = app.keyboards.firstMatch
-        if keyboard.waitForExistence(timeout: 5), keyboard.frame.height > 0 {
+        let keyboardWasVisible = keyboard.waitForExistence(timeout: 5) && keyboard.frame.height > 0
+        if keyboardWasVisible {
+            _ = waitUntil(timeout: 5) {
+                guard keyboard.exists, rateField.exists, percentUnit.exists, helperText.exists else {
+                    return false
+                }
+                let kbMinY = keyboard.frame.minY
+                return kbMinY > 0
+                    && rateField.frame.maxY < kbMinY
+                    && percentUnit.frame.maxY < kbMinY
+                    && helperText.frame.maxY < kbMinY
+            }
             XCTAssertLessThan(
                 rateField.frame.maxY,
                 keyboard.frame.minY,
                 "D03 kolom Tarif PPN tertutup keyboard: field.maxY=\(rateField.frame.maxY), keyboard.minY=\(keyboard.frame.minY)"
+            )
+            XCTAssertLessThan(
+                percentUnit.frame.maxY,
+                keyboard.frame.minY,
+                "D03 simbol % tertutup keyboard: percent.maxY=\(percentUnit.frame.maxY), keyboard.minY=\(keyboard.frame.minY)"
             )
             XCTAssertLessThan(
                 helperText.frame.maxY,
@@ -329,23 +414,26 @@ final class LumaRetailE2ETests: XCTestCase {
             )
         }
 
-        // 4 · Ketuk Selesai -> keyboard tutup dan CTA Mulai jualan tampil kembali, lalu selesaikan onboarding.
+        // 4 · Ketuk Selesai -> pil Selesai hilang, keyboard turun, CTA Mulai jualan kembali, masuk Beranda.
         tapButton("onboarding-ppn-done", "D03 tombol Selesai gagal diketuk")
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: doneButton)], timeout: 5),
             .completed,
             "D03 tombol Selesai masih tampil setelah fokus ditutup"
         )
-        if keyboard.exists {
+        if keyboardWasVisible {
+            let keyboardDismissed = NSPredicate(format: "exists == false OR isHittable == false")
             XCTAssertEqual(
-                XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: keyboard)], timeout: 10),
+                XCTWaiter.wait(
+                    for: [XCTNSPredicateExpectation(predicate: keyboardDismissed, object: keyboard)],
+                    timeout: 10
+                ),
                 .completed,
-                "D03 keyboard belum tertutup setelah ketuk Selesai"
+                "D03 keyboard belum turun setelah ketuk Selesai"
             )
         }
 
         let finishCTA = waitForButton("onboarding-finish", "D03 CTA Mulai jualan tidak tampil kembali setelah Selesai")
-        let hittablePredicate = NSPredicate(format: "isHittable == true")
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittablePredicate, object: finishCTA)], timeout: 5),
             .completed,
@@ -354,9 +442,29 @@ final class LumaRetailE2ETests: XCTestCase {
         finishCTA.tap()
 
         waitForButton("tab-home", "Beranda tidak terbuka setelah menyelesaikan onboarding dengan PPN 11%")
+        _ = waitFor("home-cart-pill", "D04 pil keranjang Beranda tidak muncul setelah onboarding PPN 11%")
+        XCTAssertTrue(
+            app.staticTexts["WarungPPN"].waitForExistence(timeout: 10),
+            "D04 Beranda tidak menampilkan nama toko WarungPPN"
+        )
     }
 
     // MARK: - Helpers
+
+    private func waitUntil(
+        timeout: TimeInterval = 5,
+        pollInterval: TimeInterval = 0.1,
+        condition: () -> Bool
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(pollInterval))
+        }
+        return condition()
+    }
 
     /// Any element with this identifier, whichever accessibility type it lands
     /// on (button, cell, static text).
