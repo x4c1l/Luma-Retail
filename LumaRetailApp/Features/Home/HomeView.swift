@@ -69,7 +69,7 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, LumaTheme.gutterMD)
                 .padding(.top, 2)
-                .padding(.bottom, 20)
+                .padding(.bottom, 88)
             }
             .background(LumaTheme.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -244,8 +244,8 @@ struct HomeView: View {
             }
 
         case .activeShop:
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     heroOmzetCard
                     homeSummaryDetailsSection
                 }
@@ -358,14 +358,14 @@ struct HomeView: View {
     private var heroOmzetCard: some View {
         ZStack(alignment: .topTrailing) {
             HeroStorefrontSilhouette()
-                .frame(width: 120, height: 120)
+                .frame(width: 108, height: 108)
                 .opacity(0.22)
-                .padding(.top, 8)
+                .padding(.top, 6)
                 .padding(.trailing, 8)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Hari ini")
                         .font(LumaTheme.headlineMD)
                         .foregroundStyle(LumaTheme.onPrimary)
@@ -380,12 +380,12 @@ struct HomeView: View {
                 if let day = sales.today {
                     let summary = HomeSummaryPresentation(day: day)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(summary.heroNetPillTitle)
                             .font(LumaTheme.labelSM)
                             .foregroundStyle(LumaTheme.onPrimary)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 3)
+                            .padding(.vertical, 2)
                             .background(LumaTheme.onPrimary.opacity(0.15), in: Capsule())
 
                         Text(MoneyDisplay.rupiah(day.netSales))
@@ -434,7 +434,8 @@ struct HomeView: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
@@ -451,7 +452,7 @@ struct HomeView: View {
         voiceOverLabel: String,
         id: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(LumaTheme.labelSM)
                 .foregroundStyle(LumaTheme.primaryContainer)
@@ -465,7 +466,7 @@ struct HomeView: View {
                 .accessibilityLabel(voiceOverLabel)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LumaTheme.onPrimary.opacity(0.15), in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
     }
@@ -481,7 +482,7 @@ struct HomeView: View {
     }
 
     private func homeBusinessSummaryDetailsCard(_ summary: HomeSummaryPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             if let taxNote = summary.taxDifference {
                 HStack(spacing: 8) {
                     Text(taxNote.title)
@@ -553,7 +554,7 @@ struct HomeView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glacierCard(
             background: LumaTheme.surface,
@@ -584,7 +585,7 @@ struct HomeView: View {
     // MARK: - Quick Actions (`d04_beranda/code.html:180-209`)
 
     private var activeQuickActions: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("Aksi cepat")
                 .font(LumaTheme.titleMD)
                 .foregroundStyle(LumaTheme.navyInk)
@@ -619,7 +620,7 @@ struct HomeView: View {
 
     private func quickActionTile(icon: String, title: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 // Stitch draws the tile glyph at 24 pt inside the 56 pt squircle.
                 Image(systemName: icon)
                     .font(.system(size: 24, weight: .semibold))
@@ -649,7 +650,7 @@ struct HomeView: View {
     @ViewBuilder
     private var quickSellSection: some View {
         if !catalog.homeQuickProducts.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Jual Cepat")
                         .font(LumaTheme.titleMD)
@@ -668,7 +669,7 @@ struct HomeView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .padding(.vertical, -10)
+                    .padding(.vertical, -12)
                     .accessibilityIdentifier("home-open-cart")
                 }
 
@@ -719,7 +720,7 @@ struct HomeView: View {
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
                 QuickSellHeaderLayout(horizontalSpacing: 6, verticalSpacing: 4) {
                     Text(product.name)
                         .font(LumaTheme.titleMD)
@@ -730,7 +731,7 @@ struct HomeView: View {
                     quickSellStockBadge(product)
                 }
 
-                Spacer(minLength: 0)
+                Spacer(minLength: 6)
 
                 HStack(spacing: 6) {
                     Text(MoneyDisplay.rupiah(product.sellingPrice))
@@ -749,8 +750,9 @@ struct HomeView: View {
                         .background(LumaTheme.primary, in: Circle())
                 }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
             .glacierCard(
                 background: LumaTheme.surface,
                 borderColor: LumaTheme.outlineVariant,
@@ -781,7 +783,7 @@ struct HomeView: View {
     // MARK: - Aktivitas Terbaru (`d04_beranda/code.html:255-287`)
 
     private var recentActivity: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Aktivitas terbaru")
                     .font(LumaTheme.titleMD)
@@ -864,7 +866,7 @@ struct HomeView: View {
                 )
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text("\(summary.reference) · \(methodName)")
                     .font(LumaTheme.titleMD)
                     .foregroundStyle(LumaTheme.navyInk)
@@ -897,8 +899,8 @@ struct HomeView: View {
                 .monospacedDigit()
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 58)
+        .padding(.vertical, 9)
+        .frame(minHeight: 54)
         .contentShape(Rectangle())
     }
 
