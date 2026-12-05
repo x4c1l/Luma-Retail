@@ -123,19 +123,71 @@ final class LumaRetailE2ETests: XCTestCase {
         capture("07-koreksi-hitung")
         tap("stock-count-save", "D11 tombol Simpan tidak muncul")
 
-        // 8 · D20 ke D14. Satu baris Kopi. The correction left it at -2, so
-        // the catalog row must carry the negative-stock marker in its combined
-        // VoiceOver label (the badge itself has no separate element).
-        waitFor("product-detail-name", "D08 tidak kembali setelah koreksi stok")
-        tap("product-detail-back", "D08 tombol Kembali ke Produk tidak muncul")
-        let negativeRow = waitFor("product-row-Kopi", "D06 baris Kopi tidak muncul setelah koreksi")
-        let rowVoiceOverLabel = negativeRow.label.isEmpty
-            ? negativeRow.descendants(matching: .any).firstMatch.label
-            : negativeRow.label
-        XCTAssertTrue(
-            rowVoiceOverLabel.contains("stok minus"),
-            "D06 label baris Kopi tidak menandai stok minus: \(rowVoiceOverLabel)"
+        // 8 · Verifikasi D08 & D06 pascakoreksi (stok 10 -> hitung 8: riwayat delta −2,
+        // saldo akhir +8 pcs tanpa penanda stok minus), lalu lanjut D20 ke D14.
+        _ = waitFor("product-detail-name", "D08 tidak kembali setelah koreksi stok")
+        let detailBalance = waitFor("product-detail-balance", "D08 saldo produk tidak muncul setelah koreksi stok")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "8 pcs"), object: detailBalance)],
+                timeout: 10
+            ),
+            .completed,
+            "D08 saldo Kopi pascakoreksi bukan 8 pcs: \(detailBalance.label)"
         )
+        XCTAssertFalse(
+            element("product-detail-stock-negative").exists,
+            "D08 tidak boleh menampilkan badge Stok minus untuk saldo +8 pcs"
+        )
+        let countMovementRow = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "Koreksi · Rusak",
+                "−2",
+                "Saldo 8 pcs"
+            )
+        ).firstMatch
+        XCTAssertTrue(
+            countMovementRow.waitForExistence(timeout: 10),
+            "D08 riwayat mutasi koreksi −2 (Koreksi · Rusak, Saldo 8 pcs) tidak muncul"
+        )
+        let receiptMovementRow = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "Stok masuk",
+                "+10",
+                "Saldo 10 pcs"
+            )
+        ).firstMatch
+        XCTAssertTrue(
+            receiptMovementRow.waitForExistence(timeout: 10),
+            "D08 riwayat mutasi stok masuk +10 (Saldo 10 pcs) hilang setelah koreksi"
+        )
+
+        tapButton("product-detail-back", "D08 tombol Kembali ke Produk tidak muncul")
+        let kopiRow = waitFor("product-row-Kopi", "D06 baris Kopi tidak muncul setelah koreksi")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                self.voiceOverLabel(of: kopiRow).contains("stok 8 pcs")
+            },
+            "D06 label baris Kopi tidak memuat saldo akhir stok 8 pcs: \(voiceOverLabel(of: kopiRow))"
+        )
+        let kopiRowLabel = voiceOverLabel(of: kopiRow)
+        XCTAssertFalse(
+            kopiRowLabel.lowercased().contains("stok minus"),
+            "D06 baris Kopi bersaldo +8 pcs tidak boleh menandai stok minus: \(kopiRowLabel)"
+        )
+        XCTAssertFalse(
+            element("product-stock-negative").exists,
+            "D06 badge product-stock-negative tidak boleh muncul saat saldo +8 pcs"
+        )
+        let negativeFilterChip = waitForButton("products-filter-negativeStock", "D06 filter Stok minus tidak muncul")
+        XCTAssertEqual(
+            negativeFilterChip.label,
+            "Stok minus (0)",
+            "D06 hitungan filter Stok minus harus 0 saat saldo Kopi +8 pcs: \(negativeFilterChip.label)"
+        )
+
         tapButton("tab-sales", "D20 tombol tab Penjualan tidak muncul")
         tap("sales-quick-sale", "D20 tombol Jual Cepat tidak muncul")
         let search = app.searchFields.firstMatch
@@ -263,7 +315,7 @@ final class LumaRetailE2ETests: XCTestCase {
 
     /// Targeted interactive proof for D03 PPN ON + decimal pad + in-app `Selesai`
     /// without altering the 14-step PPN-OFF/Scan E2E flow or adding exported PNG
-    /// attachments (collector expectation stays 19 gallery / 14 E2E).
+    /// attachments (collector expectation stays 23 gallery / 14 E2E).
     func testD03InteractivePPNOnAndDoneFlow() throws {
         let start = waitFor("welcome-start", "D01 welcome tidak muncul")
         start.tap()
@@ -466,6 +518,123 @@ final class LumaRetailE2ETests: XCTestCase {
         )
     }
 
+    /// Isolated verification for genuine negative stock (`balance < 0`) without
+    /// adding `capture(...)` attachments (collector expectation stays 23 gallery / 14 E2E):
+    /// creates `Roti` at 0 pcs, sells 1 pcs so balance becomes `-1 pcs`, and proves
+    /// D06 `ProductRow` combined VoiceOver `"stok minus"` marker, `Stok minus (1)`
+    /// filter, and D08 `-1 pcs` balance + `Penjualan` `−1` movement history.
+    func testNegativeStockSemanticMarkerAndHistoryFlow() throws {
+        let start = waitFor("welcome-start", "D01 welcome tidak muncul")
+        start.tap()
+
+        let shopName = waitFor("shop-name", "D02 kolom nama toko tidak muncul")
+        shopName.tap()
+        shopName.typeText("WarungMinus")
+        dismissKeyboard()
+        tap("shop-next", "D02 tombol Lanjut tidak muncul")
+
+        _ = waitFor("onboarding-finish", "D03 tombol Mulai jualan tidak muncul")
+        element("onboarding-finish").tap()
+
+        waitForButton("tab-home", "Tab shell tidak muncul setelah onboarding")
+        tapButton("tab-products", "D06 tombol tab Produk tidak muncul")
+        tap("products-add-empty", "D06 Tambah produk tidak muncul di daftar kosong")
+
+        let nameField = waitFor("product-form-name", "D07 kolom nama produk tidak muncul")
+        nameField.tap()
+        nameField.typeText("Roti")
+        let priceField = waitFor("product-form-price", "D07 kolom harga jual tidak muncul")
+        priceField.tap()
+        priceField.typeText("5000")
+        dismissKeyboard()
+        tap("product-form-save", "D07 tombol Simpan tidak muncul")
+
+        let initialRow = waitFor("product-row-Roti", "D06 baris Roti tidak muncul setelah disimpan")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                self.voiceOverLabel(of: initialRow).contains("stok 0 pcs")
+            },
+            "D06 baris Roti awal bukan stok 0 pcs: \(voiceOverLabel(of: initialRow))"
+        )
+        XCTAssertFalse(
+            voiceOverLabel(of: initialRow).lowercased().contains("stok minus"),
+            "D06 saldo 0 pcs tidak boleh ditandai stok minus: \(voiceOverLabel(of: initialRow))"
+        )
+
+        // Sell 1 pcs from 0 pcs -> real stock balance drops to -1 pcs.
+        tapButton("tab-sales", "D20 tombol tab Penjualan tidak muncul")
+        tap("sales-quick-sale", "D20 tombol Jual Cepat tidak muncul")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 30), "D14 kolom cari tidak muncul")
+        search.tap()
+        search.typeText("Roti")
+        dismissKeyboard()
+        tap("cart-add-Roti", "D14 tombol Tambah untuk Roti tidak muncul")
+        _ = waitFor("cart-total", "D14 total keranjang tidak muncul")
+        search.tap()
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8))
+        search.typeText("\n")
+        tapToolbar("cart-close", label: "Tutup", "D14 tombol Tutup keranjang tidak muncul")
+        let quickSale = waitFor("sales-quick-sale", "D20 tombol Jual Cepat tidak kembali")
+        quickSale.tap()
+        _ = waitFor("cart-total", "D14 total keranjang hilang setelah dibuka ulang")
+
+        tap("cart-pay", "D14 tombol Lanjut bayar tidak muncul")
+        _ = waitFor("payment-total", "D16 total dibayar tidak muncul")
+        tap("payment-save", "D16 tombol Simpan penjualan tunai tidak muncul")
+        _ = waitFor("payment-reference", "D16 penjualan tidak tersimpan")
+        tap("payment-open-receipt", "D16 tombol Lihat struk tidak muncul")
+        _ = waitFor("receipt-reference", "D17 struk tidak muncul")
+        tapUniqueToolbar("receipt-close", "D17 tombol Tutup tidak muncul")
+        tapUniqueToolbar("cart-close", "D14 tombol Tutup keranjang tidak muncul")
+        _ = waitFor("sales-row", "D20 daftar penjualan tidak memuat penjualan Roti")
+
+        // Verify D06 combined VoiceOver negative-stock marker and filter on -1 pcs.
+        tapButton("tab-products", "D06 tombol tab Produk tidak muncul pascapenjualan")
+        let rotiRow = waitFor("product-row-Roti", "D06 baris Roti tidak muncul pascapenjualan")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                let label = self.voiceOverLabel(of: rotiRow)
+                return label.contains("stok -1 pcs") && label.contains("stok minus")
+            },
+            "D06 baris Roti bersaldo -1 pcs tidak menandai stok minus: \(voiceOverLabel(of: rotiRow))"
+        )
+        let negativeFilterChip = waitForButton("products-filter-negativeStock", "D06 filter Stok minus tidak muncul")
+        XCTAssertEqual(
+            negativeFilterChip.label,
+            "Stok minus (1)",
+            "D06 hitungan filter Stok minus tidak menjadi 1: \(negativeFilterChip.label)"
+        )
+        tapButton("products-filter-negativeStock", "D06 filter Stok minus gagal diketuk")
+        let filteredRotiRow = waitFor("product-row-Roti", "D06 baris Roti hilang pada filter Stok minus")
+        filteredRotiRow.tap()
+
+        // Verify D08 detail balance, negative badge, and sale movement delta −1.
+        _ = waitFor("product-detail-name", "D08 detail Roti tidak terbuka dari filter Stok minus")
+        let detailBalance = waitFor("product-detail-balance", "D08 saldo Roti tidak muncul")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "-1 pcs"), object: detailBalance)],
+                timeout: 10
+            ),
+            .completed,
+            "D08 saldo Roti bukan -1 pcs: \(detailBalance.label)"
+        )
+        _ = waitFor("product-detail-stock-negative", "D08 badge Stok minus tidak muncul untuk saldo -1 pcs")
+        let saleMovementRow = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "Penjualan",
+                "−1",
+                "Saldo -1 pcs"
+            )
+        ).firstMatch
+        XCTAssertTrue(
+            saleMovementRow.waitForExistence(timeout: 10),
+            "D08 riwayat penjualan −1 (Saldo -1 pcs) tidak muncul"
+        )
+    }
+
     // MARK: - Helpers
 
     private func waitUntil(
@@ -483,6 +652,13 @@ final class LumaRetailE2ETests: XCTestCase {
         return condition()
     }
 
+    private func voiceOverLabel(of root: XCUIElement) -> String {
+        if !root.label.isEmpty {
+            return root.label
+        }
+        let child = root.descendants(matching: .any).matching(NSPredicate(format: "label != ''")).firstMatch
+        return child.exists ? child.label : ""
+    }
     /// Any element with this identifier, whichever accessibility type it lands
     /// on (button, cell, static text).
     private func element(_ identifier: String) -> XCUIElement {
