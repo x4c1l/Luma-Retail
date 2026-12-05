@@ -18,6 +18,7 @@ struct HomeView: View {
     /// How many of the newest transactions Beranda lists. Penjualan has the full history.
     private let activityLimit = 5
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showCart = false
     @State private var showScan = false
     @State private var showCreateProduct = false
@@ -671,9 +672,10 @@ struct HomeView: View {
                     .accessibilityIdentifier("home-open-cart")
                 }
 
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                    spacing: 10
+                QuickSellGridLayout(
+                    spacing: 10,
+                    minTwoColumnWidth: 332,
+                    forceSingleColumn: dynamicTypeSize.isAccessibilitySize || dynamicTypeSize >= .xxxLarge
                 ) {
                     ForEach(catalog.homeQuickProducts) { product in
                         quickSellTile(product)
@@ -718,40 +720,27 @@ struct HomeView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 6) {
+                QuickSellHeaderLayout(horizontalSpacing: 6, verticalSpacing: 4) {
                     Text(product.name)
                         .font(LumaTheme.titleMD)
                         .foregroundStyle(LumaTheme.navyInk)
-                        .lineLimit(2)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                         .multilineTextAlignment(.leading)
 
-                    Spacer(minLength: 4)
-
-                    Text(ProductFormat.stock(product.balance, unit: product.baseUnitLabel))
-                        .font(LumaTheme.labelSM)
-                        .foregroundStyle(product.balance.isNegative ? LumaTheme.onWarningContainer : LumaTheme.primary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            product.balance.isNegative ? LumaTheme.warningContainer : LumaTheme.background,
-                            in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
-                        )
+                    quickSellStockBadge(product)
                 }
 
                 Spacer(minLength: 0)
 
-                HStack {
+                HStack(spacing: 6) {
                     Text(MoneyDisplay.rupiah(product.sellingPrice))
                         .font(LumaTheme.headlineMD)
                         .foregroundStyle(LumaTheme.primary)
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.65)
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 0)
 
                     Image(systemName: "plus")
                         .font(.system(size: 14, weight: .bold))
@@ -773,6 +762,20 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Tambah \(product.name), \(MoneyDisplay.rupiah(product.sellingPrice))")
         .accessibilityIdentifier("home-quick-product-\(product.name)")
+    }
+
+    private func quickSellStockBadge(_ product: ProductSummary) -> some View {
+        Text(ProductFormat.stock(product.balance, unit: product.baseUnitLabel))
+            .font(LumaTheme.labelSM)
+            .foregroundStyle(product.balance.isNegative ? LumaTheme.onWarningContainer : LumaTheme.primary)
+            .monospacedDigit()
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                product.balance.isNegative ? LumaTheme.warningContainer : LumaTheme.background,
+                in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+            )
     }
 
     // MARK: - Aktivitas Terbaru (`d04_beranda/code.html:255-287`)
@@ -940,5 +943,230 @@ private struct HeroStorefrontSilhouette: View {
             context.fill(rect(34, 62, 24, 42, 3), with: .color(LumaTheme.primary))
             context.fill(rect(66, 62, 26, 22, 3), with: .color(LumaTheme.background))
         }
+    }
+}
+
+/// Two-column tactile POS grid at standard widths and Dynamic Type sizes
+/// (matching Stitch `grid-cols-2 gap-2.5`), collapsing to a single full-width
+/// vertical column on very narrow viewports or large Dynamic Type sizes.
+private struct QuickSellGridLayout: Layout {
+    var spacing: CGFloat = 10
+    var minTwoColumnWidth: CGFloat = 332
+    var forceSingleColumn: Bool = false
+
+    private func columnCount(for width: CGFloat) -> Int {
+        if forceSingleColumn || width < minTwoColumnWidth {
+            return 1
+        }
+        return 2
+    }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let totalWidth: CGFloat
+        if let proposedWidth = proposal.width, proposedWidth.isFinite, proposedWidth > 0 {
+            totalWidth = proposedWidth
+        } else {
+            totalWidth = 370
+        }
+
+        let columns = columnCount(for: totalWidth)
+        let columnWidth = columns == 2
+            ? max(0, (totalWidth - spacing) / 2)
+            : totalWidth
+
+        var totalHeight: CGFloat = 0
+        var index = 0
+        while index < subviews.count {
+            if index > 0 {
+                totalHeight += spacing
+            }
+            if columns == 2 && index + 1 < subviews.count {
+                let left = subviews[index].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil))
+                let right = subviews[index + 1].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil))
+                totalHeight += max(left.height, right.height)
+                index += 2
+            } else {
+                let single = subviews[index].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil))
+                totalHeight += single.height
+                index += 1
+            }
+        }
+
+        return CGSize(width: totalWidth, height: totalHeight)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard !subviews.isEmpty else { return }
+        let totalWidth = max(0, bounds.width)
+        let columns = columnCount(for: totalWidth)
+        let columnWidth = columns == 2
+            ? max(0, (totalWidth - spacing) / 2)
+            : totalWidth
+
+        var y = bounds.minY
+        var index = 0
+        while index < subviews.count {
+            if columns == 2 && index + 1 < subviews.count {
+                let left = subviews[index].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil))
+                let right = subviews[index + 1].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil))
+                let rowHeight = max(left.height, right.height)
+                let cellProposal = ProposedViewSize(width: columnWidth, height: rowHeight)
+
+                subviews[index].place(
+                    at: CGPoint(x: bounds.minX, y: y),
+                    anchor: .topLeading,
+                    proposal: cellProposal
+                )
+                subviews[index + 1].place(
+                    at: CGPoint(x: bounds.minX + columnWidth + spacing, y: y),
+                    anchor: .topLeading,
+                    proposal: cellProposal
+                )
+                y += rowHeight + spacing
+                index += 2
+            } else {
+                let single = subviews[index].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil))
+                subviews[index].place(
+                    at: CGPoint(x: bounds.minX, y: y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: columnWidth, height: single.height)
+                )
+                y += single.height + spacing
+                index += 1
+            }
+        }
+    }
+}
+
+/// Places the product title and stock badge side-by-side when the single-line
+/// badge fits without pinching the title, and falls back to stacking the badge
+/// below the title (wrapping inside the card width if needed) for long stock or
+/// unit strings, narrow screens, or enlarged Dynamic Type sizes.
+private struct QuickSellHeaderLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 4
+    var maxBadgeWidthShare: CGFloat = 0.52
+    var minWrappedTitleHeightMultiple: CGFloat = 3.0
+
+    private func canPlaceSideBySide(
+        availableWidth: CGFloat,
+        titleSingleLine: CGSize,
+        badgeSingleLine: CGSize
+    ) -> Bool {
+        let remainingForTitle = availableWidth - badgeSingleLine.width - horizontalSpacing
+        guard remainingForTitle > 0 else { return false }
+
+        if titleSingleLine.width <= remainingForTitle {
+            return true
+        }
+
+        let minWrappedTitleWidth = titleSingleLine.height * minWrappedTitleHeightMultiple
+        return badgeSingleLine.width <= availableWidth * maxBadgeWidthShare
+            && remainingForTitle >= minWrappedTitleWidth
+    }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let title = subviews[0]
+        let badge = subviews[1]
+
+        let titleSingleLine = title.sizeThatFits(.unspecified)
+        let badgeSingleLine = badge.sizeThatFits(.unspecified)
+
+        guard let proposedWidth = proposal.width, proposedWidth.isFinite, proposedWidth > 0 else {
+            return CGSize(
+                width: titleSingleLine.width + horizontalSpacing + badgeSingleLine.width,
+                height: max(titleSingleLine.height, badgeSingleLine.height)
+            )
+        }
+
+        if canPlaceSideBySide(
+            availableWidth: proposedWidth,
+            titleSingleLine: titleSingleLine,
+            badgeSingleLine: badgeSingleLine
+        ) {
+            let titleMaxWidth = max(0, proposedWidth - badgeSingleLine.width - horizontalSpacing)
+            let titleSize = title.sizeThatFits(ProposedViewSize(width: titleMaxWidth, height: nil))
+            return CGSize(
+                width: proposedWidth,
+                height: max(titleSize.height, badgeSingleLine.height)
+            )
+        }
+
+        let titleSize = title.sizeThatFits(ProposedViewSize(width: proposedWidth, height: nil))
+        let badgeSize = badgeSingleLine.width > proposedWidth
+            ? badge.sizeThatFits(ProposedViewSize(width: proposedWidth, height: nil))
+            : badgeSingleLine
+        return CGSize(
+            width: proposedWidth,
+            height: titleSize.height + verticalSpacing + badgeSize.height
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard subviews.count == 2 else { return }
+        let title = subviews[0]
+        let badge = subviews[1]
+
+        let availableWidth = bounds.width
+        let titleSingleLine = title.sizeThatFits(.unspecified)
+        let badgeSingleLine = badge.sizeThatFits(.unspecified)
+
+        if availableWidth > 0, canPlaceSideBySide(
+            availableWidth: availableWidth,
+            titleSingleLine: titleSingleLine,
+            badgeSingleLine: badgeSingleLine
+        ) {
+            let titleMaxWidth = max(0, availableWidth - badgeSingleLine.width - horizontalSpacing)
+            title.place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: titleMaxWidth, height: nil)
+            )
+            badge.place(
+                at: CGPoint(x: bounds.maxX, y: bounds.minY),
+                anchor: .topTrailing,
+                proposal: .unspecified
+            )
+            return
+        }
+
+        let widthProposal = availableWidth > 0
+            ? ProposedViewSize(width: availableWidth, height: nil)
+            : .unspecified
+        let titleSize = title.sizeThatFits(widthProposal)
+        title.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: widthProposal
+        )
+
+        let badgeProposal: ProposedViewSize = (availableWidth > 0 && badgeSingleLine.width > availableWidth)
+            ? ProposedViewSize(width: availableWidth, height: nil)
+            : .unspecified
+        badge.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY + titleSize.height + verticalSpacing),
+            anchor: .topLeading,
+            proposal: badgeProposal
+        )
     }
 }
