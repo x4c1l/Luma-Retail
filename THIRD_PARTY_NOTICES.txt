@@ -20,13 +20,15 @@ License:
 
 Statement of Modification (Apache License 2.0, Section 4(b)):
   In `LumaRetailApp/Features/Home/StockAlertsView.swift`
-  (`StockAlertEggOutlineGlyph`), the TrueType quadratic Bezier contours of the
-  upstream `egg` glyph (960x960 font units, y-up coordinate space) were
-  converted into a native SwiftUI `Shape` (`Path` using `addQuadCurve`,
-  proportionally scaled to `rect` with top-down `(960 - y)` y-axis inversion
-  and rendered with even-odd fill across the outer contour, inner cutout
-  contour, and inner reflection highlight arc, omitting the zero-area
-  variable-font anchor contour at `(480, 480)`).
+  (`StockAlertEggOutlineGlyph`) and `LumaRetailApp/DesignSystem/LumaTheme.swift`
+  (`LumaEggOutlineGlyph`, used in `LumaRetailApp/Features/Products/ProductsView.swift`),
+  the TrueType quadratic Bezier contours of the upstream `egg` glyph (960x960
+  font units, y-up coordinate space) were converted into native SwiftUI `Shape`
+  definitions (`Path` using `addQuadCurve`, proportionally scaled to `rect`
+  with top-down `(960 - y)` y-axis inversion and rendered with even-odd fill
+  across the outer contour, inner cutout contour, and inner reflection
+  highlight arc, omitting the zero-area variable-font anchor contour at
+  `(480, 480)`).
 
 Upstream License Text (verbatim from https://github.com/google/material-design-icons/blob/master/LICENSE):
 -------------------------------------------------------------------------------

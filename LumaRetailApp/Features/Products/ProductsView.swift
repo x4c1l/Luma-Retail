@@ -71,6 +71,11 @@ struct ProductsView: View {
                 }
             }
         }
+        .onChange(of: path) { oldPath, newPath in
+            if !oldPath.isEmpty && newPath.isEmpty {
+                reloadToken += 1
+            }
+        }
         .task(id: "\(catalog.queryKey)|\(reloadToken)") {
             // Typing coalesces; a fresh list or a return from detail does not.
             if catalog.isSearching, !catalog.products.isEmpty {
@@ -463,11 +468,26 @@ private struct ProductRow: View {
         return stockText
     }
 
+    private var usesEggOutlineGlyph: Bool {
+        summary.name.localizedCaseInsensitiveContains("telur")
+    }
+
+    @ViewBuilder
+    private var categoryGlyph: some View {
+        if usesEggOutlineGlyph {
+            LumaEggOutlineGlyph()
+                .fill(iconFg, style: FillStyle(eoFill: true))
+                .frame(width: 20, height: 20)
+        } else {
+            Image(systemName: ProductFormat.symbolName(forProductNamed: summary.name, unit: summary.baseUnitLabel))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(iconFg)
+        }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: ProductFormat.symbolName(forProductNamed: summary.name, unit: summary.baseUnitLabel))
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(iconFg)
+            categoryGlyph
                 .frame(width: 40, height: 40)
                 .background(iconBg, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous))
                 .accessibilityHidden(true)
@@ -507,8 +527,9 @@ private struct ProductRow: View {
                     .monospacedDigit()
 
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .frame(width: 20, height: 20)
                     .accessibilityHidden(true)
             }
         }

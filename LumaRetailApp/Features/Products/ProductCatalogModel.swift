@@ -196,7 +196,9 @@ final class ProductCatalogModel: ObservableObject {
     }
 
     func update(_ draft: ProductDraft) async throws -> Product {
-        try await store.updateProduct(draft)
+        let updated = try await store.updateProduct(draft)
+        await loadHomeCatalogStatus()
+        return updated
     }
 
     func archive(id: UUID) async throws {
@@ -212,11 +214,15 @@ final class ProductCatalogModel: ObservableObject {
     // MARK: - STK-01, STK-02, STK-03
 
     func receiveStock(_ request: StockReceiptRequest) async throws -> StockMovement {
-        try await store.receiveStock(request)
+        let movement = try await store.receiveStock(request)
+        await loadHomeCatalogStatus()
+        return movement
     }
 
     func correctStockCount(_ request: StockCountRequest) async throws -> StockMovement? {
-        try await store.correctStockCount(request)
+        let movement = try await store.correctStockCount(request)
+        await loadHomeCatalogStatus()
+        return movement
     }
 
     func lastReceiptCost(productID: UUID) async throws -> Money? {

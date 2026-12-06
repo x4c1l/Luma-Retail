@@ -138,6 +138,22 @@ struct RootTabView: View {
         }
         .environmentObject(printerManager)
         .tint(LumaTheme.primary)
+        .onChange(of: destination) { _, newTab in
+            switch newTab {
+            case .products:
+                Task { await catalog.refresh() }
+            case .home:
+                Task {
+                    await catalog.loadHomeCatalogStatus()
+                    await salesHistory.loadHome()
+                    await stockAlerts.load()
+                }
+            case .sales:
+                Task { await salesHistory.load() }
+            case .settings, .scan:
+                break
+            }
+        }
         .fullScreenCover(isPresented: $showScan, onDismiss: handleScanDismiss) {
             ScanView(
                 store: scanner,
@@ -156,9 +172,14 @@ struct RootTabView: View {
             )
         }
         .sheet(isPresented: $showCart, onDismiss: {
+            let currentTab = destination
             Task {
+                await catalog.refresh()
                 await catalog.loadHomeCatalogStatus()
                 await salesHistory.loadHome()
+                if currentTab == .sales {
+                    await salesHistory.load()
+                }
                 await stockAlerts.load()
             }
         }) {
@@ -177,6 +198,7 @@ struct RootTabView: View {
                 pendingBarcode = nil
                 Task {
                     await cart.load()
+                    await catalog.refresh()
                     await catalog.loadHomeCatalogStatus()
                     await salesHistory.loadHome()
                     await stockAlerts.load()
