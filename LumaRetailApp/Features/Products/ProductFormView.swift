@@ -670,12 +670,13 @@ struct ProductFormView: View {
                 .font(LumaTheme.labelSM)
                 .foregroundStyle(LumaTheme.navyInk)
 
-            if units.isEmpty {
+            let alternativeUnits = units.filter { !$0.isBase }
+            if alternativeUnits.isEmpty {
                 Text("Belum ada satuan lain. Produk dijual dalam \(unitLabel.isEmpty ? "satuan dasar" : unitLabel).")
                     .font(LumaTheme.labelSM)
                     .foregroundStyle(LumaTheme.onSurfaceVariant)
             } else {
-                ForEach(units) { unit in
+                ForEach(alternativeUnits) { unit in
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(unit.label)
