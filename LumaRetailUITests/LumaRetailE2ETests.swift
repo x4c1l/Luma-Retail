@@ -651,6 +651,501 @@ final class LumaRetailE2ETests: XCTestCase {
         )
     }
 
+    /// Synthetic end-to-end verification for the five Batch 2 interactive blocks
+    /// flagged outside the standard V1 checkout/negative-stock flows, without
+    /// adding `capture(...)` PNG attachments (collector contract stays 23 gallery / 14 E2E):
+    /// 1. D06 barcode search (`0089988662014`), empty-search state, and `Arsip` filter
+    /// 2. D07 `Edit` mode, movement-locked base unit notice, and leading-zero barcode round-trip
+    /// 3. D08 archive + confirmation -> archived state -> restore, plus `product-add-unit` navigation
+    /// 4. D09 create/edit unit with live `1 Dus = 40 bungkus` preview and invalid/duplicate rejections
+    /// 5. D10 save `1 Dus` receipt from balance `28` to `68 bungkus` and verify `+40` (`Saldo 68 bungkus`) history
+    func testBatch2CatalogEditArchiveUnitAndCaseReceiptFlow() throws {
+        let leadingZeroBarcode = "0089988662014"
+        let unmatchedQuery = "9999999999999"
+
+        // Onboarding -> Tab Produk -> buat Mi Goreng tanpa barcode, lalu isi stok dasar 28 bungkus.
+        let start = waitFor("welcome-start", "D01 welcome tidak muncul")
+        start.tap()
+
+        let shopName = waitFor("shop-name", "D02 kolom nama toko tidak muncul")
+        shopName.tap()
+        shopName.typeText("WarungB2")
+        dismissKeyboard()
+        tap("shop-next", "D02 tombol Lanjut tidak muncul")
+
+        _ = waitFor("onboarding-finish", "D03 tombol Mulai jualan tidak muncul")
+        element("onboarding-finish").tap()
+
+        waitForButton("tab-home", "Tab shell tidak muncul setelah onboarding")
+        tapButton("tab-products", "D06 tombol tab Produk tidak muncul")
+        tap("products-add-empty", "D06 Tambah produk tidak muncul di daftar kosong")
+
+        let createName = waitFor("product-form-name", "D07 kolom nama produk tidak muncul")
+        createName.tap()
+        createName.typeText("Mi Goreng")
+        let createPrice = waitFor("product-form-price", "D07 kolom harga jual tidak muncul")
+        createPrice.tap()
+        createPrice.typeText("3500")
+        dismissKeyboard()
+        tapButton("product-form-unit-bungkus", "D07 chip satuan dasar Bungkus tidak muncul")
+        XCTAssertTrue(
+            app.buttons.matching(identifier: "product-form-unit-bungkus").firstMatch.isSelected,
+            "D07 satuan dasar Bungkus tidak terpilih untuk Mi Goreng"
+        )
+        tapButton("product-form-save", "D07 tombol Simpan produk tidak muncul")
+
+        let createdRow = waitFor("product-row-Mi Goreng", "D06 baris Mi Goreng tidak muncul setelah disimpan")
+        createdRow.tap()
+
+        _ = waitFor("product-detail-name", "D08 detail Mi Goreng tidak muncul")
+        XCTAssertTrue(
+            app.staticTexts["Dasar"].waitForExistence(timeout: 10),
+            "D08 daftar satuan belum siap sebelum mengisi saldo awal 28 bungkus"
+        )
+        tap("product-receive-stock", "D08 tombol Tambah stok tidak muncul")
+        waitForButton("stock-receipt-unit-bungkus", "D10 pil satuan masuk Bungkus tidak muncul")
+        let baseReceiptQty = waitFor("stock-receipt-quantity", "D10 kolom jumlah masuk tidak muncul")
+        baseReceiptQty.tap()
+        baseReceiptQty.typeText("28")
+        tapButton("stock-receipt-done", "D10 tombol Selesai tidak muncul saat isi 28 bungkus")
+        let basePreview = waitFor("stock-receipt-preview", "D10 pratinjau 28 bungkus tidak muncul")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "0 + 28 = 28 bungkus"), object: basePreview)],
+                timeout: 5
+            ),
+            .completed,
+            "D10 pratinjau stok masuk dasar bukan '0 + 28 = 28 bungkus': \(basePreview.label)"
+        )
+        tapButton("stock-receipt-save", "D10 tombol Simpan stok masuk 28 bungkus tidak muncul")
+
+        let balanceAfterBase = waitFor("product-detail-balance", "D08 saldo tidak muncul setelah terima 28 bungkus")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "28 bungkus"), object: balanceAfterBase)],
+                timeout: 10
+            ),
+            .completed,
+            "D08 saldo Mi Goreng sebelum skenario Dus bukan 28 bungkus: \(balanceAfterBase.label)"
+        )
+
+        // BLOK 2 · D07 Mode Edit & round-trip barcode berawalan nol.
+        tapButton("product-detail-edit", "D08 tombol Edit produk tidak muncul")
+        XCTAssertTrue(
+            app.staticTexts["Edit Produk"].waitForExistence(timeout: 10),
+            "D07 judul Edit Produk tidak muncul"
+        )
+        XCTAssertTrue(app.staticTexts["Edit"].exists, "D07 badge mode Edit tidak tampil")
+        XCTAssertFalse(app.staticTexts["Baru"].exists, "D07 mode Edit tidak boleh menampilkan badge Baru")
+
+        let editName = waitFor("product-form-name", "D07 Edit kolom nama produk tidak muncul")
+        XCTAssertEqual(editName.value as? String, "Mi Goreng", "D07 Edit prefill nama tidak cocok")
+        let editPrice = waitFor("product-form-price", "D07 Edit kolom harga jual tidak muncul")
+        XCTAssertEqual(editPrice.value as? String, "3.500", "D07 Edit prefill harga berformat titik ribuan tidak cocok")
+        XCTAssertTrue(
+            app.staticTexts["Tidak bisa diubah karena produk sudah punya riwayat stok."].exists,
+            "D07 Edit catatan kunci satuan dasar saat sudah ada mutasi tidak tampil"
+        )
+
+        let editBarcode = waitFor("product-form-barcode", "D07 Edit kolom kode barcode tidak muncul")
+        revealAndTap(editBarcode, "D07 Edit kolom barcode tidak bisa diketuk")
+        _ = waitForButton("product-form-done", "D07 Edit pil Selesai tidak muncul saat kolom barcode fokus")
+        editBarcode.typeText(leadingZeroBarcode)
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", leadingZeroBarcode), object: editBarcode)],
+                timeout: 5
+            ),
+            .completed,
+            "D07 Edit nilai kolom barcode berawalan nol tidak cocok sebelum simpan: \(String(describing: editBarcode.value))"
+        )
+        tapButton("product-form-done", "D07 Edit pil Selesai gagal diketuk")
+
+        let detailsToggle = waitForButton("product-form-details-toggle", "D07 Edit toggle Detail lainnya tidak muncul")
+        scrollToTap(detailsToggle, "D07 Edit toggle Detail lainnya belum hittable")
+        XCTAssertTrue(
+            app.staticTexts["Belum ada satuan lain. Produk dijual dalam bungkus."].waitForExistence(timeout: 5),
+            "D07 Edit ekspansi Detail lainnya tidak menampilkan seksi Satuan lain"
+        )
+        tapButton("product-form-save", "D07 Edit tombol Simpan produk tidak muncul setelah keyboard ditutup")
+
+        _ = waitFor("product-detail-name", "D08 tidak kembali setelah simpan Edit")
+        XCTAssertTrue(
+            app.staticTexts[leadingZeroBarcode].waitForExistence(timeout: 10),
+            "D08 hero produk tidak menampilkan barcode berawalan nol \(leadingZeroBarcode) secara utuh"
+        )
+
+        // Buka ulang D07 Edit untuk memastikan pembacaan balik dari SQLite menjaga nol di depan.
+        tapButton("product-detail-edit", "D08 tombol Edit tidak muncul untuk verifikasi round-trip barcode")
+        XCTAssertTrue(
+            app.staticTexts["Edit Produk"].waitForExistence(timeout: 10),
+            "D07 Edit tidak terbuka ulang saat cek round-trip barcode"
+        )
+        let roundTripBarcode = waitFor("product-form-barcode", "D07 Edit kolom barcode tidak muncul saat round-trip")
+        XCTAssertEqual(
+            roundTripBarcode.value as? String,
+            leadingZeroBarcode,
+            "D07 Edit round-trip memotong nol awal pada barcode: \(String(describing: roundTripBarcode.value))"
+        )
+        tapLabelButton("Tutup form produk", "D07 Edit tombol tutup form tidak muncul")
+        let absentPredicate = NSPredicate(format: "exists == false")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: app.staticTexts["Edit Produk"])],
+                timeout: 10
+            ),
+            .completed,
+            "D07 Edit belum tertutup setelah ketuk Tutup form produk"
+        )
+
+        // BLOK 3A & BLOK 1A · D08 Arsipkan produk -> D06 filter Arsip -> D08 state Arsip & Pulihkan -> D06 Arsip kosong.
+        let archiveButton = waitForButton("product-detail-archive", "D08 tombol Arsipkan produk tidak muncul")
+        scrollToTap(archiveButton, "D08 tombol Arsipkan produk belum hittable di atas tab bar")
+        tapLabelButton("Arsipkan", "D08 tombol konfirmasi Arsipkan tidak muncul")
+
+        let activeFilterChip = waitForButton("products-filter-active", "D06 chip filter Aktif tidak muncul setelah arsip")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Aktif (0)"), object: activeFilterChip)],
+                timeout: 10
+            ),
+            .completed,
+            "D06 hitungan chip Aktif tidak turun menjadi 0 setelah Mi Goreng diarsipkan: \(activeFilterChip.label)"
+        )
+        let archivedFilterChip = waitForButton("products-filter-archived", "D06 chip filter Arsip tidak muncul")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Arsip (1)"), object: archivedFilterChip)],
+                timeout: 10
+            ),
+            .completed,
+            "D06 hitungan chip Arsip tidak naik menjadi 1 setelah Mi Goreng diarsipkan: \(archivedFilterChip.label)"
+        )
+        XCTAssertTrue(
+            app.staticTexts["Belum ada produk"].waitForExistence(timeout: 5),
+            "D06 daftar Aktif kosong tidak menampilkan 'Belum ada produk' saat semua produk diarsipkan"
+        )
+
+        tapButton("products-filter-archived", "D06 chip filter Arsip gagal diketuk")
+        XCTAssertTrue(
+            app.buttons.matching(identifier: "products-filter-archived").firstMatch.isSelected,
+            "D06 chip filter Arsip tidak bertanda isSelected setelah diketuk"
+        )
+        let archivedRow = waitFor("product-row-Mi Goreng", "D06 baris Mi Goreng tidak muncul pada filter Arsip")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                let label = self.voiceOverLabel(of: archivedRow)
+                return label.contains("diarsipkan") && label.contains("stok 28 bungkus")
+            },
+            "D06 label baris Mi Goreng pada filter Arsip tidak memuat 'diarsipkan' dan 'stok 28 bungkus': \(voiceOverLabel(of: archivedRow))"
+        )
+        archivedRow.tap()
+
+        _ = waitFor("product-detail-name", "D08 detail Mi Goreng tidak terbuka dari filter Arsip")
+        let archivedBanner = app.staticTexts["Produk ini sedang diarsipkan dan tidak muncul di kasir."]
+        XCTAssertTrue(
+            archivedBanner.waitForExistence(timeout: 10),
+            "D08 banner produk diarsipkan tidak muncul"
+        )
+        XCTAssertTrue(app.staticTexts["Diarsipkan"].exists, "D08 badge Diarsipkan di kartu hero tidak tampil")
+        XCTAssertFalse(
+            element("product-detail-edit").exists,
+            "D08 tombol Edit seharusnya tersembunyi saat produk sedang diarsipkan"
+        )
+        XCTAssertFalse(
+            element("product-add-unit").exists,
+            "D08 tombol Satuan lain seharusnya tersembunyi saat produk sedang diarsipkan"
+        )
+
+        let restoreButton = waitForButton("product-detail-restore", "D08 tombol Pulihkan produk tidak muncul")
+        scrollToTap(restoreButton, "D08 tombol Pulihkan produk belum hittable di atas tab bar")
+
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: archivedBanner)], timeout: 10),
+            .completed,
+            "D08 banner arsip masih tampil setelah Pulihkan produk diketuk"
+        )
+        let backFromRestored = waitForButton("product-detail-back", "D08 tombol Kembali tidak muncul pascapemulihan")
+        scrollDownToTap(backFromRestored, "D08 tombol Kembali ke Produk belum hittable pascapemulihan")
+
+        // Kembali ke D06 yang masih di filter Arsip -> membuktikan state kosong filter Arsip ("Belum ada produk diarsipkan").
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Arsip (0)"), object: archivedFilterChip)],
+                timeout: 10
+            ),
+            .completed,
+            "D06 hitungan chip Arsip tidak kembali menjadi 0 setelah produk dipulihkan: \(archivedFilterChip.label)"
+        )
+        XCTAssertTrue(
+            app.staticTexts["Belum ada produk diarsipkan"].waitForExistence(timeout: 10),
+            "D06 state kosong filter Arsip ('Belum ada produk diarsipkan') tidak muncul"
+        )
+        tapButton("products-filter-active", "D06 chip filter Aktif gagal diketuk")
+        XCTAssertTrue(
+            app.buttons.matching(identifier: "products-filter-active").firstMatch.isSelected,
+            "D06 chip filter Aktif tidak bertanda isSelected"
+        )
+        _ = waitFor("product-row-Mi Goreng", "D06 baris Mi Goreng tidak kembali ke filter Aktif")
+
+        // BLOK 1B · D06 pencarian barcode berawalan nol & hasil pencarian kosong.
+        let catalogSearch = waitFor("products-search", "D06 kolom cari produk tidak muncul")
+        catalogSearch.tap()
+        catalogSearch.typeText(leadingZeroBarcode + "\n")
+        dismissKeyboardIfPresent()
+        // The catalog reloads typing in ~200 ms; without a settle the
+        // pre-search row is still on screen and would prove nothing.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        let barcodeMatchedRow = waitFor(
+            "product-row-Mi Goreng",
+            "D06 pencarian kode barcode berawalan nol tidak menemukan Mi Goreng"
+        )
+        XCTAssertTrue(
+            voiceOverLabel(of: barcodeMatchedRow).contains("stok 28 bungkus"),
+            "D06 hasil cari barcode tidak memuat saldo Mi Goreng 28 bungkus: \(voiceOverLabel(of: barcodeMatchedRow))"
+        )
+
+        tapLabelButton("Hapus pencarian", "D06 tombol Hapus pencarian tidak muncul setelah cari barcode")
+        catalogSearch.tap()
+        catalogSearch.typeText(unmatchedQuery + "\n")
+        dismissKeyboardIfPresent()
+        XCTAssertTrue(
+            app.staticTexts["Produk tidak ditemukan"].waitForExistence(timeout: 10),
+            "D06 judul state pencarian kosong ('Produk tidak ditemukan') tidak muncul"
+        )
+        XCTAssertTrue(
+            app.staticTexts["Coba kata kunci lain, atau periksa ejaan nama dan barcode."].exists,
+            "D06 pesan bantu pencarian kosong tidak muncul"
+        )
+        XCTAssertFalse(
+            element("product-row-Mi Goreng").exists,
+            "D06 baris Mi Goreng masih tampil saat query pencarian tidak cocok"
+        )
+        XCTAssertFalse(
+            element("products-add-empty").exists,
+            "D06 CTA Tambah produk kosong tidak boleh tampil saat pencarian sedang aktif"
+        )
+
+        tapLabelButton("Hapus pencarian", "D06 tombol Hapus pencarian tidak muncul pada state hasil kosong")
+        let restoredCatalogRow = waitFor(
+            "product-row-Mi Goreng",
+            "D06 baris Mi Goreng tidak kembali setelah pencarian dihapus"
+        )
+        restoredCatalogRow.tap()
+
+        // BLOK 3B & BLOK 4 · D08 -> D09 tambah satuan, validasi faktor tak sah (0 & 1),
+        // penolakan duplikat nama satuan & barcode, lalu Edit Satuan -> preview '1 Dus = 40 bungkus'.
+        _ = waitFor("product-detail-name", "D08 detail Mi Goreng tidak terbuka untuk uji satuan")
+        XCTAssertTrue(
+            app.staticTexts["Dasar"].waitForExistence(timeout: 10),
+            "D08 daftar satuan belum siap sebelum membuka D09"
+        )
+        scrollToTap(
+            waitForButton("product-add-unit", "D08 tombol Satuan lain tidak muncul"),
+            "D08 tombol Satuan lain belum hittable di atas tab bar"
+        )
+        XCTAssertTrue(
+            app.staticTexts["Satuan Tambahan"].waitForExistence(timeout: 10),
+            "D09 judul Satuan Tambahan tidak muncul dari D08"
+        )
+
+        let unitLabelField = waitFor("unit-label", "D09 kolom nama satuan tidak muncul")
+        unitLabelField.tap()
+        unitLabelField.typeText("Dus")
+
+        let unitFactorField = waitFor("unit-factor", "D09 kolom isi per satuan tidak muncul")
+        unitFactorField.tap()
+        unitFactorField.typeText("0")
+        tapButton("unit-done", "D09 pil Selesai tidak muncul saat isi faktor 0")
+
+        let unitPreview = waitFor("unit-preview", "D09 pratinjau konversi satuan tidak muncul")
+        XCTAssertEqual(
+            unitPreview.label,
+            "1 Dus = ? bungkus",
+            "D09 pratinjau faktor 0 seharusnya '1 Dus = ? bungkus': \(unitPreview.label)"
+        )
+        tapButton("unit-save", "D09 tombol Simpan satuan tidak muncul pada uji faktor 0")
+        XCTAssertTrue(
+            app.staticTexts["Faktor satuan harus lebih dari nol."].waitForExistence(timeout: 5),
+            "D09 pesan penolakan faktor <= 0 tidak muncul"
+        )
+
+        replaceText(in: unitFactorField, with: "1")
+        tapButton("unit-done", "D09 pil Selesai tidak muncul saat isi faktor 1")
+        tapButton("unit-save", "D09 tombol Simpan satuan tidak muncul pada uji faktor 1")
+        XCTAssertTrue(
+            app.staticTexts["Faktor 1 sama dengan satuan dasar. Isi jumlah satuan dasar per satu satuan ini."]
+                .waitForExistence(timeout: 5),
+            "D09 pesan penolakan faktor == 1 (sama dengan satuan dasar) tidak muncul"
+        )
+
+        // Simpan awal Dus = 36 bungkus (Rp132.000) agar jalur Edit Satuan mengubah 36 -> 40 secara nyata.
+        replaceText(in: unitFactorField, with: "36")
+        // Tutup keyboard dulu: kolom harga ada di bawah kolom faktor dan
+        // tertutup keyboard kalau tetap fokus.
+        tapButton("unit-done", "D09 pil Selesai tidak muncul setelah isi faktor 36")
+        let unitPriceField = waitFor("unit-price", "D09 kolom harga satuan tidak muncul")
+        revealAndTap(unitPriceField, "D09 kolom harga satuan tidak bisa diketuk")
+        unitPriceField.typeText("132000")
+        tapButton("unit-done", "D09 pil Selesai tidak muncul saat isi faktor 36 dan harga")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "1 Dus = 36 bungkus"), object: unitPreview)],
+                timeout: 5
+            ),
+            .completed,
+            "D09 pratinjau konversi 36 tidak cocok: \(unitPreview.label)"
+        )
+        tapButton("unit-save", "D09 tombol Simpan satuan tidak muncul saat menyimpan Dus = 36")
+
+        XCTAssertTrue(
+            app.staticTexts["1 Dus = 36 bungkus"].waitForExistence(timeout: 10),
+            "D08 badge konversi '1 Dus = 36 bungkus' tidak muncul setelah simpan satuan"
+        )
+
+        // Uji penolakan duplikat label satuan ('Dus') dan duplikat barcode ('0089988662014') di D09.
+        scrollToTap(
+            waitForButton("product-add-unit", "D08 tombol Satuan lain tidak muncul untuk uji duplikat"),
+            "D08 tombol Satuan lain belum hittable untuk uji duplikat"
+        )
+        let dupLabelField = waitFor("unit-label", "D09 kolom nama satuan tidak muncul pada uji duplikat")
+        dupLabelField.tap()
+        dupLabelField.typeText("Dus")
+        let dupFactorField = waitFor("unit-factor", "D09 kolom faktor tidak muncul pada uji duplikat")
+        dupFactorField.tap()
+        dupFactorField.typeText("40")
+        tapButton("unit-done", "D09 pil Selesai tidak muncul pada uji duplikat Dus")
+        let dupPreview = waitFor("unit-preview", "D09 pratinjau konversi tidak muncul pada uji duplikat")
+        XCTAssertEqual(
+            dupPreview.label,
+            "1 Dus = 40 bungkus",
+            "D09 pratinjau '1 Dus = 40 bungkus' tidak cocok: \(dupPreview.label)"
+        )
+        tapButton("unit-save", "D09 tombol Simpan satuan tidak muncul pada uji duplikat nama")
+        XCTAssertTrue(
+            app.staticTexts["Satuan Dus sudah ada di produk ini."].waitForExistence(timeout: 10),
+            "D09 pesan penolakan nama satuan duplikat ('Satuan Dus sudah ada di produk ini.') tidak muncul"
+        )
+
+        replaceText(in: dupLabelField, with: "Pak")
+        tapButton("unit-done", "D09 pil Selesai tidak muncul setelah ubah nama ke Pak")
+        let dupBarcodeField = waitFor("unit-barcode", "D09 kolom barcode satuan tidak muncul")
+        revealAndTap(dupBarcodeField, "D09 kolom barcode satuan tidak bisa diketuk")
+        dupBarcodeField.typeText(leadingZeroBarcode)
+        tapButton("unit-done", "D09 pil Selesai tidak muncul setelah isi barcode satuan duplikat")
+        tapButton("unit-save", "D09 tombol Simpan satuan tidak muncul pada uji duplikat barcode")
+        XCTAssertTrue(
+            app.staticTexts["Barcode \(leadingZeroBarcode) sudah dipakai produk aktif lain."]
+                .waitForExistence(timeout: 10),
+            "D09 pesan penolakan barcode satuan duplikat tidak muncul"
+        )
+        tapLabelButton("Kembali ke Detail Produk", "D09 tombol kembali ke D08 tidak muncul")
+
+        // Buka D09 mode Edit Satuan dari menu 'Aksi satuan' pada baris Dus di D08, ubah faktor 36 -> 40.
+        _ = waitFor("product-detail-name", "D08 tidak kembali setelah menutup form duplikat D09")
+        let unitActionMenu = app.buttons["Aksi satuan"]
+        XCTAssertTrue(unitActionMenu.waitForExistence(timeout: 10), "D08 menu Aksi satuan pada baris Dus tidak muncul")
+        scrollToTap(unitActionMenu, "D08 tombol menu Aksi satuan belum hittable di atas tab bar")
+        tapLabelButton("Edit satuan", "D08 aksi menu Edit satuan tidak muncul")
+
+        XCTAssertTrue(
+            app.staticTexts["Edit Satuan"].waitForExistence(timeout: 10),
+            "D09 judul mode Edit Satuan tidak muncul"
+        )
+        let editUnitLabel = waitFor("unit-label", "D09 Edit kolom nama satuan tidak muncul")
+        XCTAssertEqual(editUnitLabel.value as? String, "Dus", "D09 Edit prefill nama satuan bukan Dus")
+        let editUnitFactor = waitFor("unit-factor", "D09 Edit kolom faktor tidak muncul")
+        XCTAssertEqual(editUnitFactor.value as? String, "36", "D09 Edit prefill faktor satuan bukan 36")
+        let editUnitPrice = waitFor("unit-price", "D09 Edit kolom harga tidak muncul")
+        XCTAssertEqual(editUnitPrice.value as? String, "132.000", "D09 Edit prefill harga satuan bukan 132.000")
+
+        replaceText(in: editUnitFactor, with: "40")
+        tapButton("unit-done", "D09 Edit pil Selesai tidak muncul setelah ubah faktor ke 40")
+        let editedPreview = waitFor("unit-preview", "D09 Edit pratinjau konversi tidak muncul")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "1 Dus = 40 bungkus"), object: editedPreview)],
+                timeout: 5
+            ),
+            .completed,
+            "D09 Edit pratinjau bukan '1 Dus = 40 bungkus': \(editedPreview.label)"
+        )
+        tapButton("unit-save", "D09 Edit tombol Simpan satuan tidak muncul")
+
+        // BLOK 5 · D10 simpan 1 Dus (40 bungkus) dari saldo 28 ke 68 bungkus & verifikasi riwayat +40.
+        let receiveStockButton = waitForButton("product-receive-stock", "D08 tombol Tambah stok tidak muncul setelah Edit Satuan")
+        scrollDownToTap(receiveStockButton, "D08 tombol Tambah stok belum hittable setelah scroll kembali ke atas")
+
+        let dusUnitPill = waitForButton("stock-receipt-unit-Dus", "D10 pil satuan masuk Dus tidak muncul")
+        XCTAssertEqual(
+            dusUnitPill.label,
+            "Dus (40 bungkus)",
+            "D10 label pil satuan alternatif bukan 'Dus (40 bungkus)': \(dusUnitPill.label)"
+        )
+        tapButton("stock-receipt-unit-Dus", "D10 pil satuan masuk Dus gagal diketuk")
+        XCTAssertTrue(
+            app.buttons.matching(identifier: "stock-receipt-unit-Dus").firstMatch.isSelected,
+            "D10 pil satuan Dus tidak bertanda isSelected setelah dipilih"
+        )
+        XCTAssertTrue(
+            app.staticTexts["Jumlah bulat Dus"].exists,
+            "D10 petunjuk jumlah bulat satuan alternatif tidak tampil saat Dus dipilih"
+        )
+
+        let caseQtyField = waitFor("stock-receipt-quantity", "D10 kolom jumlah masuk tidak muncul untuk 1 Dus")
+        caseQtyField.tap()
+        caseQtyField.typeText("1")
+        tapButton("stock-receipt-done", "D10 pil Selesai tidak muncul setelah ketik 1 Dus")
+
+        let casePreview = waitFor("stock-receipt-preview", "D10 pratinjau konversi 1 Dus tidak muncul")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "28 + 40 = 68 bungkus"), object: casePreview)],
+                timeout: 5
+            ),
+            .completed,
+            "D10 pratinjau konversi 1 Dus dari saldo 28 bukan '28 + 40 = 68 bungkus': \(casePreview.label)"
+        )
+        tapButton("stock-receipt-save", "D10 tombol Simpan stok masuk 1 Dus tidak muncul")
+
+        _ = waitFor("product-detail-name", "D08 tidak kembali setelah simpan 1 Dus")
+        let finalDetailBalance = waitFor("product-detail-balance", "D08 saldo akhir tidak muncul setelah simpan 1 Dus")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "68 bungkus"), object: finalDetailBalance)],
+                timeout: 10
+            ),
+            .completed,
+            "D08 saldo akhir Mi Goreng setelah terima 1 Dus bukan 68 bungkus: \(finalDetailBalance.label)"
+        )
+        XCTAssertTrue(
+            app.staticTexts["1 Dus = 40 bungkus"].exists,
+            "D08 badge konversi '1 Dus = 40 bungkus' hilang setelah penerimaan stok"
+        )
+        let caseMovementRow = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                "Stok masuk",
+                "+40",
+                "Saldo 68 bungkus"
+            )
+        ).firstMatch
+        XCTAssertTrue(
+            caseMovementRow.waitForExistence(timeout: 10),
+            "D08 riwayat mutasi stok masuk 1 Dus (+40, Saldo 68 bungkus) tidak muncul"
+        )
+
+        tapButton("product-detail-back", "D08 tombol Kembali ke Produk tidak muncul setelah terima 1 Dus")
+        let updatedMiGorengRow = waitFor("product-row-Mi Goreng", "D06 baris Mi Goreng tidak muncul setelah kembali dari D08")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                let label = self.voiceOverLabel(of: updatedMiGorengRow)
+                return label.contains("stok 68 bungkus") && label.contains("1 Dus = 40")
+            },
+            "D06 baris Mi Goreng tidak memperbarui saldo 68 bungkus + ringkasan satuan '1 Dus = 40': \(voiceOverLabel(of: updatedMiGorengRow))"
+        )
+    }
+
     // MARK: - Helpers
 
     private func waitUntil(
@@ -824,6 +1319,130 @@ final class LumaRetailE2ETests: XCTestCase {
                 "D14 keyboard belum turun setelah pencarian ditutup"
             )
         }
+    }
+
+    private func dismissKeyboardIfPresent() {
+        dismissKeyboard()
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            let keyboardHidden = NSPredicate(format: "exists == false OR isHittable == false")
+            _ = XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: keyboardHidden, object: keyboard)],
+                timeout: 5
+            )
+        }
+    }
+
+    private func replaceText(in field: XCUIElement, with text: String, deleteCount: Int = 8) {
+        revealAndTap(field, "Kolom teks tidak bisa diketuk untuk diganti")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: deleteCount))
+        field.typeText(text)
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: field)],
+                timeout: 5
+            ),
+            .completed,
+            "Nilai kolom teks tidak terisi '\(text)': \(String(describing: field.value))"
+        )
+    }
+
+    private func tapLabelButton(_ label: String, _ message: String, timeout: TimeInterval = 10) {
+        let target = app.buttons[label]
+        XCTAssertTrue(target.waitForExistence(timeout: timeout), message)
+        let hittable = NSPredicate(format: "isHittable == true")
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: target)], timeout: 10),
+            .completed,
+            "\(message) (belum hittable: \(target.frame))"
+        )
+        target.tap()
+    }
+
+    /// The scroll view of the screen or sheet that is actually in front. A
+    /// `NavigationStack` keeps the previous screen in the tree, and a sheet
+    /// keeps the screen below it, so `app.scrollViews.firstMatch` can belong to
+    /// the wrong layer: prefer a hittable scroll view whose frame holds the
+    /// target, then any hittable one, then the app itself.
+    private func scrollContainer(toward target: XCUIElement) -> XCUIElement? {
+        let hittable = app.scrollViews.matching(NSPredicate(format: "isHittable == true"))
+        let candidates = hittable.allElementsBoundByIndex
+        if let holding = candidates.first(where: { $0.frame.intersects(target.frame) }) {
+            return holding
+        }
+        return candidates.first
+    }
+
+    private func swipeUpToward(_ target: XCUIElement) {
+        if let container = scrollContainer(toward: target) {
+            container.swipeUp()
+        } else {
+            app.swipeUp()
+        }
+    }
+
+    private func swipeDownToward(_ target: XCUIElement) {
+        if let container = scrollContainer(toward: target) {
+            container.swipeDown()
+        } else {
+            app.swipeDown()
+        }
+    }
+
+    /// Taps a field or control inside a form: waits for it to exist, then
+    /// scrolls the front-most layer until it is hittable (a keyboard, a sheet
+    /// edge, or the floating tab bar can otherwise swallow the tap).
+    private func revealAndTap(_ target: XCUIElement, _ message: String, maxSwipes: Int = 4) {
+        XCTAssertTrue(target.waitForExistence(timeout: 10), message)
+        let hittable = NSPredicate(format: "isHittable == true")
+        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: target)], timeout: 2) != .completed {
+            for _ in 0..<maxSwipes {
+                swipeUpToward(target)
+                if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: target)], timeout: 1) == .completed {
+                    break
+                }
+            }
+        }
+        XCTAssertTrue(target.isHittable, "\(message): frame=\(target.frame)")
+        target.tap()
+    }
+
+    private func isClearOfFloatingTabBar(_ target: XCUIElement) -> Bool {
+        guard target.exists, target.isHittable else { return false }
+        let tabScan = app.buttons.matching(identifier: "tab-scan").firstMatch
+        if tabScan.exists, tabScan.isHittable, tabScan.frame.minY > 0 {
+            let midY = target.frame.minY + (target.frame.height / 2.0)
+            return midY < tabScan.frame.minY
+        }
+        return true
+    }
+
+    private func scrollToTap(_ target: XCUIElement, _ message: String, maxSwipes: Int = 4) {
+        XCTAssertTrue(target.waitForExistence(timeout: 10), message)
+        var attempts = 0
+        while !isClearOfFloatingTabBar(target), attempts < maxSwipes {
+            swipeUpToward(target)
+            attempts += 1
+        }
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { self.isClearOfFloatingTabBar(target) },
+            "\(message): frame=\(target.frame)"
+        )
+        target.tap()
+    }
+
+    private func scrollDownToTap(_ target: XCUIElement, _ message: String, maxSwipes: Int = 4) {
+        XCTAssertTrue(target.waitForExistence(timeout: 10), message)
+        var attempts = 0
+        while !isClearOfFloatingTabBar(target), attempts < maxSwipes {
+            swipeDownToward(target)
+            attempts += 1
+        }
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { self.isClearOfFloatingTabBar(target) },
+            "\(message): frame=\(target.frame)"
+        )
+        target.tap()
     }
 
     /// The simulator's camera permission sheet belongs to SpringBoard, not to
