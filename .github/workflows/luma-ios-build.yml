@@ -204,6 +204,8 @@ jobs:
                   if not source.exists():
                       continue
                   base = pathlib.Path(raw_name).name
+                  if base.lower().startswith("b2state-"):
+                      continue
                   stem = base[:-4] if base.lower().endswith(".png") else base
                   if not stem:
                       stem = pathlib.Path(exported).stem
