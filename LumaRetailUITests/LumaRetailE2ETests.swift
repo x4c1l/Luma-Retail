@@ -766,9 +766,18 @@ final class LumaRetailE2ETests: XCTestCase {
 
         let detailsToggle = waitForButton("product-form-details-toggle", "D07 Edit toggle Detail lainnya tidak muncul")
         scrollToTap(detailsToggle, "D07 Edit toggle Detail lainnya belum hittable")
+        let emptyUnitsNote = app.staticTexts["Belum ada satuan lain. Produk dijual dalam bungkus."]
         XCTAssertTrue(
-            app.staticTexts["Belum ada satuan lain. Produk dijual dalam bungkus."].waitForExistence(timeout: 5),
+            emptyUnitsNote.waitForExistence(timeout: 5),
             "D07 Edit ekspansi Detail lainnya tidak menampilkan seksi Satuan lain"
+        )
+        let saveFooterButton = waitForButton("product-form-save", "D07 Edit tombol Simpan produk tidak muncul")
+        scrollSheetUntilBothVisible(
+            primary: emptyUnitsNote,
+            secondaryField: editBarcode,
+            expectedFieldValue: leadingZeroBarcode,
+            bottomObstruction: saveFooterButton,
+            "D07 Edit gagal menampilkan teks Satuan lain kosong dan barcode 0089988662014 bersamaan di viewport"
         )
         captureState("02-d07-edit-leading-zero")
         tapButton("product-form-save", "D07 Edit tombol Simpan produk tidak muncul setelah keyboard ditutup")
@@ -1211,7 +1220,14 @@ final class LumaRetailE2ETests: XCTestCase {
         )
         captureState("16-d08-after-case-receipt")
 
-        tapButton("product-detail-back", "D08 tombol Kembali ke Produk tidak muncul setelah terima 1 Dus")
+        let finalBackButton = waitForButton(
+            "product-detail-back",
+            "D08 tombol Kembali ke Produk tidak muncul setelah terima 1 Dus"
+        )
+        scrollDownToTap(
+            finalBackButton,
+            "D08 tombol Kembali ke Produk belum kembali ke viewport setelah terima 1 Dus"
+        )
         let updatedMiGorengRow = waitFor("product-row-Mi Goreng", "D06 baris Mi Goreng tidak muncul setelah kembali dari D08")
         XCTAssertTrue(
             waitUntil(timeout: 10) {
@@ -1447,6 +1463,82 @@ final class LumaRetailE2ETests: XCTestCase {
             return holding
         }
         return candidates.first
+    }
+
+    /// The frontmost vertical scroll view. A sheet keeps the screen below it in
+    /// the element tree, so with both layers hittable the later match is the
+    /// one that owns the gesture and the earlier one would swallow the swipe.
+    private func frontmostScrollContainer(toward target: XCUIElement) -> XCUIElement? {
+        let vertical = app.scrollViews.matching(NSPredicate(format: "isHittable == true"))
+            .allElementsBoundByIndex
+            .filter { $0.frame.height > 120 }
+        if let holding = vertical.last(where: { $0.frame.intersects(target.frame) }) {
+            return holding
+        }
+        return vertical.last
+    }
+
+    /// Checks sensible on-screen visibility for a static or interactive element
+    /// against the active scroll viewport (clipped above any sticky footer CTA),
+    /// rather than relying on `.exists` (which stays true off-screen in a `VStack`).
+    private func isVisibleInViewport(
+        _ element: XCUIElement,
+        within container: XCUIElement?,
+        bottomObstruction: XCUIElement?
+    ) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        guard frame.width > 0, frame.height > 0 else { return false }
+        let viewport = container?.frame ?? app.frame
+        guard viewport.width > 0, viewport.height > 0 else { return false }
+        var visibleMaxY = viewport.maxY
+        if let obstruction = bottomObstruction,
+           obstruction.exists,
+           obstruction.frame.minY > viewport.minY {
+            visibleMaxY = min(visibleMaxY, obstruction.frame.minY)
+        }
+        return frame.minX >= viewport.minX
+            && frame.maxX <= viewport.maxX
+            && frame.minY >= viewport.minY
+            && frame.maxY <= visibleMaxY
+    }
+
+    /// Scrolls the frontmost sheet scroll view with a bounded swipe count until
+    /// both `primary` (e.g. static empty-units text) and `secondaryField` (e.g.
+    /// leading-zero barcode field) sit completely inside the visible viewport at
+    /// the same time.
+    private func scrollSheetUntilBothVisible(
+        primary: XCUIElement,
+        secondaryField: XCUIElement,
+        expectedFieldValue: String,
+        bottomObstruction: XCUIElement,
+        _ message: String,
+        maxSwipes: Int = 3
+    ) {
+        let bothVisible: () -> Bool = {
+            let container = self.frontmostScrollContainer(toward: secondaryField)
+            return self.isVisibleInViewport(primary, within: container, bottomObstruction: bottomObstruction)
+                && self.isVisibleInViewport(secondaryField, within: container, bottomObstruction: bottomObstruction)
+                && secondaryField.isHittable
+                && (secondaryField.value as? String) == expectedFieldValue
+        }
+
+        var swipes = 0
+        while !bothVisible(), swipes < maxSwipes {
+            if let container = frontmostScrollContainer(toward: secondaryField) {
+                container.swipeUp()
+            } else {
+                app.swipeUp()
+            }
+            swipes += 1
+            _ = waitUntil(timeout: 1.5) { bothVisible() }
+        }
+
+        let containerFrame = frontmostScrollContainer(toward: secondaryField)?.frame ?? app.frame
+        XCTAssertTrue(
+            waitUntil(timeout: 3) { bothVisible() },
+            "\(message): primaryFrame=\(primary.frame), fieldFrame=\(secondaryField.frame), fieldHittable=\(secondaryField.isHittable), fieldValue=\(String(describing: secondaryField.value)), viewport=\(containerFrame), footer=\(bottomObstruction.frame)"
+        )
     }
 
     private func swipeUpToward(_ target: XCUIElement) {
