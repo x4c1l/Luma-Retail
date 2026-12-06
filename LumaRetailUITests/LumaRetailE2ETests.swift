@@ -230,22 +230,8 @@ final class LumaRetailE2ETests: XCTestCase {
         tap("cart-add-Kopi", "D14 tombol Tambah untuk Kopi tidak muncul")
         waitFor("cart-total", "D14 total keranjang tidak muncul")
         capture("08-keranjang")
-        // While the search field is focused iOS 26 keeps the leading Tutup and
-        // drops the trailing Diskon from the navigation bar, so the toolbar
-        // cannot be used from here (run 46667413956 stopped exactly there).
-        // Empty the query, submit it to put the keyboard away, then close and
-        // reopen the cart. The line lives in the model, so the reopened D14
-        // shows it again with the whole toolbar.
-        search.tap()
-        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
-        search.typeText("\n")
-        tapToolbar("cart-close", label: "Tutup", "D14 tombol Tutup keranjang tidak muncul")
-        let quickSale = waitFor(
-            "sales-quick-sale",
-            "D20 tombol Jual Cepat tidak kembali setelah keranjang ditutup"
-        )
-        quickSale.tap()
-        waitFor("cart-total", "D14 total keranjang hilang setelah keranjang dibuka ulang")
+        dismissCartSearch(search)
+        waitFor("cart-total", "D14 total keranjang hilang setelah pencarian ditutup")
         XCTAssertNotEqual(
             app.searchFields.firstMatch.value as? String,
             "Kopi",
@@ -253,12 +239,7 @@ final class LumaRetailE2ETests: XCTestCase {
         )
 
         // 9 · D15. Diskon nominal Rp1.000.
-        tapToolbar(
-            "cart-discount-open",
-            label: "Diskon",
-            "D14 tombol Diskon tidak muncul",
-            opening: "discount-kind"
-        )
+        tapButton("cart-discount-open", "D14 tombol Diskon tidak muncul")
         let kind = waitFor("discount-kind", "D15 pilihan jenis diskon tidak muncul")
         let rupiah = kind.buttons["Rp"]
         XCTAssertTrue(rupiah.waitForExistence(timeout: 10), "D15 pilihan Rp tidak muncul")
@@ -272,7 +253,7 @@ final class LumaRetailE2ETests: XCTestCase {
         tap("discount-save", "D15 tombol Simpan tidak muncul")
 
         // 10 · D16. Tunai, metode bawaan.
-        tap("cart-pay", "D14 tombol Lanjut bayar tidak muncul")
+        tapButton("cart-pay", "D14 tombol Lanjut bayar tidak muncul")
         waitFor("payment-total", "D16 total dibayar tidak muncul")
         capture("10-pembayaran")
         tap("payment-save", "D16 tombol Simpan penjualan tunai tidak muncul")
@@ -608,15 +589,10 @@ final class LumaRetailE2ETests: XCTestCase {
         dismissKeyboard()
         tap("cart-add-Roti", "D14 tombol Tambah untuk Roti tidak muncul")
         _ = waitFor("cart-total", "D14 total keranjang tidak muncul")
-        search.tap()
-        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8))
-        search.typeText("\n")
-        tapToolbar("cart-close", label: "Tutup", "D14 tombol Tutup keranjang tidak muncul")
-        let quickSale = waitFor("sales-quick-sale", "D20 tombol Jual Cepat tidak kembali")
-        quickSale.tap()
-        _ = waitFor("cart-total", "D14 total keranjang hilang setelah dibuka ulang")
+        dismissCartSearch(search)
+        _ = waitFor("cart-total", "D14 total keranjang hilang setelah pencarian ditutup")
 
-        tap("cart-pay", "D14 tombol Lanjut bayar tidak muncul")
+        tapButton("cart-pay", "D14 tombol Lanjut bayar tidak muncul")
         _ = waitFor("payment-total", "D16 total dibayar tidak muncul")
         tap("payment-save", "D16 tombol Simpan penjualan tunai tidak muncul")
         _ = waitFor("payment-reference", "D16 penjualan tidak tersimpan")
@@ -756,9 +732,10 @@ final class LumaRetailE2ETests: XCTestCase {
         return target
     }
 
-    /// Taps a fixed-chrome `Button` (such as a floating capsule tab button or
-    /// unique toolbar button) strictly by accessibility identifier, waiting for
-    /// transition animations to settle without swiping the underlying scroll view.
+    /// Taps a fixed-chrome `Button` (such as a floating capsule tab button,
+    /// bottom `safeAreaInset` CTA, or unique toolbar button) strictly by
+    /// accessibility identifier, waiting for transition animations to settle
+    /// without swiping the underlying scroll view.
     private func tapButton(
         _ identifier: String,
         _ message: String,
@@ -767,7 +744,11 @@ final class LumaRetailE2ETests: XCTestCase {
         let target = waitForButton(identifier, message, timeout: timeout)
         let hittable = NSPredicate(format: "isHittable == true")
         let expectation = XCTNSPredicateExpectation(predicate: hittable, object: target)
-        _ = XCTWaiter.wait(for: [expectation], timeout: 10)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [expectation], timeout: 10),
+            .completed,
+            "\(message) (belum hittable: \(target.frame))"
+        )
         target.tap()
     }
 
@@ -781,29 +762,68 @@ final class LumaRetailE2ETests: XCTestCase {
         tapButton(identifier, message, timeout: timeout)
     }
 
-    /// Toolbar buttons lose their accessibility identifier while the search
-    /// field is active, and the element that still carries the identifier can
-    /// sit outside the screen: run 46700158153 tapped `cart-discount-open` at
-    /// {-1, -1} and the sheet never opened, while a tap on the visible `Tutup`
-    /// label worked. So try the label the bar shows first, then the identifier,
-    /// and when the caller names what the tap must reveal, require it.
-    private func tapToolbar(
-        _ identifier: String,
-        label: String,
-        _ message: String,
-        opening expected: String? = nil,
-        timeout: TimeInterval = 15
-    ) {
-        for candidate in [app.navigationBars.buttons[label], element(identifier)] {
-            guard candidate.waitForExistence(timeout: timeout) else { continue }
-            guard candidate.frame.width > 0, candidate.frame.height > 0 else { continue }
-            candidate.tap()
-            if let expected {
-                guard element(expected).waitForExistence(timeout: 10) else { continue }
-            }
-            return
+    /// Exits `.searchable` presentation on D14 without closing the cart sheet.
+    ///
+    /// While `.searchable` is focused on iOS 26 (`id_ID`), submitting `\n` keeps
+    /// search presentation active and hides the `Keranjang` navigation bar, while
+    /// UIKit's trailing circular `[X]` search-dismiss button in `navigationBars`
+    /// carries the label `"Tutup"`. Tapping that button exits search, lowers the
+    /// keyboard, and restores `cart-close`, `cart-discount-open`, and `cart-pay`
+    /// directly on the open cart sheet—avoiding an occluded background tap on
+    /// `sales-quick-sale` at `(364, 84)`, which hit `Kosongkan keranjang` and
+    /// opened the confirmation popover in run 47633106483.
+    private func dismissCartSearch(_ search: XCUIElement) {
+        search.tap()
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
+        search.typeText("\n")
+
+        let hittable = NSPredicate(format: "isHittable == true")
+        let discountButton = app.buttons.matching(identifier: "cart-discount-open").firstMatch
+        if !(discountButton.exists && discountButton.isHittable) {
+            let searchClose = app.navigationBars.buttons.matching(
+                NSPredicate(format: "label IN %@", ["Tutup", "Batal", "Cancel"])
+            ).firstMatch
+            XCTAssertTrue(
+                searchClose.waitForExistence(timeout: 15),
+                "D14 tombol tutup pencarian tidak muncul"
+            )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: searchClose)], timeout: 5),
+                .completed,
+                "D14 tombol tutup pencarian belum hittable"
+            )
+            searchClose.tap()
         }
-        XCTFail(message)
+
+        let restoredClose = waitForButton(
+            "cart-close",
+            "D14 tombol Tutup keranjang tidak kembali setelah pencarian ditutup",
+            timeout: 15
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: restoredClose)], timeout: 10),
+            .completed,
+            "D14 tombol Tutup keranjang belum hittable setelah pencarian ditutup"
+        )
+        let restoredDiscount = waitForButton(
+            "cart-discount-open",
+            "D14 tombol Diskon tidak kembali setelah pencarian ditutup",
+            timeout: 15
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: restoredDiscount)], timeout: 10),
+            .completed,
+            "D14 tombol Diskon belum hittable setelah pencarian ditutup"
+        )
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            let keyboardHidden = NSPredicate(format: "exists == false OR isHittable == false")
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: keyboardHidden, object: keyboard)], timeout: 10),
+                .completed,
+                "D14 keyboard belum turun setelah pencarian ditutup"
+            )
+        }
     }
 
     /// The simulator's camera permission sheet belongs to SpringBoard, not to
