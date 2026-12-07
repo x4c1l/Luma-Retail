@@ -20,7 +20,7 @@ struct StockReceiptView: View {
     @State private var referenceText = ""
     @State private var lastCost: Money?
     @State private var isSaving = false
-    @State private var errorMessage: String?
+    @State private var banner = StockReceiptBannerState()
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
@@ -69,7 +69,7 @@ struct StockReceiptView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        if let errorMessage {
+                        if let errorMessage = banner.message {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: "exclamationmark.triangle")
                                     .foregroundStyle(LumaTheme.warning)
@@ -105,6 +105,20 @@ struct StockReceiptView: View {
             }
             .background(LumaTheme.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: quantityText) { _, newValue in
+                banner.clearEmptyQuantityIfValid(
+                    quantityText: newValue,
+                    selectedUnit: selectedUnit,
+                    baseIncrement: product.baseIncrement
+                )
+            }
+            .onChange(of: unitID) { _, newUnitID in
+                banner.clearEmptyQuantityIfValid(
+                    quantityText: quantityText,
+                    selectedUnit: units.first { $0.id == newUnitID },
+                    baseIncrement: product.baseIncrement
+                )
+            }
             .task {
                 if unitID == nil {
                     unitID = units.first?.id
@@ -493,21 +507,31 @@ struct StockReceiptView: View {
     private func save() {
         guard !isSaving else { return }
         guard let selectedUnit else {
-            errorMessage = "Pilih satuan dulu."
+            banner.setOther("Pilih satuan dulu.")
             return
         }
         let typed: Quantity
-        let cost: Int64?
         do {
             typed = try Quantity.parse(quantityText)
+        } catch {
+            let message = StoreErrorMessage.text(for: error, fallback: "Periksa isian.")
+            if quantityText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                banner.setEmptyQuantity(message)
+            } else {
+                banner.setOther(message)
+            }
+            return
+        }
+        let cost: Int64?
+        do {
             cost = try ProductFormat.parseOptionalRupiah(costText)
         } catch {
-            errorMessage = StoreErrorMessage.text(for: error, fallback: "Periksa isian.")
+            banner.setOther(StoreErrorMessage.text(for: error, fallback: "Periksa isian."))
             return
         }
 
         isSaving = true
-        errorMessage = nil
+        banner.clear()
         Task {
             do {
                 let movement = try await catalog.receiveStock(
@@ -523,12 +547,79 @@ struct StockReceiptView: View {
                 onPosted(movement)
                 dismiss()
             } catch {
-                errorMessage = StoreErrorMessage.text(
-                    for: error,
-                    fallback: "Penerimaan gagal disimpan. Coba lagi."
+                banner.setOther(
+                    StoreErrorMessage.text(
+                        for: error,
+                        fallback: "Penerimaan gagal disimpan. Coba lagi."
+                    )
                 )
             }
             isSaving = false
         }
+    }
+}
+
+/// Tracks D10 banner error origin so an empty-quantity warning clears as soon as
+/// the entered quantity becomes valid for the selected unit, while keeping the
+/// warning while quantity remains invalid and preserving unrelated failures.
+struct StockReceiptBannerState: Equatable {
+    private enum Kind: Equatable {
+        case emptyQuantity
+        case other
+    }
+
+    private(set) var message: String?
+    private var kind: Kind?
+
+    mutating func setEmptyQuantity(_ text: String) {
+        message = text
+        kind = .emptyQuantity
+    }
+
+    mutating func setOther(_ text: String) {
+        message = text
+        kind = .other
+    }
+
+    mutating func clear() {
+        message = nil
+        kind = nil
+    }
+
+    mutating func clearEmptyQuantityIfValid(
+        quantityText: String,
+        selectedUnit: ProductUnit?,
+        baseIncrement: Quantity
+    ) {
+        guard kind == .emptyQuantity else { return }
+        guard Self.isValidReceiptQuantity(
+            quantityText: quantityText,
+            selectedUnit: selectedUnit,
+            baseIncrement: baseIncrement
+        ) else {
+            return
+        }
+        clear()
+    }
+
+    static func isValidReceiptQuantity(
+        quantityText: String,
+        selectedUnit: ProductUnit?,
+        baseIncrement: Quantity
+    ) -> Bool {
+        guard let selectedUnit,
+              let typed = try? Quantity.parse(quantityText) else {
+            return false
+        }
+        let rule = UnitMath.Rule(
+            factorThousandths: selectedUnit.factor.thousandths,
+            isBase: selectedUnit.isBase,
+            baseIncrementThousandths: baseIncrement.thousandths
+        )
+        guard let base = try? UnitMath.validatedQuantity(typed.thousandths, rule: rule),
+              base <= Quantity.maximumMagnitude else {
+            return false
+        }
+        return true
     }
 }

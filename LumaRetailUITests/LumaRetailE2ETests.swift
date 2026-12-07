@@ -1173,16 +1173,34 @@ final class LumaRetailE2ETests: XCTestCase {
 
         // State invalid D10: simpan sebelum jumlah diisi harus ditolak dengan pesan wajib diisi.
         tapButton("stock-receipt-save", "D10 tombol Simpan stok masuk tidak muncul saat uji jumlah kosong")
+        let emptyQuantityBanner = app.staticTexts["Jumlah wajib diisi."]
         XCTAssertTrue(
-            app.staticTexts["Jumlah wajib diisi."].waitForExistence(timeout: 5),
+            emptyQuantityBanner.waitForExistence(timeout: 5),
             "D10 pesan penolakan jumlah masuk kosong ('Jumlah wajib diisi.') tidak muncul"
         )
         captureState("14-d10-invalid-empty-quantity")
 
+        // Selama jumlah masuk masih tidak sah ('0' Dus), pesan validasi harus tetap bertahan.
         let caseQtyField = waitFor("stock-receipt-quantity", "D10 kolom jumlah masuk tidak muncul untuk 1 Dus")
         caseQtyField.tap()
-        caseQtyField.typeText("1")
+        caseQtyField.typeText("0")
+        waitValue(caseQtyField, equals: "0", "D10 kolom jumlah sementara '0' tidak terisi")
+        XCTAssertTrue(
+            emptyQuantityBanner.exists,
+            "D10 banner 'Jumlah wajib diisi.' hilang padahal jumlah masuk masih tidak sah ('0')"
+        )
+
+        // Begitu jumlah masuk menjadi valid ('1' Dus -> 28 + 40 = 68 bungkus), pesan lama harus hilang sebelum state 15.
+        caseQtyField.typeText(XCUIKeyboardKey.delete.rawValue + "1")
         waitValue(caseQtyField, equals: "1", "D10 kolom jumlah 1 Dus tidak terisi '1'")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: emptyQuantityBanner)],
+                timeout: 5
+            ),
+            .completed,
+            "D10 banner 'Jumlah wajib diisi.' belum hilang setelah input jumlah menjadi valid ('1' Dus)"
+        )
         tapButton("stock-receipt-done", "D10 pil Selesai tidak muncul setelah ketik 1 Dus")
 
         let casePreview = waitFor("stock-receipt-preview", "D10 pratinjau konversi 1 Dus tidak muncul")
@@ -1190,6 +1208,10 @@ final class LumaRetailE2ETests: XCTestCase {
             casePreview,
             equals: "28 + 40 = 68 bungkus",
             "D10 pratinjau konversi 1 Dus dari saldo 28 bukan '28 + 40 = 68 bungkus'"
+        )
+        XCTAssertFalse(
+            emptyQuantityBanner.exists,
+            "D10 banner lama 'Jumlah wajib diisi.' masih tampil sebelum capture state 15"
         )
         captureState("15-d10-case-receipt-preview")
         tapButton("stock-receipt-save", "D10 tombol Simpan stok masuk 1 Dus tidak muncul")
