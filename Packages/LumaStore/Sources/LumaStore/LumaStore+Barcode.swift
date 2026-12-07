@@ -90,10 +90,78 @@ extension LumaStore {
     }
 }
 
+/// Result of the read half of a D12 `.sale` scan: catalog lookup only.
+///
+/// The cart write is deliberately not part of it. `ScanFlowController` owns the
+/// commit boundary, because only it knows whether the scan screen that asked is
+/// still live after this read awaited SQLite.
+public enum BarcodeSaleScanLookup: Equatable, Sendable {
+    /// The code maps to an active product and one sellable linked unit.
+    case sellable(product: ProductSummary, linkedUnit: BarcodeLinkedUnit)
+    case archived(product: ProductSummary)
+    case unknown
+    /// The catalog read itself failed.
+    case failed(message: String)
+}
+
 /// Portable D12 `.sale` barcode-to-cart coordinator shared between `ScanModel`
 /// and Linux `LumaStoreTests`, guaranteeing one linked-unit addition and one
 /// success-beep signal strictly after the cart write succeeds.
 public enum BarcodeSaleScanResolver {
+    /// Reads the catalog for one sale scan. Never writes and never beeps.
+    public static func lookupSale(
+        code: String,
+        barcodeStore: any BarcodeStore,
+        formatError: (Error, String) -> String = defaultErrorText
+    ) async -> BarcodeSaleScanLookup {
+        do {
+            switch try await barcodeStore.matchScanTarget(code) {
+            case .active(let product, let linkedUnit):
+                return .sellable(product: product, linkedUnit: linkedUnit)
+            case .archived(let product):
+                return .archived(product: product)
+            case .unknown:
+                return .unknown
+            }
+        } catch {
+            return .failed(message: formatError(error, "Kode gagal diperiksa. Coba lagi."))
+        }
+    }
+
+    /// Builds Stitch `#scan-match` from a cart draft that already holds the
+    /// committed unit. Pure: it only reads the draft it is given.
+    public static func addedResolution(
+        product: ProductSummary,
+        linkedUnit: BarcodeLinkedUnit,
+        draft: CartDraft
+    ) -> ScanSessionResolution {
+        let matchedLine = draft.lines.first {
+            $0.productID == product.id && $0.productUnitID == linkedUnit.id
+        }
+        let cartQuantityText = matchedLine?.quantity.displayText
+            ?? linkedUnit.saleStep.displayText
+        let unitPrice = matchedLine?.unitPrice
+            ?? linkedUnit.sellingPrice
+            ?? product.sellingPrice
+        return ScanSessionResolution(
+            outcome: .added(
+                name: product.name,
+                quantityText: linkedUnit.saleStep.displayText,
+                unitLabel: linkedUnit.label,
+                cartQuantityText: cartQuantityText,
+                cartLineCount: draft.lines.count,
+                record: ScanAddedRecord(
+                    productID: product.id,
+                    unitID: linkedUnit.id,
+                    addedThousandths: linkedUnit.saleStep.thousandths,
+                    unitPrice: unitPrice
+                )
+            ),
+            errorMessage: nil,
+            triggersSuccessBeep: true
+        )
+    }
+
     public static func resolveSale(
         code: String,
         fromCamera: Bool,
@@ -129,61 +197,34 @@ public enum BarcodeSaleScanResolver {
         formatError: (Error, String) -> String = defaultErrorText,
         addLinkedUnit: (ProductSummary, BarcodeLinkedUnit) async -> ScanCartAddOutcome
     ) async -> ScanSessionResolution {
-        do {
-            let match = try await barcodeStore.matchScanTarget(code)
-            switch match {
-            case .active(let product, let linkedUnit):
-                switch await addLinkedUnit(product, linkedUnit) {
-                case .failed(let message):
-                    return ScanSessionResolution(
-                        outcome: .invalid(message: message),
-                        errorMessage: message,
-                        triggersSuccessBeep: false
-                    )
-                case .added(let draft):
-                    let matchedLine = draft.lines.first {
-                        $0.productID == product.id && $0.productUnitID == linkedUnit.id
-                    }
-                    let cartQuantityText = matchedLine?.quantity.displayText
-                        ?? linkedUnit.saleStep.displayText
-                    let unitPrice = matchedLine?.unitPrice
-                        ?? linkedUnit.sellingPrice
-                        ?? product.sellingPrice
-                    return ScanSessionResolution(
-                        outcome: .added(
-                            name: product.name,
-                            quantityText: linkedUnit.saleStep.displayText,
-                            unitLabel: linkedUnit.label,
-                            cartQuantityText: cartQuantityText,
-                            cartLineCount: draft.lines.count,
-                            record: ScanAddedRecord(
-                                productID: product.id,
-                                unitID: linkedUnit.id,
-                                addedThousandths: linkedUnit.saleStep.thousandths,
-                                unitPrice: unitPrice
-                            )
-                        ),
-                        errorMessage: nil,
-                        triggersSuccessBeep: true
-                    )
-                }
-
-            case .archived(let product):
+        switch await lookupSale(code: code, barcodeStore: barcodeStore, formatError: formatError) {
+        case .sellable(let product, let linkedUnit):
+            switch await addLinkedUnit(product, linkedUnit) {
+            case .failed(let message):
                 return ScanSessionResolution(
-                    outcome: .archived(name: product.name),
-                    errorMessage: nil,
+                    outcome: .invalid(message: message),
+                    errorMessage: message,
                     triggersSuccessBeep: false
                 )
-
-            case .unknown:
-                return ScanSessionResolution(
-                    outcome: .unknown(code: code),
-                    errorMessage: nil,
-                    triggersSuccessBeep: false
-                )
+            case .added(let draft):
+                return addedResolution(product: product, linkedUnit: linkedUnit, draft: draft)
             }
-        } catch {
-            let message = formatError(error, "Kode gagal diperiksa. Coba lagi.")
+
+        case .archived(let product):
+            return ScanSessionResolution(
+                outcome: .archived(name: product.name),
+                errorMessage: nil,
+                triggersSuccessBeep: false
+            )
+
+        case .unknown:
+            return ScanSessionResolution(
+                outcome: .unknown(code: code),
+                errorMessage: nil,
+                triggersSuccessBeep: false
+            )
+
+        case .failed(let message):
             return ScanSessionResolution(
                 outcome: fromCamera ? nil : .invalid(message: message),
                 errorMessage: message,

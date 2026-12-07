@@ -33,14 +33,15 @@ final class AVFoundationBarcodeSource: NSObject, BarcodeSource {
     private let presenceQueue = DispatchQueue(label: "com.lumaretail.scan.presence")
 
     /// The presence probe runs far below the decode rate: it only answers
-    /// "is any barcode in the frame", so 5 Hz is plenty and keeps Vision off
-    /// the battery.
+    /// "which barcodes are in the frame", so 5 Hz is plenty and keeps Vision off
+    /// the battery. It also stamps every frame it probes, so a result that
+    /// reaches the main actor late can be recognised and dropped.
     private let probeThrottle = ProbeThrottle(interval: 0.2)
 
     private var device: AVCaptureDevice?
     private var registry = ScanSessionRegistry()
     private var onDetectHandler: (@MainActor (ScanSessionToken, [String]) -> Void)?
-    private var onPresenceHandler: (@MainActor (ScanSessionToken, [String]) -> Void)?
+    private var onPresenceHandler: (@MainActor (ScanSessionToken, ScanFrameProbe) -> Void)?
     private var presenceOutput: AVCaptureVideoDataOutput?
     private var presenceProbeEnabled = false
     private var isConfigured = false
@@ -74,7 +75,7 @@ final class AVFoundationBarcodeSource: NSObject, BarcodeSource {
 
     func start(
         onDetect: @escaping @MainActor (ScanSessionToken, [String]) -> Void,
-        onPresence: @escaping @MainActor (ScanSessionToken, [String]) -> Void
+        onPresence: @escaping @MainActor (ScanSessionToken, ScanFrameProbe) -> Void
     ) async -> BarcodeSourceStart {
         // A start always begins a new camera session; anything queued by the
         // previous one is stale from this point on.
@@ -268,14 +269,20 @@ extension AVFoundationBarcodeSource: AVCaptureVideoDataOutputSampleBufferDelegat
     /// calling back, which is indistinguishable from a slow focus hunt or a
     /// backgrounded app. A video frame arrives whether a barcode is present or
     /// not, and Vision can say so, which gives the scan screen the one signal it
-    /// was missing: the barcode left the frame.
+    /// was missing: which codes are in the frame.
+    ///
+    /// The sequence is taken before Vision runs, so it follows capture order no
+    /// matter how long a probe takes. A frame whose barcode region Vision could
+    /// not decode is flagged instead of being reported as an empty frame.
     nonisolated func captureOutput(
         _ output: AVCaptureOutput,
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
         let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
-        guard seconds.isFinite, probeThrottle.shouldProbe(at: seconds) else { return }
+        guard seconds.isFinite,
+              let sequence = probeThrottle.claimSequence(at: seconds)
+        else { return }
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
         let request = VNDetectBarcodesRequest()
@@ -286,39 +293,54 @@ extension AVFoundationBarcodeSource: AVCaptureVideoDataOutputSampleBufferDelegat
         do {
             try handler.perform([request])
         } catch {
+            // A failed probe is not evidence about the frame: the sequence is
+            // spent and nothing is reported.
             return
         }
-        let codes: [String] = (request.results ?? []).compactMap { $0.payloadStringValue }
+        let results = request.results ?? []
+        let codes: [String] = results.compactMap { $0.payloadStringValue }
+        let probe = ScanFrameProbe(
+            sequence: sequence,
+            codes: codes,
+            hadUnreadableBarcode: codes.count < results.count
+        )
         Task { @MainActor [weak self] in
-            self?.deliverPresence(codes)
+            self?.deliverPresence(probe)
         }
     }
 
     @MainActor
-    private func deliverPresence(_ codes: [String]) {
+    private func deliverPresence(_ probe: ScanFrameProbe) {
         guard status == .ready, let token = registry.current, let handler = onPresenceHandler else {
             return
         }
-        handler(token, codes)
+        handler(token, probe)
     }
 }
 
-/// Throttles the presence probe to a fixed interval on the sample-buffer queue.
+/// Throttles the presence probe to a fixed interval on the sample-buffer queue
+/// and stamps every probe it allows.
 ///
 /// The buffer queue is the only writer; the type is marked `@unchecked Sendable`
-/// so the delegate can hold it across the nonisolated boundary.
+/// so the delegate can hold it across the nonisolated boundary. The counter is
+/// never reset while the source lives, so a probe from a later frame always has
+/// a higher sequence than one from an earlier frame, even across a stop/start.
 private final class ProbeThrottle: @unchecked Sendable {
     private let interval: Double
     private var lastSeconds: Double = -.infinity
+    private var issued: UInt64 = 0
 
     init(interval: Double) {
         self.interval = interval
     }
 
-    func shouldProbe(at seconds: Double) -> Bool {
-        guard seconds - lastSeconds >= interval else { return false }
+    /// The sequence for this frame, or `nil` when the probe interval has not
+    /// passed yet.
+    func claimSequence(at seconds: Double) -> UInt64? {
+        guard seconds - lastSeconds >= interval else { return nil }
         lastSeconds = seconds
-        return true
+        issued &+= 1
+        return issued
     }
 }
 

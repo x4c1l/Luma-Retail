@@ -52,7 +52,7 @@ final class ScanSessionTests: XCTestCase {
         var resolved: [String] = []
         controller.handleDetection(["AAA"], session: endedSession, requiresCatalogWork: true) { code, _ in
             resolved.append(code)
-            return ScanSessionResolution()
+            return .settled(ScanSessionResolution())
         }
         await Task.yield()
         XCTAssertTrue(resolved.isEmpty, "a callback after endSession must not act")
@@ -61,7 +61,7 @@ final class ScanSessionTests: XCTestCase {
 
         controller.handleDetection(["BBB"], session: current, requiresCatalogWork: false) { code, _ in
             resolved.append(code)
-            return ScanSessionResolution(outcome: .captured(code: code))
+            return .settled(ScanSessionResolution(outcome: .captured(code: code)))
         }
         await Task.yield()
         XCTAssertEqual(resolved, ["BBB"])
@@ -75,11 +75,11 @@ final class ScanSessionTests: XCTestCase {
         }
         var beeps = 0
         controller.onSuccessBeep = { beeps += 1 }
-        var pending: CheckedContinuation<ScanSessionResolution, Never>?
+        var pending: CheckedContinuation<ScanReadResolution, Never>?
 
         await withCheckedContinuation { (entered: CheckedContinuation<Void, Never>) in
             controller.handleDetection(["0089988662014"], session: session, requiresCatalogWork: true) { _, _ in
-                await withCheckedContinuation { (resume: CheckedContinuation<ScanSessionResolution, Never>) in
+                await withCheckedContinuation { (resume: CheckedContinuation<ScanReadResolution, Never>) in
                     pending = resume
                     entered.resume()
                 }
@@ -93,16 +93,12 @@ final class ScanSessionTests: XCTestCase {
         XCTAssertFalse(controller.isWorking)
 
         pending?.resume(
-            returning: ScanSessionResolution(
-                outcome: .added(
-                    name: "Mi Goreng",
-                    quantityText: "1",
-                    unitLabel: "bungkus",
-                    cartQuantityText: "1",
-                    cartLineCount: 1
-                ),
-                errorMessage: nil,
-                triggersSuccessBeep: true
+            returning: .settled(
+                ScanSessionResolution(
+                    outcome: .unknown(code: "0089988662014"),
+                    errorMessage: nil,
+                    triggersSuccessBeep: false
+                )
             )
         )
         for _ in 0..<5 {
@@ -127,10 +123,12 @@ final class ScanSessionTests: XCTestCase {
         func detect(_ codes: [String], _ session: ScanSessionToken) async {
             controller.handleDetection(codes, session: session, requiresCatalogWork: false) { code, _ in
                 resolved.append(code)
-                return ScanSessionResolution(
-                    outcome: .captured(code: code),
-                    errorMessage: nil,
-                    triggersSuccessBeep: false
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: .captured(code: code),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
                 )
             }
             await Task.yield()
@@ -139,7 +137,7 @@ final class ScanSessionTests: XCTestCase {
         await detect(["AAA"], current)
         XCTAssertEqual(resolved, ["AAA"])
 
-        controller.observePresence([], session: stale)
+        controller.observePresence(ScanFrameProbe(sequence: 1, codes: []), session: stale)
         await detect(["AAA"], current)
         XCTAssertEqual(
             resolved,
@@ -147,7 +145,7 @@ final class ScanSessionTests: XCTestCase {
             "an empty probe from the old camera session must not rearm a held code"
         )
 
-        controller.observePresence([], session: current)
+        controller.observePresence(ScanFrameProbe(sequence: 1, codes: []), session: current)
         await detect(["AAA"], current)
         XCTAssertEqual(resolved, ["AAA", "AAA"], "an absence probe from the live session rearms the code")
     }

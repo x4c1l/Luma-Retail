@@ -265,14 +265,63 @@ final class BarcodeLookupTests: XCTestCase {
         var beeps = 0
         controller.onSuccessBeep = { beeps += 1 }
 
+        // The same two-phase shape ScanModel uses: a read that never writes,
+        // then a commit the flow runs exactly once while the session is live.
+        var probeSequence: UInt64 = 0
+        func probe(_ codes: [String]) -> ScanFrameProbe {
+            probeSequence += 1
+            return ScanFrameProbe(sequence: probeSequence, codes: codes)
+        }
+
         let runCameraFrame: @MainActor ([String]) async -> Void = { codes in
             controller.handleDetection(codes, session: session, requiresCatalogWork: true) { detected, fromCamera in
-                await BarcodeSaleScanResolver.resolveSale(
+                switch await BarcodeSaleScanResolver.lookupSale(
                     code: detected,
-                    fromCamera: fromCamera,
-                    barcodeStore: store,
-                    cartStore: store
-                )
+                    barcodeStore: store
+                ) {
+                case .sellable(let product, let linkedUnit):
+                    return .commit(
+                        ScanCartCommit {
+                            do {
+                                let draft = try await store.addToCart(
+                                    productID: product.id,
+                                    unitID: linkedUnit.id,
+                                    quantityThousandths: linkedUnit.saleStep.thousandths
+                                )
+                                return BarcodeSaleScanResolver.addedResolution(
+                                    product: product,
+                                    linkedUnit: linkedUnit,
+                                    draft: draft
+                                )
+                            } catch {
+                                let message = BarcodeSaleScanResolver.defaultErrorText(
+                                    for: error,
+                                    fallback: "Produk gagal ditambahkan ke keranjang."
+                                )
+                                return ScanSessionResolution(
+                                    outcome: .invalid(message: message),
+                                    errorMessage: message,
+                                    triggersSuccessBeep: false
+                                )
+                            }
+                        }
+                    )
+                case .archived(let product):
+                    return .settled(
+                        ScanSessionResolution(outcome: .archived(name: product.name))
+                    )
+                case .unknown:
+                    return .settled(
+                        ScanSessionResolution(outcome: .unknown(code: detected))
+                    )
+                case .failed(let message):
+                    return .settled(
+                        ScanSessionResolution(
+                            outcome: fromCamera ? nil : .invalid(message: message),
+                            errorMessage: message
+                        )
+                    )
+                }
             }
             await Task.yield()
             while controller.isWorking {
@@ -280,7 +329,8 @@ final class BarcodeLookupTests: XCTestCase {
             }
         }
 
-        // 1. Scan A (leading zero intact) -> +1 bungkus, 1 beep.
+        // 1. Scan A (leading zero intact) -> +1 bungkus, 1 beep, banner built
+        //    from the committed draft.
         await runCameraFrame([codeA])
         var cart = try await store.currentCart()
         XCTAssertEqual(cart.lines.count, 1)
@@ -288,6 +338,16 @@ final class BarcodeLookupTests: XCTestCase {
         XCTAssertEqual(cart.lines.first?.quantity, .one)
         XCTAssertEqual(cart.total, Money(rupiah: 3_500))
         XCTAssertEqual(beeps, 1)
+        guard case .added(let addedName, let addedQty, let addedUnit, let cartQty, let lineCount, let record) = controller.outcome else {
+            return XCTFail("expected an added banner, got \(controller.outcome)")
+        }
+        XCTAssertEqual(addedName, "Mi Goreng")
+        XCTAssertEqual(addedQty, "1")
+        XCTAssertEqual(addedUnit, "bungkus")
+        XCTAssertEqual(cartQty, "1")
+        XCTAssertEqual(lineCount, 1)
+        XCTAssertEqual(record?.addedThousandths, 1_000)
+        XCTAssertEqual(record?.unitPrice, Money(rupiah: 3_500))
 
         // 2. Hold A continuously in view, including a silent decode gap -> no
         //    extra unit, no extra beep. Time alone never re-arms a held code.
@@ -309,9 +369,9 @@ final class BarcodeLookupTests: XCTestCase {
         // 4. Deliberately re-aim A after the presence probe saw a full run of
         //    empty frames -> A x2, B x1, 3rd beep. A decode in between restarts
         //    the run, so the probes come after the last decode of A.
-        controller.observePresence([], session: session)
-        controller.observePresence([], session: session)
-        controller.observePresence([], session: session)
+        controller.observePresence(probe([]), session: session)
+        controller.observePresence(probe([]), session: session)
+        controller.observePresence(probe([]), session: session)
         await runCameraFrame([codeA])
         cart = try await store.currentCart()
         XCTAssertEqual(cart.lines.count, 2)
@@ -427,6 +487,106 @@ final class BarcodeLookupTests: XCTestCase {
         XCTAssertEqual(updatedCart.lines.first?.productID, secondProduct.id)
         XCTAssertEqual(updatedCart.lines.first?.unitLabel, "batang")
         XCTAssertEqual(updatedCart.total, Money(rupiah: 6_000))
+
+        await store.close()
+        _ = database
+    }
+
+    /// The read half of a sale scan never touches the cart, and the commit
+    /// banner is built from the draft the write returned.
+    func testSaleLookupPhaseNeverWritesAndTheCommitBannerComesFromTheDraft() async throws {
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
+        let codeA = "0089988662014"
+        let codeArchived = "8990007777777"
+
+        let productA = try await store.createProduct(
+            ProductDraft(
+                name: "Mi Goreng",
+                baseUnitLabel: "bungkus",
+                sellingPriceRupiah: 3_500,
+                barcode: codeA,
+                openingQuantity: Quantity(thousandths: 40_000)
+            )
+        )
+        let archived = try await store.createProduct(
+            ProductDraft(
+                name: "Kopi Lama",
+                baseUnitLabel: "bungkus",
+                sellingPriceRupiah: 2_500,
+                barcode: codeArchived
+            )
+        )
+        try await store.archiveProduct(id: archived.id)
+
+        guard case .sellable(let product, let linkedUnit) = await BarcodeSaleScanResolver.lookupSale(
+            code: codeA,
+            barcodeStore: store
+        ) else {
+            return XCTFail("an active base barcode must read as sellable")
+        }
+        XCTAssertEqual(product.id, productA.id)
+        XCTAssertEqual(product.name, "Mi Goreng")
+        XCTAssertEqual(linkedUnit.label, "bungkus")
+        XCTAssertEqual(linkedUnit.saleStep, Quantity(thousandths: 1_000))
+        XCTAssertEqual(linkedUnit.sellingPrice, Money(rupiah: 3_500))
+
+        guard case .archived(let archivedProduct) = await BarcodeSaleScanResolver.lookupSale(
+            code: codeArchived,
+            barcodeStore: store
+        ) else {
+            return XCTFail("an archived product barcode must read as archived")
+        }
+        XCTAssertEqual(archivedProduct.name, "Kopi Lama")
+
+        guard case .unknown = await BarcodeSaleScanResolver.lookupSale(
+            code: "8990001122334",
+            barcodeStore: store
+        ) else {
+            return XCTFail("an unregistered code must read as unknown")
+        }
+
+        guard case .failed(let message) = await BarcodeSaleScanResolver.lookupSale(
+            code: "   ",
+            barcodeStore: store
+        ) else {
+            return XCTFail("a blank code must read as failed")
+        }
+        XCTAssertEqual(message, "Kode barcode kosong.")
+
+        // Nothing above wrote anything: the read phase is read-only.
+        let cart = try await store.currentCart()
+        XCTAssertTrue(cart.isEmpty)
+        let connection = try database.rawConnection()
+        defer { connection.close() }
+        XCTAssertEqual(try connection.scalarInt("SELECT count(*) FROM cart_line"), 0)
+
+        // The banner is built from the committed draft, not from the read.
+        let draft = try await store.addToCart(
+            productID: product.id,
+            unitID: linkedUnit.id,
+            quantityThousandths: linkedUnit.saleStep.thousandths
+        )
+        let resolution = BarcodeSaleScanResolver.addedResolution(
+            product: product,
+            linkedUnit: linkedUnit,
+            draft: draft
+        )
+        XCTAssertTrue(resolution.triggersSuccessBeep)
+        XCTAssertNil(resolution.errorMessage)
+        guard case .added(let name, let qty, let unit, let cartQty, let lineCount, let record) = resolution.outcome else {
+            return XCTFail("expected an added banner, got \(String(describing: resolution.outcome))")
+        }
+        XCTAssertEqual(name, "Mi Goreng")
+        XCTAssertEqual(qty, "1")
+        XCTAssertEqual(unit, "bungkus")
+        XCTAssertEqual(cartQty, "1")
+        XCTAssertEqual(lineCount, 1)
+        XCTAssertEqual(record?.productID, product.id)
+        XCTAssertEqual(record?.unitID, linkedUnit.id)
+        XCTAssertEqual(record?.addedThousandths, 1_000)
+        XCTAssertEqual(record?.unitPrice, Money(rupiah: 3_500))
 
         await store.close()
         _ = database

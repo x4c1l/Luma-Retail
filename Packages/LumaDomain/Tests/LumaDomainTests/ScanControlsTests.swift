@@ -53,8 +53,13 @@ final class ScanControlsTests: XCTestCase {
         let controller = ScanFlowController()
         guard let session = controller.session else { return XCTFail("no session") }
         var requests: [(code: String, fromCamera: Bool)] = []
-        var firstContinuation: CheckedContinuation<ScanSessionResolution, Never>?
-        var secondContinuation: CheckedContinuation<ScanSessionResolution, Never>?
+        var firstContinuation: CheckedContinuation<ScanReadResolution, Never>?
+        var secondContinuation: CheckedContinuation<ScanReadResolution, Never>?
+        let unknown = { code in
+            ScanReadResolution.settled(
+                ScanSessionResolution(outcome: .unknown(code: code), errorMessage: nil)
+            )
+        }
 
         // Seed a visible prior outcome so we also prove busy Done never overwrites it.
         await withCheckedContinuation { seedStarted in
@@ -62,7 +67,7 @@ final class ScanControlsTests: XCTestCase {
             Task {
                 await controller.submitManualCode(requiresCatalogWork: true) { code, fromCamera in
                     requests.append((code, fromCamera))
-                    return ScanSessionResolution(outcome: .unknown(code: code), errorMessage: nil)
+                    return unknown(code)
                 }
                 seedStarted.resume()
             }
@@ -73,7 +78,8 @@ final class ScanControlsTests: XCTestCase {
         await withCheckedContinuation { enteredResolver in
             controller.handleDetection(["0896123456789"], session: session, requiresCatalogWork: true) { code, fromCamera in
                 requests.append((code, fromCamera))
-                return await withCheckedContinuation { continuation in
+                return await withCheckedContinuation {
+                    (continuation: CheckedContinuation<ScanReadResolution, Never>) in
                     firstContinuation = continuation
                     enteredResolver.resume()
                 }
@@ -87,11 +93,11 @@ final class ScanControlsTests: XCTestCase {
         controller.manualCode = "0098765"
         await controller.submitManualCode(requiresCatalogWork: true) { code, fromCamera in
             requests.append((code, fromCamera))
-            return ScanSessionResolution(outcome: .unknown(code: code), errorMessage: nil)
+            return unknown(code)
         }
         await controller.submitManualCode(requiresCatalogWork: true) { code, fromCamera in
             requests.append((code, fromCamera))
-            return ScanSessionResolution(outcome: .unknown(code: code), errorMessage: nil)
+            return unknown(code)
         }
 
         XCTAssertEqual(controller.manualCode, "0098765", "input must remain intact while camera is resolving")
@@ -100,21 +106,19 @@ final class ScanControlsTests: XCTestCase {
         XCTAssertEqual(requests.count, 2, "busy submits must not trigger or queue catalog work")
 
         // Finish the in-flight camera resolution.
-        let cameraAdded = ScanSessionOutcome.added(
-            name: "Teh Botol",
-            quantityText: "1",
-            unitLabel: "botol",
-            cartQuantityText: "1",
-            cartLineCount: 1
+        let cameraMatched = ScanSessionOutcome.matched(productID: UUID(), name: "Teh Botol")
+        firstContinuation?.resume(
+            returning: .settled(
+                ScanSessionResolution(outcome: cameraMatched, errorMessage: nil)
+            )
         )
-        firstContinuation?.resume(returning: ScanSessionResolution(outcome: cameraAdded, errorMessage: nil))
         while controller.isWorking {
             await Task.yield()
         }
 
         XCTAssertFalse(controller.isWorking)
         XCTAssertNil(controller.waitMessage)
-        XCTAssertEqual(controller.outcome, cameraAdded)
+        XCTAssertEqual(controller.outcome, cameraMatched)
         XCTAssertEqual(controller.manualCode, "0098765", "completing camera work must leave typed code for explicit action")
         XCTAssertEqual(requests.count, 2, "must not auto-submit after camera finishes")
 
@@ -122,7 +126,8 @@ final class ScanControlsTests: XCTestCase {
         let retryTask = Task {
             await controller.submitManualCode(requiresCatalogWork: true) { code, fromCamera in
                 requests.append((code, fromCamera))
-                return await withCheckedContinuation { continuation in
+                return await withCheckedContinuation {
+                    (continuation: CheckedContinuation<ScanReadResolution, Never>) in
                     secondContinuation = continuation
                 }
             }
@@ -138,25 +143,23 @@ final class ScanControlsTests: XCTestCase {
         // Rapid duplicate Done while the retry itself is still resolving must not clobber outcome with .invalid.
         await controller.submitManualCode(requiresCatalogWork: true) { code, fromCamera in
             requests.append((code, fromCamera))
-            return ScanSessionResolution(outcome: .unknown(code: code), errorMessage: nil)
+            return unknown(code)
         }
         XCTAssertEqual(controller.waitMessage, ScanManualSubmission.busyMessage)
-        XCTAssertEqual(controller.outcome, cameraAdded)
+        XCTAssertEqual(controller.outcome, cameraMatched)
         XCTAssertEqual(requests.count, 3)
 
-        let manualAdded = ScanSessionOutcome.added(
-            name: "Gula Pasir",
-            quantityText: "1",
-            unitLabel: "kg",
-            cartQuantityText: "1",
-            cartLineCount: 2
+        let manualMatched = ScanSessionOutcome.matched(productID: UUID(), name: "Gula Pasir")
+        secondContinuation?.resume(
+            returning: .settled(
+                ScanSessionResolution(outcome: manualMatched, errorMessage: nil)
+            )
         )
-        secondContinuation?.resume(returning: ScanSessionResolution(outcome: manualAdded, errorMessage: nil))
         await retryTask.value
 
         XCTAssertFalse(controller.isWorking)
         XCTAssertNil(controller.waitMessage)
-        XCTAssertEqual(controller.outcome, manualAdded)
+        XCTAssertEqual(controller.outcome, manualMatched)
         XCTAssertEqual(requests.map(\.code), ["0111", "0896123456789", "0098765"])
         XCTAssertEqual(requests.map(\.fromCamera), [false, true, false])
     }
@@ -165,11 +168,12 @@ final class ScanControlsTests: XCTestCase {
     func testCameraFailureClearsWaitMessageAndKeepsInputReadyForRetry() async {
         let controller = ScanFlowController()
         guard let session = controller.session else { return XCTFail("no session") }
-        var cameraContinuation: CheckedContinuation<ScanSessionResolution, Never>?
+        var cameraContinuation: CheckedContinuation<ScanReadResolution, Never>?
 
         await withCheckedContinuation { entered in
             controller.handleDetection(["08960001"], session: session, requiresCatalogWork: true) { _, _ in
-                await withCheckedContinuation { continuation in
+                await withCheckedContinuation {
+                    (continuation: CheckedContinuation<ScanReadResolution, Never>) in
                     cameraContinuation = continuation
                     entered.resume()
                 }
@@ -178,11 +182,15 @@ final class ScanControlsTests: XCTestCase {
 
         controller.manualCode = "001122"
         await controller.submitManualCode(requiresCatalogWork: true) { _, _ in
-            ScanSessionResolution(outcome: .unknown(code: "001122"), errorMessage: nil)
+            .settled(ScanSessionResolution(outcome: .unknown(code: "001122"), errorMessage: nil))
         }
         XCTAssertEqual(controller.waitMessage, ScanManualSubmission.busyMessage)
 
-        cameraContinuation?.resume(returning: ScanSessionResolution(outcome: nil, errorMessage: "Kode gagal diperiksa."))
+        cameraContinuation?.resume(
+            returning: .settled(
+                ScanSessionResolution(outcome: nil, errorMessage: "Kode gagal diperiksa.")
+            )
+        )
         while controller.isWorking {
             await Task.yield()
         }
@@ -273,53 +281,69 @@ final class ScanControlsTests: XCTestCase {
         let codeInvalidUnit = "8990008888888"
         var cartCounts: [String: Int] = [:]
 
-        let saleResolver: @MainActor (String, Bool) async -> ScanSessionResolution = { code, _ in
+        // The sale resolver mirrors the app: the read never writes, the commit
+        // closure performs the one cart write and reports the added unit.
+        let saleResolver: @MainActor (String, Bool) async -> ScanReadResolution = { code, _ in
             switch code {
             case codeA:
-                let next = (cartCounts[codeA] ?? 0) + 1
-                cartCounts[codeA] = next
-                return ScanSessionResolution(
-                    outcome: .added(
-                        name: "Mi Goreng",
-                        quantityText: "1",
-                        unitLabel: "bungkus",
-                        cartQuantityText: "\(next)",
-                        cartLineCount: cartCounts.count
-                    ),
-                    errorMessage: nil,
-                    triggersSuccessBeep: true
+                return .commit(
+                    ScanCartCommit {
+                        let next = (cartCounts[codeA] ?? 0) + 1
+                        cartCounts[codeA] = next
+                        return ScanSessionResolution(
+                            outcome: .added(
+                                name: "Mi Goreng",
+                                quantityText: "1",
+                                unitLabel: "bungkus",
+                                cartQuantityText: "\(next)",
+                                cartLineCount: cartCounts.count
+                            ),
+                            errorMessage: nil,
+                            triggersSuccessBeep: true
+                        )
+                    }
                 )
             case codeB:
-                let next = (cartCounts[codeB] ?? 0) + 1
-                cartCounts[codeB] = next
-                return ScanSessionResolution(
-                    outcome: .added(
-                        name: "Teh Botol",
-                        quantityText: "1",
-                        unitLabel: "botol",
-                        cartQuantityText: "\(next)",
-                        cartLineCount: cartCounts.count
-                    ),
-                    errorMessage: nil,
-                    triggersSuccessBeep: true
+                return .commit(
+                    ScanCartCommit {
+                        let next = (cartCounts[codeB] ?? 0) + 1
+                        cartCounts[codeB] = next
+                        return ScanSessionResolution(
+                            outcome: .added(
+                                name: "Teh Botol",
+                                quantityText: "1",
+                                unitLabel: "botol",
+                                cartQuantityText: "\(next)",
+                                cartLineCount: cartCounts.count
+                            ),
+                            errorMessage: nil,
+                            triggersSuccessBeep: true
+                        )
+                    }
                 )
             case codeArchived:
-                return ScanSessionResolution(
-                    outcome: .archived(name: "Kopi Lama"),
-                    errorMessage: nil,
-                    triggersSuccessBeep: false
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: .archived(name: "Kopi Lama"),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
                 )
             case codeInvalidUnit:
-                return ScanSessionResolution(
-                    outcome: .invalid(message: "Satuan Dus diarsipkan atau tidak punya harga, jadi tidak bisa dijual."),
-                    errorMessage: "Satuan Dus diarsipkan atau tidak punya harga, jadi tidak bisa dijual.",
-                    triggersSuccessBeep: false
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: .invalid(message: "Satuan Dus diarsipkan atau tidak punya harga, jadi tidak bisa dijual."),
+                        errorMessage: "Satuan Dus diarsipkan atau tidak punya harga, jadi tidak bisa dijual.",
+                        triggersSuccessBeep: false
+                    )
                 )
             default:
-                return ScanSessionResolution(
-                    outcome: .unknown(code: code),
-                    errorMessage: nil,
-                    triggersSuccessBeep: false
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: .unknown(code: code),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
                 )
             }
         }
@@ -329,6 +353,13 @@ final class ScanControlsTests: XCTestCase {
             while controller.isWorking {
                 await Task.yield()
             }
+        }
+
+        // Probe frames in capture order, the way the camera stamps them.
+        var probeSequence: UInt64 = 0
+        func nextProbe(_ codes: [String]) -> ScanFrameProbe {
+            probeSequence += 1
+            return ScanFrameProbe(sequence: probeSequence, codes: codes)
         }
 
         // 1. Scan A -> +1, beep 1.
@@ -347,8 +378,8 @@ final class ScanControlsTests: XCTestCase {
         XCTAssertEqual(beepCallbacks, 1)
 
         // 2b. Two blurred/late probes are not proof that A left the frame.
-        controller.observePresence([], session: session)
-        controller.observePresence([], session: session)
+        controller.observePresence(nextProbe([]), session: session)
+        controller.observePresence(nextProbe([]), session: session)
         controller.handleDetection([codeA], session: session, requiresCatalogWork: true, resolver: saleResolver)
         await drainWork()
         XCTAssertEqual(cartCounts[codeA], 1, "a short absence run must not add a unit")
@@ -363,9 +394,9 @@ final class ScanControlsTests: XCTestCase {
         // 4. Deliberately re-aim A after the presence probe saw an empty frame
         //    for a full run -> A becomes 2, beep 3. The run restarts because the
         //    decode above cleared it.
-        controller.observePresence([], session: session)
-        controller.observePresence([], session: session)
-        controller.observePresence([], session: session)
+        controller.observePresence(nextProbe([]), session: session)
+        controller.observePresence(nextProbe([]), session: session)
+        controller.observePresence(nextProbe([]), session: session)
         controller.handleDetection([codeA], session: session, requiresCatalogWork: true, resolver: saleResolver)
         await drainWork()
         XCTAssertEqual(cartCounts[codeA], 2)
@@ -388,20 +419,24 @@ final class ScanControlsTests: XCTestCase {
         XCTAssertEqual(beepCallbacks, 3)
 
         controller.handleDetection(["8991111"], session: session, requiresCatalogWork: true) { _, _ in
-            ScanSessionResolution(
-                outcome: .matched(productID: UUID(), name: "Mi Goreng"),
-                errorMessage: nil,
-                triggersSuccessBeep: false
+            .settled(
+                ScanSessionResolution(
+                    outcome: .matched(productID: UUID(), name: "Mi Goreng"),
+                    errorMessage: nil,
+                    triggersSuccessBeep: false
+                )
             )
         }
         await drainWork()
         XCTAssertEqual(beepCallbacks, 3)
 
         controller.handleDetection(["8992222"], session: session, requiresCatalogWork: false) { code, _ in
-            ScanSessionResolution(
-                outcome: .captured(code: code),
-                errorMessage: nil,
-                triggersSuccessBeep: false
+            .settled(
+                ScanSessionResolution(
+                    outcome: .captured(code: code),
+                    errorMessage: nil,
+                    triggersSuccessBeep: false
+                )
             )
         }
         await drainWork()

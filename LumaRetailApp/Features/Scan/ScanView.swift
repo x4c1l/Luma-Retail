@@ -34,6 +34,9 @@ struct ScanView: View {
     /// Set as soon as the scan screen is closing or handing over to the cart.
     /// A `start()` that finishes after this must not reopen the camera.
     @State private var isClosing = false
+    /// Set while an explicit navigation waits for an accepted cart write, so a
+    /// second tap cannot hand over twice.
+    @State private var isNavigating = false
 
     /// Opens D07 with the unknown code prefilled.
     private let onAddProduct: (String) -> Void
@@ -624,9 +627,11 @@ struct ScanView: View {
 
                     Button {
                         manualFieldFocused = false
-                        endScanSession()
-                        onAddProduct(code)
-                        dismiss()
+                        Task {
+                            await endScanSessionAndWait()
+                            onAddProduct(code)
+                            dismiss()
+                        }
                     } label: {
                         Text("Tambah produk")
                             .font(LumaTheme.labelMD)
@@ -926,8 +931,10 @@ struct ScanView: View {
 
             Button {
                 manualFieldFocused = false
-                endScanSession()
-                onOpenCart()
+                Task {
+                    await endScanSessionAndWait()
+                    onOpenCart()
+                }
             } label: {
                 HStack(spacing: 10) {
                     Text(ScanConfirmationCopy.cartItemBadge(distinctLineCount: model.cartLineCount))
@@ -979,8 +986,8 @@ struct ScanView: View {
             onDetect: { codes in
                 model.handleDetection(codes, session: session)
             },
-            onPresence: { codes in
-                model.observePresence(codes, session: session)
+            onPresence: { probe in
+                model.observePresence(probe, session: session)
             }
         )
         // A stop (screen closing, app inactive) while awaiting the start makes
@@ -995,20 +1002,38 @@ struct ScanView: View {
     }
 
     private func close() {
-        endScanSession()
-        dismiss()
+        Task {
+            await endScanSessionAndWait()
+            dismiss()
+        }
     }
 
     /// Ends this scan session before handing control elsewhere (closing the
     /// screen, opening the cart, adding a product): first the camera's handlers
     /// and token are dropped, then the flow's pending results and dedupe state
     /// are invalidated. A frame that was already queued cannot act afterwards.
+    ///
+    /// A read that has not reached its cart write is cancelled here with no
+    /// write at all.
     private func endScanSession() {
         isClosing = true
         source?.stop()
         isTorchOn = false
         status = .unavailable
         model.finish()
+    }
+
+    /// `endScanSession()` plus waiting for a sale write that was already
+    /// accepted. Explicit navigation uses this, so the next screen shows the
+    /// committed cart and the add's single beep has already played.
+    ///
+    /// A second tap while the first navigation is still waiting for its write is
+    /// ignored, so `Tambah produk` or `Lihat keranjang` can never run twice.
+    private func endScanSessionAndWait() async {
+        guard !isNavigating else { return }
+        isNavigating = true
+        endScanSession()
+        await model.finishAndWait()
     }
 
     private func announceOutcome(_ outcome: ScanModel.Outcome) {

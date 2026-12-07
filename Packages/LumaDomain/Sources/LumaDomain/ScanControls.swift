@@ -228,6 +228,36 @@ public struct ScanSessionResolution: Equatable, Sendable {
     }
 }
 
+/// One cart write for a sale read that found a sellable unit.
+///
+/// The read has already awaited SQLite, so the scan screen may have closed in
+/// the meantime and only `ScanFlowController` knows whether the session that
+/// asked is still live. The controller, not the resolver, therefore decides
+/// whether `perform` runs at all, and runs it at most once.
+public struct ScanCartCommit: Sendable {
+    /// Performs the one linked-unit addition and returns the resolution to
+    /// show, with `triggersSuccessBeep` set exactly when the cart changed.
+    /// Only a `@MainActor` caller can run it, so the operation is safe to hand
+    /// to the flow's own task.
+    public let perform: @MainActor () async -> ScanSessionResolution
+
+    public init(perform: @escaping @MainActor () async -> ScanSessionResolution) {
+        self.perform = perform
+    }
+}
+
+/// Result of one catalog read for a scanned or typed code, split at the cart
+/// write so the commit boundary is a decision of the flow.
+public enum ScanReadResolution: Sendable {
+    /// Nothing to write: show this and finish. A settled read never mutates the
+    /// cart and never beeps.
+    case settled(ScanSessionResolution)
+
+    /// The read found one sellable step. The flow commits it only while the
+    /// session that asked is still current, exactly once.
+    case commit(ScanCartCommit)
+}
+
 /// Portable main-actor scan coordinator governing camera deduplication, busy gating,
 /// success-beep counting, and manual code submission without duplicating requests
 /// or losing typed text.
@@ -237,6 +267,12 @@ public struct ScanSessionResolution: Equatable, Sendable {
 /// the dedupe state is reset, so a callback that was queued while the screen was
 /// closing, or a lookup that finishes after it, can neither act on the next
 /// session nor beep for it.
+///
+/// A sale scan has one commit boundary: the read, then the write. A read that
+/// finishes after the screen closed is dropped with no write and no beep. Once
+/// the read found a sellable unit and the session was still live, the write is
+/// accepted and runs to completion even if the screen closes during it, so the
+/// cart and its one beep always agree and no unit is ever added silently.
 @MainActor
 public final class ScanFlowController {
     public private(set) var outcome: ScanSessionOutcome = .idle
@@ -253,6 +289,15 @@ public final class ScanFlowController {
     private var gate: ScanDeduplicator
     /// Token of the screen session. `nil` only after `endSession`.
     public private(set) var session: ScanSessionToken?
+
+    /// True from the moment an accepted sale scan starts writing the cart until
+    /// that write settles. `endSession()` cannot cancel it: a write that already
+    /// started must finish with its one beep instead of leaving a silent unit in
+    /// the cart.
+    public private(set) var isCommitting = false
+
+    /// Callers waiting for the accepted write to settle, in arrival order.
+    private var commitWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(absenceProbesToRearm: Int = 3) {
         var sessions = ScanSessionRegistry()
@@ -279,6 +324,11 @@ public final class ScanFlowController {
 
     /// Ends the screen session. The token is invalidated before the dedupe is
     /// reset, so late events cannot touch the clean state.
+    ///
+    /// An accepted sale write that is already running is not cancelled: it
+    /// finishes and plays its one beep, and its banner is dropped because this
+    /// session no longer exists. A read that has not reached its commit boundary
+    /// is cancelled with no cart write at all.
     public func endSession() {
         sessions.close()
         session = nil
@@ -291,17 +341,30 @@ public final class ScanFlowController {
         onChange?()
     }
 
+    /// Waits for an accepted sale write to finish.
+    ///
+    /// An explicit navigation calls this after `endSession()` so the next screen
+    /// always opens on the cart the scan committed, and the beep belongs to a
+    /// step the owner saw accepted. It returns immediately when no write is in
+    /// flight.
+    public func waitForPendingCommit() async {
+        guard isCommitting else { return }
+        await withCheckedContinuation { continuation in
+            commitWaiters.append(continuation)
+        }
+    }
+
     /// One camera callback. Repeated detections of a code already acted on are
-    /// dropped until the presence probe reports that the frame is empty.
+    /// dropped until that code's own absence run completes.
     public func handleDetection(
         _ codes: [String],
         session: ScanSessionToken,
         requiresCatalogWork: Bool,
-        resolver: @escaping @MainActor (String, Bool) async -> ScanSessionResolution
+        resolver: @escaping @MainActor (String, Bool) async -> ScanReadResolution
     ) {
         guard sessions.isCurrent(session) else { return }
         // A decode is itself proof that something is visible, so it cancels any
-        // absence streak that a quiet probe may have started.
+        // absence run for the codes it carries.
         gate.noteVisible(codes)
         guard !isWorking else { return }
         guard let code = gate.record(codes) else { return }
@@ -321,16 +384,16 @@ public final class ScanFlowController {
         }
     }
 
-    /// One frame-presence probe. Empty codes are the only signal that re-arms a
-    /// held code; a stale session is dropped.
-    public func observePresence(_ codes: [String], session: ScanSessionToken) {
+    /// One frame-presence probe. A probe is the only signal that re-arms a held
+    /// code; a stale session, a late result, or an ambiguous frame is dropped.
+    public func observePresence(_ probe: ScanFrameProbe, session: ScanSessionToken) {
         guard sessions.isCurrent(session) else { return }
-        gate.observePresence(codes)
+        gate.observe(probe)
     }
 
     public func submitManualCode(
         requiresCatalogWork: Bool,
-        resolver: @MainActor (String, Bool) async -> ScanSessionResolution
+        resolver: @MainActor (String, Bool) async -> ScanReadResolution
     ) async {
         switch ScanManualSubmission.evaluate(rawCode: manualCode, isWorking: isWorking) {
         case .busy(let message):
@@ -384,7 +447,7 @@ public final class ScanFlowController {
         fromCamera: Bool,
         requiresCatalogWork: Bool,
         session: ScanSessionToken,
-        resolver: @MainActor (String, Bool) async -> ScanSessionResolution
+        resolver: @MainActor (String, Bool) async -> ScanReadResolution
     ) async {
         guard sessions.isCurrent(session) else { return }
         if !fromCamera && isWorking {
@@ -397,26 +460,73 @@ public final class ScanFlowController {
             onChange?()
         }
 
-        let resolution = await resolver(code, fromCamera)
-        // The screen may have closed, or a new session may have begun, while the
-        // lookup was running. The result belongs to a dead session: drop it
-        // without touching state that a newer session owns.
+        let read = await resolver(code, fromCamera)
+
+        // The read is the last step before the cart can change. The screen may
+        // have closed, or a new session may have begun, while it ran: drop the
+        // scan here, with no write and no beep, because nothing was accepted.
+        guard sessions.isCurrent(session) else { return }
+
+        switch read {
+        case .settled(let resolution):
+            // A read-only outcome can report text, never an addition: it shows
+            // its banner and never beeps.
+            publish(resolution, session: session, requiresCatalogWork: requiresCatalogWork)
+
+        case .commit(let commit):
+            // Commit boundary crossed: the session was live when the read
+            // found a sellable unit, so one unit is written and one beep plays.
+            // Closing the screen mid-write cannot cancel or duplicate it; only
+            // the banner is dropped, because its session is gone.
+            await runCommit(commit, session: session, requiresCatalogWork: requiresCatalogWork)
+        }
+    }
+
+    /// Runs one accepted cart write to completion and reports its result.
+    private func runCommit(
+        _ commit: ScanCartCommit,
+        session: ScanSessionToken,
+        requiresCatalogWork: Bool
+    ) async {
+        isCommitting = true
+        let resolution = await commit.perform()
+        isCommitting = false
+        finishCommitWaiters()
+
+        if resolution.triggersSuccessBeep {
+            successBeepCount += 1
+        }
+        publish(resolution, session: session, requiresCatalogWork: requiresCatalogWork)
+        if resolution.triggersSuccessBeep {
+            onSuccessBeep?()
+        }
+    }
+
+    /// Publishes a resolution only while the session that asked is still the
+    /// current one. A dead session keeps its clean state for the next screen.
+    private func publish(
+        _ resolution: ScanSessionResolution,
+        session: ScanSessionToken,
+        requiresCatalogWork: Bool
+    ) {
         guard sessions.isCurrent(session) else { return }
         if let updatedOutcome = resolution.outcome {
             outcome = updatedOutcome
         }
         errorMessage = resolution.errorMessage
-        let shouldBeep = resolution.triggersSuccessBeep
-        if shouldBeep {
-            successBeepCount += 1
-        }
         if requiresCatalogWork {
             isWorking = false
         }
         waitMessage = nil
         onChange?()
-        if shouldBeep {
-            onSuccessBeep?()
+    }
+
+    private func finishCommitWaiters() {
+        guard !commitWaiters.isEmpty else { return }
+        let waiting = commitWaiters
+        commitWaiters.removeAll()
+        for continuation in waiting {
+            continuation.resume()
         }
     }
 }

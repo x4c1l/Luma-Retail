@@ -173,6 +173,8 @@ final class ScanModel: ObservableObject {
     let mode: ScanMode
     /// Token of the scan session this model is showing. Camera callbacks and
     /// lookups carry it, so anything issued before the screen closed is dropped.
+    /// A sale read that already reached its commit boundary still finishes its
+    /// one cart write, with one beep, when the screen closes during it.
     private(set) var sessionToken: ScanSessionToken
     private let store: any BarcodeStore
     private let cart: CartModel?
@@ -209,8 +211,11 @@ final class ScanModel: ObservableObject {
         self.flow.onChange = { [weak self] in
             self?.syncFromFlow()
         }
-        self.flow.onSuccessBeep = { [weak self] in
-            self?.soundPlayer.playSuccessBeep()
+        // The player is captured strongly: an accepted sale write may finish
+        // after the screen is gone, and that write still owes its one beep.
+        let soundPlayer = self.soundPlayer
+        self.flow.onSuccessBeep = {
+            soundPlayer.playSuccessBeep()
         }
     }
 
@@ -236,15 +241,16 @@ final class ScanModel: ObservableObject {
             session: session,
             requiresCatalogWork: mode.catalogMode != nil
         ) { [weak self] code, fromCamera in
-            guard let self else { return ScanSessionResolution() }
-            return await self.performLookup(code, fromCamera: fromCamera)
+            guard let self else { return .settled(ScanSessionResolution()) }
+            return await self.performRead(code, fromCamera: fromCamera)
         }
     }
 
-    /// One frame-presence probe from the camera: the codes visible right now,
-    /// or none. Only a full run of empty probes re-arms a held code.
-    func observePresence(_ codes: [String], session: ScanSessionToken) {
-        flow.observePresence(codes, session: session)
+    /// One frame-presence probe from the camera: the codes that frame could
+    /// read, its capture sequence, and whether it held an undecodable barcode.
+    /// Only a code's own run of unambiguous absent probes re-arms it.
+    func observePresence(_ probe: ScanFrameProbe, session: ScanSessionToken) {
+        flow.observePresence(probe, session: session)
     }
 
     /// Starts a fresh session and invalidates everything issued before it.
@@ -260,8 +266,8 @@ final class ScanModel: ObservableObject {
         await flow.submitManualCode(
             requiresCatalogWork: mode.catalogMode != nil
         ) { [weak self] code, fromCamera in
-            guard let self else { return ScanSessionResolution() }
-            return await self.performLookup(code, fromCamera: fromCamera)
+            guard let self else { return .settled(ScanSessionResolution()) }
+            return await self.performRead(code, fromCamera: fromCamera)
         }
     }
 
@@ -288,9 +294,19 @@ final class ScanModel: ObservableObject {
 
     /// Called when the view closes: invalidates the session token, then clears
     /// the dedupe, so a camera callback still in flight cannot add a unit to the
-    /// next screen.
+    /// next screen. A sale write that already started keeps running; use
+    /// `finishAndWait()` when navigation must not happen before it settles.
     func finish() {
         flow.endSession()
+    }
+
+    /// Ends the session and waits for an accepted cart write to settle. Explicit
+    /// navigation (`Tutup`, `Lihat keranjang`, `Tambah produk`) goes through
+    /// this, so the next screen always opens on the cart the scan committed and
+    /// its single beep has already played.
+    func finishAndWait() async {
+        flow.endSession()
+        await flow.waitForPendingCommit()
     }
 
     private func syncFromFlow() {
@@ -303,32 +319,80 @@ final class ScanModel: ObservableObject {
         if successBeepCount != flow.successBeepCount { successBeepCount = flow.successBeepCount }
     }
 
-    private func performLookup(_ code: String, fromCamera: Bool) async -> ScanSessionResolution {
+    /// The catalog read half of one scan. A `.sale` read that finds a sellable
+    /// unit returns `.commit`, and the flow writes the cart at its own commit
+    /// boundary: the read itself never mutates and never beeps.
+    private func performRead(_ code: String, fromCamera: Bool) async -> ScanReadResolution {
         guard let catalogMode = mode.catalogMode else {
             // Capture returns the text to the form; no catalog read or beep.
-            return ScanSessionResolution(
-                outcome: .captured(code: code),
-                errorMessage: nil,
-                triggersSuccessBeep: false
+            return .settled(
+                ScanSessionResolution(
+                    outcome: .captured(code: code),
+                    errorMessage: nil,
+                    triggersSuccessBeep: false
+                )
             )
         }
 
         switch catalogMode {
         case .sale:
             guard let cart else {
-                return ScanSessionResolution(
-                    outcome: .invalid(message: "Keranjang belum siap."),
-                    errorMessage: nil,
-                    triggersSuccessBeep: false
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: .invalid(message: "Keranjang belum siap."),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
                 )
             }
-            return await BarcodeSaleScanResolver.resolveSale(
+            switch await BarcodeSaleScanResolver.lookupSale(
                 code: code,
-                fromCamera: fromCamera,
                 barcodeStore: store,
                 formatError: StoreErrorMessage.text
-            ) { product, linkedUnit in
-                await cart.addScan(product: product, linkedUnit: linkedUnit)
+            ) {
+            case .sellable(let product, let linkedUnit):
+                return .commit(
+                    ScanCartCommit {
+                        switch await cart.addScan(product: product, linkedUnit: linkedUnit) {
+                        case .added(let draft):
+                            return BarcodeSaleScanResolver.addedResolution(
+                                product: product,
+                                linkedUnit: linkedUnit,
+                                draft: draft
+                            )
+                        case .failed(let message):
+                            return ScanSessionResolution(
+                                outcome: .invalid(message: message),
+                                errorMessage: message,
+                                triggersSuccessBeep: false
+                            )
+                        }
+                    }
+                )
+            case .archived(let product):
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: .archived(name: product.name),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
+                )
+            case .unknown:
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: .unknown(code: code),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
+                )
+            case .failed(let message):
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: fromCamera ? nil : .invalid(message: message),
+                        errorMessage: message,
+                        triggersSuccessBeep: false
+                    )
+                )
             }
 
         case .lookup:
@@ -336,22 +400,28 @@ final class ScanModel: ObservableObject {
                 let match = try await store.matchScanTarget(code)
                 switch match {
                 case .active(let product, _):
-                    return ScanSessionResolution(
-                        outcome: .matched(productID: product.id, name: product.name),
-                        errorMessage: nil,
-                        triggersSuccessBeep: false
+                    return .settled(
+                        ScanSessionResolution(
+                            outcome: .matched(productID: product.id, name: product.name),
+                            errorMessage: nil,
+                            triggersSuccessBeep: false
+                        )
                     )
                 case .archived(let product):
-                    return ScanSessionResolution(
-                        outcome: .archived(name: product.name),
-                        errorMessage: nil,
-                        triggersSuccessBeep: false
+                    return .settled(
+                        ScanSessionResolution(
+                            outcome: .archived(name: product.name),
+                            errorMessage: nil,
+                            triggersSuccessBeep: false
+                        )
                     )
                 case .unknown:
-                    return ScanSessionResolution(
-                        outcome: .unknown(code: code),
-                        errorMessage: nil,
-                        triggersSuccessBeep: false
+                    return .settled(
+                        ScanSessionResolution(
+                            outcome: .unknown(code: code),
+                            errorMessage: nil,
+                            triggersSuccessBeep: false
+                        )
                     )
                 }
             } catch {
@@ -359,10 +429,12 @@ final class ScanModel: ObservableObject {
                     for: error,
                     fallback: "Kode gagal diperiksa. Coba lagi."
                 )
-                return ScanSessionResolution(
-                    outcome: fromCamera ? nil : .invalid(message: message),
-                    errorMessage: message,
-                    triggersSuccessBeep: false
+                return .settled(
+                    ScanSessionResolution(
+                        outcome: fromCamera ? nil : .invalid(message: message),
+                        errorMessage: message,
+                        triggersSuccessBeep: false
+                    )
                 )
             }
         }

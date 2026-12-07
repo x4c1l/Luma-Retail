@@ -41,9 +41,9 @@ struct BarcodeSourceStart: Equatable {
 ///
 /// The real implementation lives in a separate file behind `#if os(iOS)`, so
 /// the decision logic and the SwiftUI layout stay parsable and testable on
-/// Linux. Two values cross the boundary as text: the codes in one decode
-/// callback, and the codes the frame-presence probe can see (empty means it saw
-/// no barcode at all).
+/// Linux. Two values cross the boundary: the codes in one decode callback, and
+/// a frame-presence probe carrying the codes one video frame could read, its
+/// capture sequence, and whether the frame held an undecodable barcode.
 ///
 /// Both callbacks carry the session token they belong to. `stop()` invalidates
 /// that token and drops the handlers on the main actor, so a callback already
@@ -62,7 +62,7 @@ protocol BarcodeSource: AnyObject {
     /// and the session token it belongs to.
     func start(
         onDetect: @escaping @MainActor (ScanSessionToken, [String]) -> Void,
-        onPresence: @escaping @MainActor (ScanSessionToken, [String]) -> Void
+        onPresence: @escaping @MainActor (ScanSessionToken, ScanFrameProbe) -> Void
     ) async -> BarcodeSourceStart
     /// Stops the session and invalidates its token. Called when the view closes
     /// or the app goes inactive.
@@ -83,7 +83,7 @@ final class UnavailableBarcodeSource: BarcodeSource {
 
     func start(
         onDetect: @escaping @MainActor (ScanSessionToken, [String]) -> Void,
-        onPresence: @escaping @MainActor (ScanSessionToken, [String]) -> Void
+        onPresence: @escaping @MainActor (ScanSessionToken, ScanFrameProbe) -> Void
     ) async -> BarcodeSourceStart {
         status = .unavailable
         return BarcodeSourceStart(status: .unavailable, session: nil)
