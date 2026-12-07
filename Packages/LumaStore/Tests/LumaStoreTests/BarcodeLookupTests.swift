@@ -30,7 +30,9 @@ final class BarcodeLookupTests: XCTestCase {
     }
 
     func testActiveProductIsMatchedWithLeadingZerosIntact() async throws {
-        let (database, store) = try await makeStore()
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
         let product = try await makeProduct(store: store, barcode: "0123456789012")
 
         let match = try await store.matchBarcode("0123456789012")
@@ -48,7 +50,9 @@ final class BarcodeLookupTests: XCTestCase {
     }
 
     func testTheLookupIsExactAndDoesNotParseTheCodeAsANumber() async throws {
-        let (database, store) = try await makeStore()
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
         _ = try await makeProduct(store: store, barcode: "012345")
 
         // Dropping the leading zero must not find the product.
@@ -67,7 +71,9 @@ final class BarcodeLookupTests: XCTestCase {
     }
 
     func testUnknownCodeMatchesNothingAndWritesNothing() async throws {
-        let (database, store) = try await makeStore()
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
         _ = try await makeProduct(store: store, barcode: "0896123")
 
         guard case .unknown = try await store.matchBarcode("9999999") else {
@@ -82,7 +88,9 @@ final class BarcodeLookupTests: XCTestCase {
     }
 
     func testArchivedProductIsIdentifiedAndIsNotSold() async throws {
-        let (database, store) = try await makeStore()
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
         let product = try await makeProduct(store: store, barcode: "04210005")
         try await store.archiveProduct(id: product.id)
 
@@ -101,7 +109,9 @@ final class BarcodeLookupTests: XCTestCase {
     }
 
     func testTextCodesMatchExactly() async throws {
-        let (database, store) = try await makeStore()
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
         _ = try await makeProduct(store: store, name: "Sabun", barcode: "ABC-128")
 
         guard case .active(let summary) = try await store.matchBarcode("ABC-128") else {
@@ -118,7 +128,9 @@ final class BarcodeLookupTests: XCTestCase {
     /// SCN-01 sale context: a matched scan adds exactly one base increment to
     /// the open cart, on one line, and a second scan grows that same line.
     func testAMatchedSaleAddsOneIncrementToTheOpenCart() async throws {
-        let (database, store) = try await makeStore()
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
         let product = try await store.createProduct(
             ProductDraft(
                 name: "Gula Pasir",
@@ -161,7 +173,9 @@ final class BarcodeLookupTests: XCTestCase {
     /// The match itself never writes: the cart only changes when the sale path
     /// adds the product.
     func testAMatchLeavesTheCartUntouched() async throws {
-        let (database, store) = try await makeStore()
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
         _ = try await makeProduct(store: store, barcode: "04210005")
 
         _ = try await store.matchBarcode("04210005")
@@ -175,13 +189,244 @@ final class BarcodeLookupTests: XCTestCase {
     }
 
     func testBlankCodeIsRejected() async throws {
-        let (database, store) = try await makeStore()
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
         do {
             _ = try await store.matchBarcode("   ")
             XCTFail("a blank code must be rejected")
         } catch let error as StoreError {
             XCTAssertEqual(error, .invalidValue("Kode barcode kosong."))
         }
+        await store.close()
+        _ = database
+    }
+
+    @MainActor
+    func testBatch3D12SaleSequenceAHoldBReAimAForeignArchivedAndLinkedUnitWithRealSQLite() async throws {
+        final class ManualClock: @unchecked Sendable {
+            var now: TimeInterval = 0
+        }
+
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
+        let codeA = "0089988662014"
+        let codeB = "8998866200021"
+        let codeBDus = "18998866200028"
+        let codeBPaletNoPrice = "28998866200025"
+        let codeArchived = "8990007777777"
+        let codeForeign = "8990001122334"
+
+        let productA = try await store.createProduct(
+            ProductDraft(
+                name: "Mi Goreng",
+                baseUnitLabel: "bungkus",
+                sellingPriceRupiah: 3_500,
+                barcode: codeA,
+                openingQuantity: Quantity(thousandths: 40_000)
+            )
+        )
+        let productB = try await store.createProduct(
+            ProductDraft(
+                name: "Teh Botol",
+                baseUnitLabel: "botol",
+                sellingPriceRupiah: 5_000,
+                barcode: codeB,
+                openingQuantity: Quantity(thousandths: 48_000)
+            )
+        )
+        let dusB = try await store.createUnit(
+            UnitDraft(
+                productID: productB.id,
+                label: "Dus",
+                factor: Quantity(thousandths: 24_000),
+                sellingPriceRupiah: 110_000,
+                barcode: codeBDus
+            )
+        )
+        _ = try await store.createUnit(
+            UnitDraft(
+                productID: productB.id,
+                label: "Palet",
+                factor: Quantity(thousandths: 240_000),
+                sellingPriceRupiah: nil,
+                barcode: codeBPaletNoPrice
+            )
+        )
+        let archivedProduct = try await store.createProduct(
+            ProductDraft(
+                name: "Kopi Lama",
+                baseUnitLabel: "bungkus",
+                sellingPriceRupiah: 2_500,
+                barcode: codeArchived
+            )
+        )
+        try await store.archiveProduct(id: archivedProduct.id)
+
+        let clock = ManualClock()
+        let controller = ScanFlowController(cooldown: 2, clock: { clock.now })
+        var beeps = 0
+        controller.onSuccessBeep = { beeps += 1 }
+
+        let runCameraFrame: @MainActor ([String], TimeInterval) async -> Void = { codes, timestamp in
+            clock.now = timestamp
+            controller.handleDetection(codes, requiresCatalogWork: true) { detected, fromCamera in
+                await BarcodeSaleScanResolver.resolveSale(
+                    code: detected,
+                    fromCamera: fromCamera,
+                    barcodeStore: store,
+                    cartStore: store
+                )
+            }
+            await Task.yield()
+            while controller.isWorking {
+                await Task.yield()
+            }
+        }
+
+        // 1. Scan A (leading zero intact) -> +1 bungkus, 1 beep.
+        await runCameraFrame([codeA], 0.0)
+        var cart = try await store.currentCart()
+        XCTAssertEqual(cart.lines.count, 1)
+        XCTAssertEqual(cart.lines.first?.productID, productA.id)
+        XCTAssertEqual(cart.lines.first?.quantity, .one)
+        XCTAssertEqual(cart.total, Money(rupiah: 3_500))
+        XCTAssertEqual(beeps, 1)
+
+        // 2. Hold A continuously in view -> no extra unit, no extra beep.
+        for heldAt in [0.25, 0.60, 1.00, 1.35] {
+            await runCameraFrame([codeA], heldAt)
+        }
+        cart = try await store.currentCart()
+        XCTAssertEqual(cart.lines.count, 1)
+        XCTAssertEqual(cart.lines.first?.quantity, .one)
+        XCTAssertEqual(beeps, 1)
+
+        // 3. Aim at B immediately -> +1 botol, 2nd beep.
+        await runCameraFrame([codeB], 1.55)
+        cart = try await store.currentCart()
+        XCTAssertEqual(cart.lines.count, 2)
+        XCTAssertEqual(cart.total, Money(rupiah: 8_500))
+        XCTAssertEqual(beeps, 2)
+
+        // 4. Deliberately re-aim A after >= 2.0 s out of view (3.45 - 1.35 = 2.10 s, zero empty frames) -> A x2, B x1, 3rd beep.
+        await runCameraFrame([codeA], 3.45)
+        cart = try await store.currentCart()
+        XCTAssertEqual(cart.lines.count, 2)
+        let lineA = try XCTUnwrap(cart.lines.first { $0.productID == productA.id })
+        let lineBBase = try XCTUnwrap(cart.lines.first { $0.productID == productB.id && $0.productUnitID == productB.baseUnitID })
+        XCTAssertEqual(lineA.quantity, Quantity(thousandths: 2_000))
+        XCTAssertEqual(lineBBase.quantity, .one)
+        XCTAssertEqual(cart.total, Money(rupiah: 12_000))
+        XCTAssertEqual(beeps, 3)
+
+        // 5. Foreign unknown barcode -> .unknown outcome, cart stays A x2 & B x1, zero beep.
+        await runCameraFrame([codeForeign], 3.80)
+        XCTAssertEqual(controller.outcome, .unknown(code: codeForeign))
+        cart = try await store.currentCart()
+        XCTAssertEqual(cart.lines.count, 2)
+        XCTAssertEqual(cart.total, Money(rupiah: 12_000))
+        XCTAssertEqual(beeps, 3)
+
+        // 6. Archived product barcode -> .archived outcome, cart unchanged, zero beep.
+        await runCameraFrame([codeArchived], 4.10)
+        XCTAssertEqual(controller.outcome, .archived(name: "Kopi Lama"))
+        XCTAssertEqual(beeps, 3)
+
+        // 7. Non-sellable unit barcode (no selling price) -> .invalid outcome, cart unchanged, zero beep.
+        await runCameraFrame([codeBPaletNoPrice], 4.40)
+        guard case .invalid(let paletMessage) = controller.outcome else {
+            return XCTFail("expected invalid outcome for unsellable unit, got \(controller.outcome)")
+        }
+        XCTAssertTrue(paletMessage.contains("Palet"), paletMessage)
+        cart = try await store.currentCart()
+        XCTAssertEqual(cart.lines.count, 2)
+        XCTAssertEqual(cart.total, Money(rupiah: 12_000))
+        XCTAssertEqual(beeps, 3)
+
+        // 8. Linked alternative-unit barcode (`Dus`) -> adds 1 Dus (not 1 botol!), 4th beep.
+        await runCameraFrame([codeBDus], 4.80)
+        cart = try await store.currentCart()
+        XCTAssertEqual(cart.lines.count, 3)
+        let lineBDus = try XCTUnwrap(cart.lines.first { $0.productUnitID == dusB.id })
+        XCTAssertEqual(lineBDus.unitLabel, "Dus")
+        XCTAssertEqual(lineBDus.quantity, .one)
+        XCTAssertEqual(lineBDus.baseQuantity, Quantity(thousandths: 24_000))
+        XCTAssertEqual(lineBDus.unitPrice, Money(rupiah: 110_000))
+        XCTAssertEqual(cart.total, Money(rupiah: 122_000))
+        XCTAssertEqual(beeps, 4)
+
+        await store.close()
+        _ = database
+    }
+
+    func testArchivedAlternativeUnitBarcodeCannotSellBaseUnitAndLosesToActiveReusedOwner() async throws {
+        let database = try makeTestDatabase()
+        let store = try database.open()
+        try await store.saveShop(makeShop())
+        // Alphabetically "Air Mineral" < "Sabun Mandi", testing that bc.is_active DESC wins over p.name.
+        let firstProduct = try await store.createProduct(
+            ProductDraft(
+                name: "Air Mineral",
+                baseUnitLabel: "botol",
+                sellingPriceRupiah: 4_000,
+                barcode: "8991001"
+            )
+        )
+        let boxUnit = try await store.createUnit(
+            UnitDraft(
+                productID: firstProduct.id,
+                label: "Dus",
+                factor: Quantity(thousandths: 24_000),
+                sellingPriceRupiah: 88_000,
+                barcode: "8995555"
+            )
+        )
+        try await store.archiveUnit(id: boxUnit.id)
+
+        // Before reuse: scanning the retired Dus barcode must NOT sell 1 botol of Air Mineral.
+        let retiredResolution = await BarcodeSaleScanResolver.resolveSale(
+            code: "8995555",
+            fromCamera: true,
+            barcodeStore: store,
+            cartStore: store
+        )
+        XCTAssertFalse(retiredResolution.triggersSuccessBeep)
+        guard case .invalid(let retiredMessage) = retiredResolution.outcome else {
+            return XCTFail("expected invalid outcome for archived unit barcode, got \(String(describing: retiredResolution.outcome))")
+        }
+        XCTAssertTrue(retiredMessage.contains("Dus"), retiredMessage)
+        let emptyCart = try await store.currentCart()
+        XCTAssertTrue(emptyCart.isEmpty)
+
+        // After another active product reuses "8995555", the active owner must win.
+        let secondProduct = try await store.createProduct(
+            ProductDraft(
+                name: "Sabun Mandi",
+                baseUnitLabel: "batang",
+                sellingPriceRupiah: 6_000,
+                barcode: "8995555"
+            )
+        )
+        guard case .active(let matchedSummary) = try await store.matchBarcode("8995555") else {
+            return XCTFail("expected active match for reused barcode")
+        }
+        XCTAssertEqual(matchedSummary.id, secondProduct.id)
+
+        let activeResolution = await BarcodeSaleScanResolver.resolveSale(
+            code: "8995555",
+            fromCamera: true,
+            barcodeStore: store,
+            cartStore: store
+        )
+        XCTAssertTrue(activeResolution.triggersSuccessBeep)
+        let updatedCart = try await store.currentCart()
+        XCTAssertEqual(updatedCart.lines.count, 1)
+        XCTAssertEqual(updatedCart.lines.first?.productID, secondProduct.id)
+        XCTAssertEqual(updatedCart.lines.first?.unitLabel, "batang")
+        XCTAssertEqual(updatedCart.total, Money(rupiah: 6_000))
+
         await store.close()
         _ = database
     }

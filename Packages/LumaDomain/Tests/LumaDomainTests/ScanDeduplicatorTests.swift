@@ -64,4 +64,60 @@ final class ScanDeduplicatorTests: XCTestCase {
         XCTAssertNil(gate.record(["0012345\n"], at: 0.10))
         XCTAssertNil(gate.record(["0012345", "0012345"], at: 0.15))
     }
+
+    func testReAimAfterAbsenceWithoutEmptyFramesRearmsOnRealAVFoundationStream() {
+        var gate = ScanDeduplicator(absenceWindow: 2)
+        let codeA = "0089988662014"
+
+        XCTAssertEqual(gate.record([codeA], at: 0.0), codeA)
+        XCTAssertNil(gate.record([codeA], at: 0.2))
+        XCTAssertNil(gate.record([codeA], at: 0.5))
+        // Returning before 2.0 s out of view is still ignored and refreshes sighting.
+        XCTAssertNil(gate.record([codeA], at: 1.9))
+        // Real AVCaptureMetadataOutput emits zero callbacks while no barcode is in view.
+        // Re-entering view >= 2.0 s after 1.9 s must re-arm and act once.
+        XCTAssertEqual(gate.record([codeA], at: 3.95), codeA)
+        XCTAssertNil(gate.record([codeA], at: 4.10))
+    }
+
+    func testBatch3SequenceAHoldBReAimAAndForeignCode() {
+        var gate = ScanDeduplicator(absenceWindow: 2)
+        let codeA = "0089988662014"
+        let codeB = "8998866200021"
+        let foreign = "8990001122334"
+
+        // 1. Scan A, then hold A in frame.
+        XCTAssertEqual(gate.record([codeA], at: 0.0), codeA)
+        for heldAt in [0.2, 0.4, 0.7, 1.0] {
+            XCTAssertNil(gate.record([codeA], at: heldAt))
+        }
+
+        // 2. Different code B scans immediately without waiting for A's cooldown.
+        XCTAssertEqual(gate.record([codeB], at: 1.15), codeB)
+        XCTAssertNil(gate.record([codeB], at: 1.30))
+
+        // 3. Deliberately re-aim A after A has been out of frame >= 2.0 s (since t = 1.0).
+        XCTAssertEqual(gate.record([codeA], at: 3.05), codeA)
+        XCTAssertNil(gate.record([codeA], at: 3.20))
+
+        // 4. Scan foreign/unregistered code once; holding it does not spam lookups.
+        XCTAssertEqual(gate.record([foreign], at: 3.45), foreign)
+        XCTAssertNil(gate.record([foreign], at: 3.65))
+    }
+
+    func testRefreshVisibleDuringInFlightWorkKeepsHeldCodeBlockedWithoutConsumingNewCode() {
+        var gate = ScanDeduplicator(absenceWindow: 2)
+        XCTAssertEqual(gate.record(["AAA"], at: 0.0), "AAA")
+
+        // While catalog work is in flight across t = 0.8..2.1, AAA remains held in view
+        // and BBB enters the frame.
+        gate.refreshVisible(["AAA", "BBB"], at: 0.8)
+        gate.refreshVisible(["AAA", "BBB"], at: 1.5)
+        gate.refreshVisible(["AAA", "BBB"], at: 2.1)
+
+        XCTAssertEqual(gate.blockedCodes, ["AAA"])
+        // Once idle at t = 2.2, AAA must still be blocked (it never left view) while BBB acts.
+        XCTAssertEqual(gate.record(["AAA", "BBB"], at: 2.2), "BBB")
+        XCTAssertNil(gate.record(["AAA", "BBB"], at: 2.3))
+    }
 }

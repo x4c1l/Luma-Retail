@@ -141,6 +141,54 @@ final class CartModel: ObservableObject {
         await addOne(product)
     }
 
+    /// Adds exactly one step of the specific unit linked to the scanned barcode
+    /// (`product.baseIncrement` for base units, `1` whole unit for alternative units)
+    /// and returns the updated draft or the Indonesian failure text.
+    func addScan(
+        product: ProductSummary,
+        linkedUnit: BarcodeLinkedUnit
+    ) async -> ScanCartAddOutcome {
+        guard !isBusy, !isCheckingOut else { return .failed("Tunggu sebentar.") }
+        loadGeneration += 1
+        isBusy = true
+        defer { isBusy = false }
+        discountNotice = nil
+        do {
+            let next = try await store.addToCart(
+                productID: product.id,
+                unitID: linkedUnit.id,
+                quantityThousandths: linkedUnit.saleStep.thousandths
+            )
+            draft = next
+            errorMessage = nil
+            return .added(next)
+        } catch {
+            let message = StoreErrorMessage.text(
+                for: error,
+                fallback: "Produk gagal ditambahkan ke keranjang."
+            )
+            errorMessage = message
+            return .failed(message)
+        }
+    }
+
+    /// Reverses the single-step cart addition shown on Stitch D12's `#scan-match`
+    /// `Batal` control. Decrements the matched unit line when its quantity exceeds
+    /// `addedThousandths`, or removes the line when it matches `addedThousandths`.
+    func undoScanAddition(_ record: ScanAddedRecord) async -> String? {
+        guard let line = draft.lines.first(where: {
+            $0.productID == record.productID && $0.productUnitID == record.unitID
+        }) else {
+            return nil
+        }
+        let remaining = line.quantity.thousandths - record.addedThousandths
+        if remaining > 0 {
+            return await setQuantity(lineID: line.id, thousandths: remaining)
+        }
+        await remove(line)
+        return errorMessage
+    }
+
     private func addOne(_ product: ProductSummary) async -> String? {
         guard !isBusy, !isCheckingOut else { return "Tunggu sebentar." }
         loadGeneration += 1

@@ -2,11 +2,14 @@ import Combine
 import Foundation
 import LumaDomain
 import LumaStore
+#if os(iOS)
+import AVFoundation
+#endif
 
 /// Where a scan happens (D12, Technical Requirements §5). The context is
-/// explicit so the same camera can add a unit, open a product or fill a field.
-enum ScanMode: Equatable {
-    /// D14: a match adds one base increment to the open cart.
+/// explicit so the same camera can add a linked unit, open a product or fill a field.
+enum ScanMode: Equatable, CaseIterable {
+    /// D14: a match adds one step of the barcode's linked unit to the open cart.
     case sale
     /// D06: a match opens the product.
     case lookup
@@ -14,8 +17,7 @@ enum ScanMode: Equatable {
     case capture
 
     /// The modes that read the catalog. A capture answers before any lookup,
-    /// so `apply` cannot be asked for one: the type says so instead of a dead
-    /// branch in the switch (LR-3.2 Bagian C).
+    /// so `performLookup` never queries SQLite for `.capture` (LR-3.2 Bagian C).
     enum CatalogMode: Equatable {
         case sale
         case lookup
@@ -26,6 +28,15 @@ enum ScanMode: Equatable {
         case .sale: return .sale
         case .lookup: return .lookup
         case .capture: return nil
+        }
+    }
+
+    /// Short mode pill text matching Stitch `d12_scanner/code.html:116-118`.
+    var shortLabel: String {
+        switch self {
+        case .sale: return "Jual"
+        case .lookup: return "Cari"
+        case .capture: return "Isi"
         }
     }
 
@@ -44,13 +55,100 @@ enum ScanMode: Equatable {
         case .capture: return "Arahkan kamera ke barcode untuk mengisi kolom barcode."
         }
     }
+
+    /// Viewfinder subtitle matching Stitch `d12_scanner/code.html:128`.
+    var reticleHint: String {
+        switch self {
+        case .sale: return "Jeda aman aktif: scan berulang tidak menggandakan"
+        case .lookup: return "Arahkan kamera ke barcode untuk membuka produk"
+        case .capture: return "Arahkan kamera ke barcode untuk mengisi kolom kode"
+        }
+    }
+
+    /// Primary button label on `#scan-manual` (`d12_scanner/code.html:202`).
+    var manualSubmitTitle: String {
+        switch self {
+        case .sale: return "Cari & tambah ke keranjang"
+        case .lookup: return "Cari produk"
+        case .capture: return "Gunakan kode"
+        }
+    }
+
+    /// Fallback copy when camera access is denied (`d12_scanner/code.html:213`).
+    var deniedDetail: String {
+        switch self {
+        case .sale: return "Tetap bisa jual lewat barcode manual atau cari produk."
+        case .lookup: return "Tetap bisa mencari produk lewat barcode manual di bawah."
+        case .capture: return "Tetap bisa mengisi kolom lewat barcode manual di bawah."
+        }
+    }
+}
+
+/// Audible confirmation boundary behind D12 `.sale` additions.
+@MainActor
+protocol ScanSoundPlaying: AnyObject {
+    func playSuccessBeep()
+}
+
+/// Offline POS barcode scanner tone player backed by `ScannerBeepWaveform` PCM WAV
+/// data in memory. Uses a two-player round-robin pool so rapid consecutive scans
+/// (`A` then `B`) never drop or clip the second beep.
+@MainActor
+final class SystemScanSoundPlayer: ScanSoundPlaying {
+    #if os(iOS)
+    private let wavData = ScannerBeepWaveform.makeWAVData()
+    private var players: [AVAudioPlayer] = []
+    private var nextSlot = 0
+
+    init() {
+        for _ in 0..<2 {
+            if let player = try? AVAudioPlayer(
+                data: wavData,
+                fileTypeHint: AVFileType.wav.rawValue
+            ) {
+                player.volume = 0.85
+                player.prepareToPlay()
+                players.append(player)
+            }
+        }
+    }
+    #else
+    init() {}
+    #endif
+
+    func playSuccessBeep() {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+        if players.isEmpty {
+            if let player = try? AVAudioPlayer(
+                data: wavData,
+                fileTypeHint: AVFileType.wav.rawValue
+            ) {
+                player.volume = 0.85
+                player.prepareToPlay()
+                players.append(player)
+            }
+        }
+        guard !players.isEmpty else { return }
+        let player = players[nextSlot % players.count]
+        nextSlot = (nextSlot + 1) % players.count
+        if player.isPlaying {
+            player.stop()
+        }
+        player.currentTime = 0
+        player.play()
+        #endif
+    }
 }
 
 /// D12 scan state and every decision behind it.
 ///
-/// The view only renders this state and forwards camera callbacks; the code and
-/// busy-gating decisions sit in `LumaDomain` (`BarcodeText`, `ScanDeduplicator`,
-/// `ScanFlowController`) and in `BarcodeStore`, so they are exercised on Linux
+/// The view only renders this state and forwards camera callbacks; the code,
+/// deduplication, busy-gating, and beep-gating decisions sit in `LumaDomain`
+/// (`BarcodeText`, `ScanDeduplicator`, `ScanFlowController`, `ScannerBeepWaveform`)
+/// and in `LumaStore` (`BarcodeSaleScanResolver`), so they are exercised on Linux
 /// without a camera.
 @MainActor
 final class ScanModel: ObservableObject {
@@ -64,33 +162,67 @@ final class ScanModel: ObservableObject {
             }
         }
     }
+    @Published private(set) var lastDetectedCode: String?
     @Published private(set) var isWorking = false
     @Published private(set) var waitMessage: String?
     @Published private(set) var errorMessage: String?
+    @Published private(set) var successBeepCount = 0
+    @Published private(set) var cartLineCount = 0
+    @Published private(set) var cartTotal: Money = .zero
 
+    let mode: ScanMode
     private let store: any BarcodeStore
     private let cart: CartModel?
-    private let mode: ScanMode
     private let flow: ScanFlowController
+    private let soundPlayer: any ScanSoundPlaying
+    private var cartCancellable: AnyCancellable?
 
     init(
         store: any BarcodeStore,
         mode: ScanMode,
         cart: CartModel? = nil,
+        soundPlayer: (any ScanSoundPlaying)? = nil,
         cooldown: TimeInterval = 2,
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.store = store
         self.mode = mode
         self.cart = cart
+        self.soundPlayer = soundPlayer ?? SystemScanSoundPlayer()
         self.flow = ScanFlowController(cooldown: cooldown, clock: clock)
+        if let cart {
+            self.cartLineCount = cart.draft.lines.count
+            self.cartTotal = cart.draft.total
+            self.cartCancellable = cart.$draft.sink { [weak self] draft in
+                guard let self else { return }
+                if self.cartLineCount != draft.lines.count {
+                    self.cartLineCount = draft.lines.count
+                }
+                if self.cartTotal != draft.total {
+                    self.cartTotal = draft.total
+                }
+            }
+        }
         self.flow.onChange = { [weak self] in
             self?.syncFromFlow()
+        }
+        self.flow.onSuccessBeep = { [weak self] in
+            self?.soundPlayer.playSuccessBeep()
         }
     }
 
     var modeTitle: String { mode.title }
     var modeHelper: String { mode.helper }
+    var reticleHint: String { mode.reticleHint }
+    var manualSubmitTitle: String { mode.manualSubmitTitle }
+    var deniedDetail: String { mode.deniedDetail }
+
+    /// Ensures the persisted SQLite cart draft is reflected on the sticky dock
+    /// when D12 opens directly from the center Scan button before D14 was opened.
+    func loadCartIfNeeded() async {
+        guard let cart, cart.lines.isEmpty else { return }
+        await cart.load()
+    }
 
     /// One camera callback. Repeated detections of a code already acted on are
     /// dropped until it leaves the frame for the cooldown.
@@ -115,6 +247,21 @@ final class ScanModel: ObservableObject {
         }
     }
 
+    /// Reverses the last `.added` step when the cashier taps `Batal` on Stitch's
+    /// `#scan-match` confirmation strip, without emitting a success beep.
+    func undoLastAdded() async {
+        guard !isWorking else { return }
+        guard case .added(_, _, _, _, _, let record?) = outcome, let cart else {
+            flow.clearAfterUndo()
+            return
+        }
+        if let message = await cart.undoScanAddition(record) {
+            errorMessage = message
+            return
+        }
+        flow.clearAfterUndo()
+    }
+
     /// Clears the last result so the next scan starts from a clean banner.
     /// Rearms the dedupe too: the owner explicitly asked to scan again.
     func scanAgain() {
@@ -129,81 +276,75 @@ final class ScanModel: ObservableObject {
     private func syncFromFlow() {
         if outcome != flow.outcome { outcome = flow.outcome }
         if manualCode != flow.manualCode { manualCode = flow.manualCode }
+        if lastDetectedCode != flow.lastDetectedCode { lastDetectedCode = flow.lastDetectedCode }
         if isWorking != flow.isWorking { isWorking = flow.isWorking }
         if waitMessage != flow.waitMessage { waitMessage = flow.waitMessage }
         if errorMessage != flow.errorMessage { errorMessage = flow.errorMessage }
+        if successBeepCount != flow.successBeepCount { successBeepCount = flow.successBeepCount }
     }
 
     private func performLookup(_ code: String, fromCamera: Bool) async -> ScanSessionResolution {
         guard let catalogMode = mode.catalogMode else {
-            // Capture returns the text to the form; no catalog read is needed.
-            return ScanSessionResolution(outcome: .captured(code: code), errorMessage: nil)
-        }
-
-        do {
-            let match = try await store.matchBarcode(code)
-            switch match {
-            case .active(let product):
-                return await apply(match: product, mode: catalogMode)
-            case .archived(let product):
-                return ScanSessionResolution(
-                    outcome: .archived(name: product.name),
-                    errorMessage: nil
-                )
-            case .unknown:
-                return ScanSessionResolution(
-                    outcome: .unknown(code: code),
-                    errorMessage: nil
-                )
-            }
-        } catch {
-            let message = StoreErrorMessage.text(
-                for: error,
-                fallback: "Kode gagal diperiksa. Coba lagi."
-            )
+            // Capture returns the text to the form; no catalog read or beep.
             return ScanSessionResolution(
-                outcome: fromCamera ? nil : .invalid(message: message),
-                errorMessage: message
+                outcome: .captured(code: code),
+                errorMessage: nil,
+                triggersSuccessBeep: false
             )
         }
-    }
 
-    private func apply(
-        match product: ProductSummary,
-        mode: ScanMode.CatalogMode
-    ) async -> ScanSessionResolution {
-        switch mode {
+        switch catalogMode {
         case .sale:
             guard let cart else {
                 return ScanSessionResolution(
                     outcome: .invalid(message: "Keranjang belum siap."),
-                    errorMessage: nil
+                    errorMessage: nil,
+                    triggersSuccessBeep: false
                 )
             }
-            if let message = await cart.addScan(product) {
-                return ScanSessionResolution(
-                    outcome: .invalid(message: message),
-                    errorMessage: message
-                )
+            return await BarcodeSaleScanResolver.resolveSale(
+                code: code,
+                fromCamera: fromCamera,
+                barcodeStore: store,
+                formatError: StoreErrorMessage.text
+            ) { product, linkedUnit in
+                await cart.addScan(product: product, linkedUnit: linkedUnit)
             }
-            let cartQuantityText = cart.draft.lines
-                .first { $0.productID == product.id && $0.factor.thousandths == 1_000 }?
-                .quantity.displayText ?? product.baseIncrement.displayText
-            return ScanSessionResolution(
-                outcome: .added(
-                    name: product.name,
-                    quantityText: product.baseIncrement.displayText,
-                    unitLabel: product.baseUnitLabel,
-                    cartQuantityText: cartQuantityText,
-                    cartLineCount: cart.draft.lines.count
-                ),
-                errorMessage: nil
-            )
+
         case .lookup:
-            return ScanSessionResolution(
-                outcome: .matched(productID: product.id, name: product.name),
-                errorMessage: nil
-            )
+            do {
+                let match = try await store.matchScanTarget(code)
+                switch match {
+                case .active(let product, _):
+                    return ScanSessionResolution(
+                        outcome: .matched(productID: product.id, name: product.name),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
+                case .archived(let product):
+                    return ScanSessionResolution(
+                        outcome: .archived(name: product.name),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
+                case .unknown:
+                    return ScanSessionResolution(
+                        outcome: .unknown(code: code),
+                        errorMessage: nil,
+                        triggersSuccessBeep: false
+                    )
+                }
+            } catch {
+                let message = StoreErrorMessage.text(
+                    for: error,
+                    fallback: "Kode gagal diperiksa. Coba lagi."
+                )
+                return ScanSessionResolution(
+                    outcome: fromCamera ? nil : .invalid(message: message),
+                    errorMessage: message,
+                    triggersSuccessBeep: false
+                )
+            }
         }
     }
 }

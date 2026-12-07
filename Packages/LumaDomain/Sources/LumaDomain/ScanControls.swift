@@ -29,6 +29,24 @@ public enum ScanZoomCycle {
 }
 
 public enum ScanConfirmationCopy {
+    /// Stitch `#scan-match` title showing the matched product and added linked unit.
+    public static func addedTitle(
+        productName: String,
+        addedQuantity: String,
+        unitLabel: String
+    ) -> String {
+        "\(productName) (+\(addedQuantity) \(unitLabel))"
+    }
+
+    /// Stitch `#scan-match` subtitle pairing unit price with the running cart quantity.
+    public static func addedSubtitle(
+        unitPrice: Money,
+        cartQuantity: String,
+        unitLabel: String
+    ) -> String {
+        "\(MoneyText.rupiah(unitPrice)) · Di keranjang \(cartQuantity) \(unitLabel)"
+    }
+
     /// Confirmation detail showing both the scanned increment and total in cart.
     public static func addedDetail(
         productName: String,
@@ -39,9 +57,94 @@ public enum ScanConfirmationCopy {
         "\(productName) +\(addedQuantity) \(unitLabel) · Di keranjang: \(cartQuantity) \(unitLabel)"
     }
 
+    /// Item badge on Stitch D12's sticky cart dock (`"2 item"`).
+    public static func cartItemBadge(distinctLineCount: Int) -> String {
+        "\(max(0, distinctLineCount)) item"
+    }
+
     /// Label for the visible cart shortcut in `.sale` mode.
     public static func openCartTitle(distinctLineCount: Int) -> String {
         distinctLineCount > 0 ? "Buka keranjang (\(distinctLineCount))" : "Buka keranjang"
+    }
+}
+
+/// Pure Foundation PCM RIFF/WAVE generator for the D12 POS barcode scanner beep.
+///
+/// Synthesizing the 16-bit mono WAV tone in memory keeps the audio 100% offline
+/// without external asset files while preventing speaker clicks via short fade ramps.
+public enum ScannerBeepWaveform {
+    public static let defaultFrequencyHz: Double = 2_500
+    public static let defaultDurationSeconds: Double = 0.08
+    public static let defaultSampleRate: Int = 44_100
+    public static let defaultAmplitude: Double = 0.55
+
+    public static func makeWAVData(
+        frequencyHz: Double = defaultFrequencyHz,
+        durationSeconds: Double = defaultDurationSeconds,
+        sampleRate: Int = defaultSampleRate,
+        amplitude: Double = defaultAmplitude
+    ) -> Data {
+        let safeRate = max(8_000, sampleRate)
+        let safeDuration = max(0.01, durationSeconds)
+        let safeAmplitude = min(max(0.0, amplitude), 1.0)
+        let sampleCount = max(2, Int((safeDuration * Double(safeRate)).rounded()))
+        let dataBytes = sampleCount * 2
+        let riffChunkSize = UInt32(36 + dataBytes)
+        let byteRate = UInt32(safeRate * 2)
+
+        var buffer = Data(capacity: 44 + dataBytes)
+        buffer.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
+        appendUInt32LE(riffChunkSize, to: &buffer)
+        buffer.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
+        buffer.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
+        appendUInt32LE(16, to: &buffer)                     // PCM fmt chunk size
+        appendUInt16LE(1, to: &buffer)                      // audioFormat = 1 (PCM)
+        appendUInt16LE(1, to: &buffer)                      // numChannels = 1 (mono)
+        appendUInt32LE(UInt32(safeRate), to: &buffer)       // sampleRate
+        appendUInt32LE(byteRate, to: &buffer)               // byteRate
+        appendUInt16LE(2, to: &buffer)                      // blockAlign
+        appendUInt16LE(16, to: &buffer)                     // bitsPerSample
+        buffer.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
+        appendUInt32LE(UInt32(dataBytes), to: &buffer)
+
+        let attackSamples = max(1, min(sampleCount / 4, Int(0.004 * Double(safeRate))))
+        let decaySamples = max(1, min(sampleCount / 3, Int(0.010 * Double(safeRate))))
+        let angular = 2.0 * Double.pi * frequencyHz / Double(safeRate)
+        let peakScale = safeAmplitude * Double(Int16.max)
+
+        for index in 0..<sampleCount {
+            let envelope: Double
+            if index < attackSamples {
+                envelope = Double(index) / Double(attackSamples)
+            } else if sampleCount - 1 - index < decaySamples {
+                envelope = Double(sampleCount - 1 - index) / Double(decaySamples)
+            } else {
+                envelope = 1.0
+            }
+
+            let phase = angular * Double(index)
+            // Fundamental + light 2nd harmonic produces a distinct retail scanner timbre.
+            let rawWave = 0.88 * sin(phase) + 0.12 * sin(2.0 * phase)
+            let clamped = min(max(rawWave * envelope, -1.0), 1.0)
+            let pcmSample = Int16((clamped * peakScale).rounded())
+            appendInt16LE(pcmSample, to: &buffer)
+        }
+        return buffer
+    }
+
+    private static func appendUInt16LE(_ value: UInt16, to data: inout Data) {
+        let le = value.littleEndian
+        withUnsafeBytes(of: le) { data.append(contentsOf: $0) }
+    }
+
+    private static func appendInt16LE(_ value: Int16, to data: inout Data) {
+        let le = value.littleEndian
+        withUnsafeBytes(of: le) { data.append(contentsOf: $0) }
+    }
+
+    private static func appendUInt32LE(_ value: UInt32, to data: inout Data) {
+        let le = value.littleEndian
+        withUnsafeBytes(of: le) { data.append(contentsOf: $0) }
     }
 }
 
@@ -67,6 +170,27 @@ public enum ScanManualSubmission: Equatable, Sendable {
     }
 }
 
+/// Details of the cart addition just committed by a `.sale` scan, carried on
+/// `ScanSessionOutcome.added` for Stitch `#scan-match` pricing and `Batal` undo.
+public struct ScanAddedRecord: Equatable, Sendable {
+    public let productID: UUID
+    public let unitID: UUID
+    public let addedThousandths: Int64
+    public let unitPrice: Money
+
+    public init(
+        productID: UUID,
+        unitID: UUID,
+        addedThousandths: Int64,
+        unitPrice: Money
+    ) {
+        self.productID = productID
+        self.unitID = unitID
+        self.addedThousandths = addedThousandths
+        self.unitPrice = unitPrice
+    }
+}
+
 /// Result state displayed by D12 Scan screen across `.sale`, `.lookup`, and `.capture`.
 public enum ScanSessionOutcome: Equatable, Sendable {
     case idle
@@ -75,7 +199,8 @@ public enum ScanSessionOutcome: Equatable, Sendable {
         quantityText: String,
         unitLabel: String,
         cartQuantityText: String,
-        cartLineCount: Int
+        cartLineCount: Int,
+        record: ScanAddedRecord? = nil
     )
     case matched(productID: UUID, name: String)
     case captured(code: String)
@@ -88,23 +213,35 @@ public enum ScanSessionOutcome: Equatable, Sendable {
 public struct ScanSessionResolution: Equatable, Sendable {
     public let outcome: ScanSessionOutcome?
     public let errorMessage: String?
+    /// True strictly when a `.sale` scan committed one unit addition to the cart.
+    /// Unknown, archived, invalid/error, lookup, and capture outcomes leave this `false`.
+    public let triggersSuccessBeep: Bool
 
-    public init(outcome: ScanSessionOutcome? = nil, errorMessage: String? = nil) {
+    public init(
+        outcome: ScanSessionOutcome? = nil,
+        errorMessage: String? = nil,
+        triggersSuccessBeep: Bool = false
+    ) {
         self.outcome = outcome
         self.errorMessage = errorMessage
+        self.triggersSuccessBeep = triggersSuccessBeep
     }
 }
 
 /// Portable main-actor scan coordinator governing camera deduplication, busy gating,
-/// and manual code submission without duplicating requests or losing typed text.
+/// success-beep counting, and manual code submission without duplicating requests
+/// or losing typed text.
 @MainActor
 public final class ScanFlowController {
     public private(set) var outcome: ScanSessionOutcome = .idle
     public var manualCode = ""
+    public private(set) var lastDetectedCode: String?
     public private(set) var isWorking = false
     public private(set) var waitMessage: String?
     public private(set) var errorMessage: String?
+    public private(set) var successBeepCount = 0
     public var onChange: (@MainActor () -> Void)?
+    public var onSuccessBeep: (@MainActor () -> Void)?
 
     private let clock: @Sendable () -> TimeInterval
     private var gate: ScanDeduplicator
@@ -122,8 +259,13 @@ public final class ScanFlowController {
         requiresCatalogWork: Bool,
         resolver: @escaping @MainActor (String, Bool) async -> ScanSessionResolution
     ) {
-        guard !isWorking else { return }
-        guard let code = gate.record(codes, at: clock()) else { return }
+        let now = clock()
+        guard !isWorking else {
+            gate.refreshVisible(codes, at: now)
+            return
+        }
+        guard let code = gate.record(codes, at: now) else { return }
+        lastDetectedCode = code
         if requiresCatalogWork {
             isWorking = true
             onChange?()
@@ -155,6 +297,7 @@ public final class ScanFlowController {
         case .submit(let code):
             waitMessage = nil
             manualCode = ""
+            lastDetectedCode = code
             onChange?()
             await resolve(
                 code,
@@ -168,14 +311,27 @@ public final class ScanFlowController {
     public func scanAgain() {
         gate.reset()
         outcome = .idle
+        lastDetectedCode = nil
         waitMessage = nil
         errorMessage = nil
         manualCode = ""
         onChange?()
     }
 
+    /// Clears the match banner and rearms camera dedupe after the cashier taps
+    /// `Batal` on the confirmation card, without altering `successBeepCount`.
+    public func clearAfterUndo() {
+        gate.reset()
+        outcome = .idle
+        lastDetectedCode = nil
+        waitMessage = nil
+        errorMessage = nil
+        onChange?()
+    }
+
     public func finish() {
         gate.reset()
+        lastDetectedCode = nil
         waitMessage = nil
         onChange?()
     }
@@ -195,18 +351,23 @@ public final class ScanFlowController {
             isWorking = true
             onChange?()
         }
-        defer {
-            if requiresCatalogWork {
-                isWorking = false
-            }
-            waitMessage = nil
-            onChange?()
-        }
 
         let resolution = await resolver(code, fromCamera)
         if let updatedOutcome = resolution.outcome {
             outcome = updatedOutcome
         }
         errorMessage = resolution.errorMessage
+        let shouldBeep = resolution.triggersSuccessBeep
+        if shouldBeep {
+            successBeepCount += 1
+        }
+        if requiresCatalogWork {
+            isWorking = false
+        }
+        waitMessage = nil
+        onChange?()
+        if shouldBeep {
+            onSuccessBeep?()
+        }
     }
 }
