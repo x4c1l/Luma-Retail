@@ -34,9 +34,10 @@ struct ScanView: View {
     /// Set as soon as the scan screen is closing or handing over to the cart.
     /// A `start()` that finishes after this must not reopen the camera.
     @State private var isClosing = false
-    /// Set while an explicit navigation waits for an accepted cart write, so a
-    /// second tap cannot hand over twice.
-    @State private var isNavigating = false
+    /// Shared by `Tutup`, `Lihat keranjang`, and `Tambah produk`: the first tap
+    /// claims the screen's one navigation, every later tap on any of them is
+    /// ignored, and the hand-over only happens after an accepted cart write.
+    @State private var navigationGate = ScanNavigationGate()
 
     /// Opens D07 with the unknown code prefilled.
     private let onAddProduct: (String) -> Void
@@ -76,6 +77,11 @@ struct ScanView: View {
         .preferredColorScheme(.dark)
         .toolbar(.hidden, for: .navigationBar)
         .sensoryFeedback(.success, trigger: model.successBeepCount)
+        // Beranda and Keranjang present D12 as a sheet. While an accepted cart
+        // write is running, or a hand-over is waiting for it, a swipe-down would
+        // close the sheet before that write and its one beep agree, so it is
+        // disabled here (in the sheet's own content) and normal when idle.
+        .interactiveDismissDisabled(model.isCommitting || navigationGate.isNavigating)
         .task {
             await model.loadCartIfNeeded()
             await startCamera()
@@ -627,8 +633,7 @@ struct ScanView: View {
 
                     Button {
                         manualFieldFocused = false
-                        Task {
-                            await endScanSessionAndWait()
+                        navigateAfterCommit {
                             onAddProduct(code)
                             dismiss()
                         }
@@ -931,10 +936,7 @@ struct ScanView: View {
 
             Button {
                 manualFieldFocused = false
-                Task {
-                    await endScanSessionAndWait()
-                    onOpenCart()
-                }
+                navigateAfterCommit { onOpenCart() }
             } label: {
                 HStack(spacing: 10) {
                     Text(ScanConfirmationCopy.cartItemBadge(distinctLineCount: model.cartLineCount))
@@ -1002,10 +1004,7 @@ struct ScanView: View {
     }
 
     private func close() {
-        Task {
-            await endScanSessionAndWait()
-            dismiss()
-        }
+        navigateAfterCommit { dismiss() }
     }
 
     /// Ends this scan session before handing control elsewhere (closing the
@@ -1023,17 +1022,24 @@ struct ScanView: View {
         model.finish()
     }
 
-    /// `endScanSession()` plus waiting for a sale write that was already
-    /// accepted. Explicit navigation uses this, so the next screen shows the
-    /// committed cart and the add's single beep has already played.
+    /// The one way out of this screen for `Tutup`, `Lihat keranjang`, and
+    /// `Tambah produk`: claim the screen's single hand-over, end the session,
+    /// then run `action` only after a sale write that was already accepted has
+    /// settled, so the next screen shows the committed cart and the add's one
+    /// beep has already played.
     ///
-    /// A second tap while the first navigation is still waiting for its write is
-    /// ignored, so `Tambah produk` or `Lihat keranjang` can never run twice.
-    private func endScanSessionAndWait() async {
-        guard !isNavigating else { return }
-        isNavigating = true
+    /// The claim is taken synchronously in the button action, before any task is
+    /// created, so two taps in the same run loop cannot both queue a hand-over
+    /// and race on which one wins. Every later tap, on the same button or on
+    /// another one, returns without work. A write that fails or is cancelled
+    /// settles the wait like any other, so the screen can never stay stuck.
+    private func navigateAfterCommit(_ action: @escaping () -> Void) {
+        guard navigationGate.claim() else { return }
         endScanSession()
-        await model.finishAndWait()
+        Task {
+            await model.finishAndWait()
+            action()
+        }
     }
 
     private func announceOutcome(_ outcome: ScanModel.Outcome) {

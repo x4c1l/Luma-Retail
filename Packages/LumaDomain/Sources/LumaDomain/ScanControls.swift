@@ -258,6 +258,28 @@ public enum ScanReadResolution: Sendable {
     case commit(ScanCartCommit)
 }
 
+/// Grants explicit navigation away from the scan screen exactly once.
+///
+/// `Tutup`, `Lihat keranjang`, and `Tambah produk` all run the same sequence:
+/// claim the gate, end the session, wait for an accepted cart write, then hand
+/// over. The gate is shared by the screen, so a second tap, including a tap on a
+/// different button, gets `false` and must not navigate. That is what stops a
+/// double tap from opening the next screen before the cart write finished.
+public struct ScanNavigationGate: Equatable, Sendable {
+    /// True once an explicit navigation has been claimed.
+    public private(set) var isNavigating = false
+
+    public init() {}
+
+    /// Claims this screen's one navigation. `false` means another tap already
+    /// owns it, so the caller must do nothing at all.
+    public mutating func claim() -> Bool {
+        guard !isNavigating else { return false }
+        isNavigating = true
+        return true
+    }
+}
+
 /// Portable main-actor scan coordinator governing camera deduplication, busy gating,
 /// success-beep counting, and manual code submission without duplicating requests
 /// or losing typed text.
@@ -489,9 +511,11 @@ public final class ScanFlowController {
         requiresCatalogWork: Bool
     ) async {
         isCommitting = true
+        onChange?()
         let resolution = await commit.perform()
         isCommitting = false
         finishCommitWaiters()
+        onChange?()
 
         if resolution.triggersSuccessBeep {
             successBeepCount += 1
@@ -500,6 +524,9 @@ public final class ScanFlowController {
         if resolution.triggersSuccessBeep {
             onSuccessBeep?()
         }
+        // A dead session keeps no banner, but the beep it already earned must
+        // still be visible to whoever is counting it.
+        onChange?()
     }
 
     /// Publishes a resolution only while the session that asked is still the

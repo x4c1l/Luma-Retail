@@ -42,6 +42,15 @@ final class ScanCommitBoundaryTests: XCTestCase {
             )
         }
 
+        /// What the paused cart write resolves to when SQLite refuses it.
+        func failedCommit(message: String) -> ScanSessionResolution {
+            ScanSessionResolution(
+                outcome: .invalid(message: message),
+                errorMessage: message,
+                triggersSuccessBeep: false
+            )
+        }
+
         /// What the paused cart write resolves to: one added unit, one beep.
         func finishCommit(code: String = "0089988662014") -> ScanSessionResolution {
             cartCounts[code, default: 0] += 1
@@ -300,5 +309,102 @@ final class ScanCommitBoundaryTests: XCTestCase {
         }
         await detect(["0089988662014", "8998866200021"])
         XCTAssertEqual(lookupCodes, ["0089988662014", "8998866200021", "0089988662014"])
+    }
+
+    func testNavigationGateGrantsExactlyOneClaimAcrossButtons() {
+        var gate = ScanNavigationGate()
+        XCTAssertFalse(gate.isNavigating)
+        XCTAssertTrue(gate.claim(), "the first button wins the screen's one navigation")
+        XCTAssertFalse(gate.claim(), "a tap on another button is ignored")
+        XCTAssertFalse(gate.claim(), "a tap on the third button is ignored")
+        XCTAssertTrue(gate.isNavigating)
+
+        var nextScreen = ScanNavigationGate()
+        XCTAssertTrue(nextScreen.claim(), "a new scan screen gets its own single claim")
+    }
+
+    /// The QA blocker: a second tap used to return immediately and navigate
+    /// while the first tap was still waiting for the cart write.
+    func testASecondNavigationTapIsIgnoredWhileTheFirstWaitsForTheCommit() async {
+        let controller = ScanFlowController()
+        guard let session = controller.session else { return XCTFail("no session") }
+        let sale = GatedSale()
+
+        controller.handleDetection(
+            ["0089988662014"],
+            session: session,
+            requiresCatalogWork: true
+        ) { code, _ in
+            await sale.read(code)
+        }
+        while sale.readContinuation == nil { await Task.yield() }
+        sale.readContinuation?.resume(returning: sale.pendingCommit())
+        while !controller.isCommitting { await Task.yield() }
+
+        var gate = ScanNavigationGate()
+        // Tap on `Lihat keranjang`: claims the navigation and waits.
+        XCTAssertTrue(gate.claim())
+        controller.endSession()
+        var firstNavigated = false
+        let firstTap = Task { @MainActor in
+            await controller.waitForPendingCommit()
+            firstNavigated = true
+        }
+        await Task.yield()
+        XCTAssertFalse(firstNavigated, "navigation must wait for the accepted write")
+
+        // Tap on `Tambah produk` while the first is still waiting.
+        XCTAssertFalse(
+            gate.claim(),
+            "a tap on another button must not navigate before the write settles"
+        )
+        XCTAssertFalse(firstNavigated)
+
+        sale.commitContinuation?.resume(returning: sale.finishCommit())
+        await firstTap.value
+        XCTAssertTrue(firstNavigated, "the first tap navigates once")
+        XCTAssertEqual(sale.writeCalls, 1, "the cart is written once")
+    }
+
+    func testAFailedCommitReleasesTheNavigationWaitWithoutDeadlock() async {
+        let controller = ScanFlowController()
+        guard let session = controller.session else { return XCTFail("no session") }
+        var beeps = 0
+        controller.onSuccessBeep = { beeps += 1 }
+        let sale = GatedSale()
+
+        controller.handleDetection(
+            ["0089988662014"],
+            session: session,
+            requiresCatalogWork: true
+        ) { code, _ in
+            await sale.read(code)
+        }
+        while sale.readContinuation == nil { await Task.yield() }
+        sale.readContinuation?.resume(returning: sale.pendingCommit())
+        while !controller.isCommitting { await Task.yield() }
+
+        var gate = ScanNavigationGate()
+        XCTAssertTrue(gate.claim())
+        var navigationFinished = false
+        let navigation = Task { @MainActor in
+            await controller.waitForPendingCommit()
+            navigationFinished = true
+        }
+        await Task.yield()
+        XCTAssertFalse(navigationFinished)
+
+        // SQLite refuses the write: the commit settles as a failure.
+        sale.commitContinuation?.resume(
+            returning: sale.failedCommit(message: "Keranjang gagal disimpan.")
+        )
+        await navigation.value
+
+        XCTAssertTrue(navigationFinished, "a failed write must release the navigation wait")
+        XCTAssertFalse(controller.isCommitting)
+        XCTAssertFalse(controller.isWorking, "the screen is not stuck busy")
+        XCTAssertEqual(beeps, 0, "a failed write plays no beep")
+        XCTAssertEqual(controller.outcome, .invalid(message: "Keranjang gagal disimpan."))
+        XCTAssertFalse(gate.claim(), "the failed navigation still counts as the one attempt")
     }
 }

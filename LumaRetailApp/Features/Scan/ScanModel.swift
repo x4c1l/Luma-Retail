@@ -164,6 +164,10 @@ final class ScanModel: ObservableObject {
     }
     @Published private(set) var lastDetectedCode: String?
     @Published private(set) var isWorking = false
+    /// True while an accepted sale write is running. The scan screen keeps
+    /// swipe-to-dismiss off during it, so the sheet cannot close before the cart
+    /// and its one beep agree.
+    @Published private(set) var isCommitting = false
     @Published private(set) var waitMessage: String?
     @Published private(set) var errorMessage: String?
     @Published private(set) var successBeepCount = 0
@@ -314,6 +318,7 @@ final class ScanModel: ObservableObject {
         if manualCode != flow.manualCode { manualCode = flow.manualCode }
         if lastDetectedCode != flow.lastDetectedCode { lastDetectedCode = flow.lastDetectedCode }
         if isWorking != flow.isWorking { isWorking = flow.isWorking }
+        if isCommitting != flow.isCommitting { isCommitting = flow.isCommitting }
         if waitMessage != flow.waitMessage { waitMessage = flow.waitMessage }
         if errorMessage != flow.errorMessage { errorMessage = flow.errorMessage }
         if successBeepCount != flow.successBeepCount { successBeepCount = flow.successBeepCount }
