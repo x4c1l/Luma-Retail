@@ -231,6 +231,12 @@ public struct ScanSessionResolution: Equatable, Sendable {
 /// Portable main-actor scan coordinator governing camera deduplication, busy gating,
 /// success-beep counting, and manual code submission without duplicating requests
 /// or losing typed text.
+///
+/// Every camera callback, presence probe, and async lookup is bound to the token
+/// of the session it belongs to. Ending the session invalidates the token before
+/// the dedupe state is reset, so a callback that was queued while the screen was
+/// closing, or a lookup that finishes after it, can neither act on the next
+/// session nor beep for it.
 @MainActor
 public final class ScanFlowController {
     public private(set) var outcome: ScanSessionOutcome = .idle
@@ -243,28 +249,62 @@ public final class ScanFlowController {
     public var onChange: (@MainActor () -> Void)?
     public var onSuccessBeep: (@MainActor () -> Void)?
 
-    private let clock: @Sendable () -> TimeInterval
+    private var sessions: ScanSessionRegistry
     private var gate: ScanDeduplicator
+    /// Token of the screen session. `nil` only after `endSession`.
+    public private(set) var session: ScanSessionToken?
 
-    public init(
-        cooldown: TimeInterval = 2,
-        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    ) {
-        self.clock = clock
-        self.gate = ScanDeduplicator(absenceWindow: cooldown)
+    public init(absenceProbesToRearm: Int = 3) {
+        var sessions = ScanSessionRegistry()
+        self.session = sessions.open()
+        self.sessions = sessions
+        self.gate = ScanDeduplicator(absenceProbesToRearm: absenceProbesToRearm)
     }
 
+    /// Starts a fresh screen session. Any callback or lookup still in flight
+    /// under the previous token is dropped.
+    @discardableResult
+    public func beginSession() -> ScanSessionToken {
+        let token = sessions.open()
+        session = token
+        gate.reset()
+        outcome = .idle
+        lastDetectedCode = nil
+        waitMessage = nil
+        errorMessage = nil
+        isWorking = false
+        onChange?()
+        return token
+    }
+
+    /// Ends the screen session. The token is invalidated before the dedupe is
+    /// reset, so late events cannot touch the clean state.
+    public func endSession() {
+        sessions.close()
+        session = nil
+        gate.reset()
+        outcome = .idle
+        lastDetectedCode = nil
+        waitMessage = nil
+        errorMessage = nil
+        isWorking = false
+        onChange?()
+    }
+
+    /// One camera callback. Repeated detections of a code already acted on are
+    /// dropped until the presence probe reports that the frame is empty.
     public func handleDetection(
         _ codes: [String],
+        session: ScanSessionToken,
         requiresCatalogWork: Bool,
         resolver: @escaping @MainActor (String, Bool) async -> ScanSessionResolution
     ) {
-        let now = clock()
-        guard !isWorking else {
-            gate.refreshVisible(codes, at: now)
-            return
-        }
-        guard let code = gate.record(codes, at: now) else { return }
+        guard sessions.isCurrent(session) else { return }
+        // A decode is itself proof that something is visible, so it cancels any
+        // absence streak that a quiet probe may have started.
+        gate.noteVisible(codes)
+        guard !isWorking else { return }
+        guard let code = gate.record(codes) else { return }
         lastDetectedCode = code
         if requiresCatalogWork {
             isWorking = true
@@ -275,9 +315,17 @@ public final class ScanFlowController {
                 code,
                 fromCamera: true,
                 requiresCatalogWork: requiresCatalogWork,
+                session: session,
                 resolver: resolver
             )
         }
+    }
+
+    /// One frame-presence probe. Empty codes are the only signal that re-arms a
+    /// held code; a stale session is dropped.
+    public func observePresence(_ codes: [String], session: ScanSessionToken) {
+        guard sessions.isCurrent(session) else { return }
+        gate.observePresence(codes)
     }
 
     public func submitManualCode(
@@ -295,6 +343,7 @@ public final class ScanFlowController {
             onChange?()
             return
         case .submit(let code):
+            guard let session else { return }
             waitMessage = nil
             manualCode = ""
             lastDetectedCode = code
@@ -303,6 +352,7 @@ public final class ScanFlowController {
                 code,
                 fromCamera: false,
                 requiresCatalogWork: requiresCatalogWork,
+                session: session,
                 resolver: resolver
             )
         }
@@ -329,19 +379,14 @@ public final class ScanFlowController {
         onChange?()
     }
 
-    public func finish() {
-        gate.reset()
-        lastDetectedCode = nil
-        waitMessage = nil
-        onChange?()
-    }
-
     private func resolve(
         _ code: String,
         fromCamera: Bool,
         requiresCatalogWork: Bool,
+        session: ScanSessionToken,
         resolver: @MainActor (String, Bool) async -> ScanSessionResolution
     ) async {
+        guard sessions.isCurrent(session) else { return }
         if !fromCamera && isWorking {
             waitMessage = ScanManualSubmission.busyMessage
             onChange?()
@@ -353,6 +398,10 @@ public final class ScanFlowController {
         }
 
         let resolution = await resolver(code, fromCamera)
+        // The screen may have closed, or a new session may have begun, while the
+        // lookup was running. The result belongs to a dead session: drop it
+        // without touching state that a newer session owns.
+        guard sessions.isCurrent(session) else { return }
         if let updatedOutcome = resolution.outcome {
             outcome = updatedOutcome
         }

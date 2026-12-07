@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import LumaDomain
 
 /// State of the camera behind D12.
 enum BarcodeSourceStatus: Equatable {
@@ -26,25 +27,45 @@ enum BarcodeSourceStatus: Equatable {
     }
 }
 
+/// Result of one `start()` call. The session is the token the source issued; it
+/// is `nil` when the camera never started. A caller must compare it with
+/// `currentSession` before trusting the status, because a `stop()` that lands
+/// while `start()` is awaiting permission makes the result stale.
+struct BarcodeSourceStart: Equatable {
+    let status: BarcodeSourceStatus
+    let session: ScanSessionToken?
+}
+
 /// The thin camera boundary the scan screen depends on (Technical
 /// Requirements §5).
 ///
 /// The real implementation lives in a separate file behind `#if os(iOS)`, so
 /// the decision logic and the SwiftUI layout stay parsable and testable on
-/// Linux. The only value that crosses the boundary is text: the codes seen in
-/// one metadata callback.
+/// Linux. Two values cross the boundary as text: the codes in one decode
+/// callback, and the codes the frame-presence probe can see (empty means it saw
+/// no barcode at all).
+///
+/// Both callbacks carry the session token they belong to. `stop()` invalidates
+/// that token and drops the handlers on the main actor, so a callback already
+/// queued by the camera queue cannot reach the next session.
 @MainActor
 protocol BarcodeSource: AnyObject {
     var status: BarcodeSourceStatus { get }
+    var currentSession: ScanSessionToken? { get }
     var supportsTorch: Bool { get }
     var isTorchOn: Bool { get }
     var supportsZoom: Bool { get }
     var maxZoomFactor: CGFloat { get }
 
     /// Requests permission if needed, starts the session and reports every
-    /// metadata callback. Returns the resulting status.
-    func start(onDetect: @escaping @MainActor ([String]) -> Void) async -> BarcodeSourceStatus
-    /// Stops the session. Called when the view closes or the app goes inactive.
+    /// metadata callback and every presence probe. Returns the resulting status
+    /// and the session token it belongs to.
+    func start(
+        onDetect: @escaping @MainActor (ScanSessionToken, [String]) -> Void,
+        onPresence: @escaping @MainActor (ScanSessionToken, [String]) -> Void
+    ) async -> BarcodeSourceStart
+    /// Stops the session and invalidates its token. Called when the view closes
+    /// or the app goes inactive.
     func stop()
     func setTorch(_ isOn: Bool)
     func setZoom(factor: CGFloat)
@@ -54,14 +75,18 @@ protocol BarcodeSource: AnyObject {
 @MainActor
 final class UnavailableBarcodeSource: BarcodeSource {
     private(set) var status: BarcodeSourceStatus = .unavailable
+    let currentSession: ScanSessionToken? = nil
     let supportsTorch = false
     let isTorchOn = false
     let supportsZoom = false
     let maxZoomFactor: CGFloat = 1
 
-    func start(onDetect: @escaping @MainActor ([String]) -> Void) async -> BarcodeSourceStatus {
+    func start(
+        onDetect: @escaping @MainActor (ScanSessionToken, [String]) -> Void,
+        onPresence: @escaping @MainActor (ScanSessionToken, [String]) -> Void
+    ) async -> BarcodeSourceStart {
         status = .unavailable
-        return status
+        return BarcodeSourceStart(status: .unavailable, session: nil)
     }
 
     func stop() {}

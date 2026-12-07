@@ -204,10 +204,6 @@ final class BarcodeLookupTests: XCTestCase {
 
     @MainActor
     func testBatch3D12SaleSequenceAHoldBReAimAForeignArchivedAndLinkedUnitWithRealSQLite() async throws {
-        final class ManualClock: @unchecked Sendable {
-            var now: TimeInterval = 0
-        }
-
         let database = try makeTestDatabase()
         let store = try database.open()
         try await store.saveShop(makeShop())
@@ -264,14 +260,13 @@ final class BarcodeLookupTests: XCTestCase {
         )
         try await store.archiveProduct(id: archivedProduct.id)
 
-        let clock = ManualClock()
-        let controller = ScanFlowController(cooldown: 2, clock: { clock.now })
+        let controller = ScanFlowController()
+        guard let session = controller.session else { return XCTFail("no session") }
         var beeps = 0
         controller.onSuccessBeep = { beeps += 1 }
 
-        let runCameraFrame: @MainActor ([String], TimeInterval) async -> Void = { codes, timestamp in
-            clock.now = timestamp
-            controller.handleDetection(codes, requiresCatalogWork: true) { detected, fromCamera in
+        let runCameraFrame: @MainActor ([String]) async -> Void = { codes in
+            controller.handleDetection(codes, session: session, requiresCatalogWork: true) { detected, fromCamera in
                 await BarcodeSaleScanResolver.resolveSale(
                     code: detected,
                     fromCamera: fromCamera,
@@ -286,7 +281,7 @@ final class BarcodeLookupTests: XCTestCase {
         }
 
         // 1. Scan A (leading zero intact) -> +1 bungkus, 1 beep.
-        await runCameraFrame([codeA], 0.0)
+        await runCameraFrame([codeA])
         var cart = try await store.currentCart()
         XCTAssertEqual(cart.lines.count, 1)
         XCTAssertEqual(cart.lines.first?.productID, productA.id)
@@ -294,9 +289,10 @@ final class BarcodeLookupTests: XCTestCase {
         XCTAssertEqual(cart.total, Money(rupiah: 3_500))
         XCTAssertEqual(beeps, 1)
 
-        // 2. Hold A continuously in view -> no extra unit, no extra beep.
-        for heldAt in [0.25, 0.60, 1.00, 1.35] {
-            await runCameraFrame([codeA], heldAt)
+        // 2. Hold A continuously in view, including a silent decode gap -> no
+        //    extra unit, no extra beep. Time alone never re-arms a held code.
+        for _ in 0..<4 {
+            await runCameraFrame([codeA])
         }
         cart = try await store.currentCart()
         XCTAssertEqual(cart.lines.count, 1)
@@ -304,14 +300,19 @@ final class BarcodeLookupTests: XCTestCase {
         XCTAssertEqual(beeps, 1)
 
         // 3. Aim at B immediately -> +1 botol, 2nd beep.
-        await runCameraFrame([codeB], 1.55)
+        await runCameraFrame([codeB])
         cart = try await store.currentCart()
         XCTAssertEqual(cart.lines.count, 2)
         XCTAssertEqual(cart.total, Money(rupiah: 8_500))
         XCTAssertEqual(beeps, 2)
 
-        // 4. Deliberately re-aim A after >= 2.0 s out of view (3.45 - 1.35 = 2.10 s, zero empty frames) -> A x2, B x1, 3rd beep.
-        await runCameraFrame([codeA], 3.45)
+        // 4. Deliberately re-aim A after the presence probe saw a full run of
+        //    empty frames -> A x2, B x1, 3rd beep. A decode in between restarts
+        //    the run, so the probes come after the last decode of A.
+        controller.observePresence([], session: session)
+        controller.observePresence([], session: session)
+        controller.observePresence([], session: session)
+        await runCameraFrame([codeA])
         cart = try await store.currentCart()
         XCTAssertEqual(cart.lines.count, 2)
         let lineA = try XCTUnwrap(cart.lines.first { $0.productID == productA.id })
@@ -322,7 +323,7 @@ final class BarcodeLookupTests: XCTestCase {
         XCTAssertEqual(beeps, 3)
 
         // 5. Foreign unknown barcode -> .unknown outcome, cart stays A x2 & B x1, zero beep.
-        await runCameraFrame([codeForeign], 3.80)
+        await runCameraFrame([codeForeign])
         XCTAssertEqual(controller.outcome, .unknown(code: codeForeign))
         cart = try await store.currentCart()
         XCTAssertEqual(cart.lines.count, 2)
@@ -330,12 +331,12 @@ final class BarcodeLookupTests: XCTestCase {
         XCTAssertEqual(beeps, 3)
 
         // 6. Archived product barcode -> .archived outcome, cart unchanged, zero beep.
-        await runCameraFrame([codeArchived], 4.10)
+        await runCameraFrame([codeArchived])
         XCTAssertEqual(controller.outcome, .archived(name: "Kopi Lama"))
         XCTAssertEqual(beeps, 3)
 
         // 7. Non-sellable unit barcode (no selling price) -> .invalid outcome, cart unchanged, zero beep.
-        await runCameraFrame([codeBPaletNoPrice], 4.40)
+        await runCameraFrame([codeBPaletNoPrice])
         guard case .invalid(let paletMessage) = controller.outcome else {
             return XCTFail("expected invalid outcome for unsellable unit, got \(controller.outcome)")
         }
@@ -346,7 +347,7 @@ final class BarcodeLookupTests: XCTestCase {
         XCTAssertEqual(beeps, 3)
 
         // 8. Linked alternative-unit barcode (`Dus`) -> adds 1 Dus (not 1 botol!), 4th beep.
-        await runCameraFrame([codeBDus], 4.80)
+        await runCameraFrame([codeBDus])
         cart = try await store.currentCart()
         XCTAssertEqual(cart.lines.count, 3)
         let lineBDus = try XCTUnwrap(cart.lines.first { $0.productUnitID == dusB.id })

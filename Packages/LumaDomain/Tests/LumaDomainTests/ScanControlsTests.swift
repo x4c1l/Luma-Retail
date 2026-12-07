@@ -50,7 +50,8 @@ final class ScanControlsTests: XCTestCase {
 
     @MainActor
     func testCameraResolvingDonePreservesInputAndOutcomeUntilExplicitRetry() async {
-        let controller = ScanFlowController(cooldown: 2)
+        let controller = ScanFlowController()
+        guard let session = controller.session else { return XCTFail("no session") }
         var requests: [(code: String, fromCamera: Bool)] = []
         var firstContinuation: CheckedContinuation<ScanSessionResolution, Never>?
         var secondContinuation: CheckedContinuation<ScanSessionResolution, Never>?
@@ -70,7 +71,7 @@ final class ScanControlsTests: XCTestCase {
 
         // Start a camera detection and pause mid-resolve.
         await withCheckedContinuation { enteredResolver in
-            controller.handleDetection(["0896123456789"], requiresCatalogWork: true) { code, fromCamera in
+            controller.handleDetection(["0896123456789"], session: session, requiresCatalogWork: true) { code, fromCamera in
                 requests.append((code, fromCamera))
                 return await withCheckedContinuation { continuation in
                     firstContinuation = continuation
@@ -162,11 +163,12 @@ final class ScanControlsTests: XCTestCase {
 
     @MainActor
     func testCameraFailureClearsWaitMessageAndKeepsInputReadyForRetry() async {
-        let controller = ScanFlowController(cooldown: 2)
+        let controller = ScanFlowController()
+        guard let session = controller.session else { return XCTFail("no session") }
         var cameraContinuation: CheckedContinuation<ScanSessionResolution, Never>?
 
         await withCheckedContinuation { entered in
-            controller.handleDetection(["08960001"], requiresCatalogWork: true) { _, _ in
+            controller.handleDetection(["08960001"], session: session, requiresCatalogWork: true) { _, _ in
                 await withCheckedContinuation { continuation in
                     cameraContinuation = continuation
                     entered.resume()
@@ -257,11 +259,8 @@ final class ScanControlsTests: XCTestCase {
 
     @MainActor
     func testSuccessBeepFiresStrictlyOnSaleAdditionAndNeverOnHoldUnknownArchivedFailureLookupOrCapture() async {
-        final class ManualClock: @unchecked Sendable {
-            var now: TimeInterval = 0
-        }
-        let clock = ManualClock()
-        let controller = ScanFlowController(cooldown: 2, clock: { clock.now })
+        let controller = ScanFlowController()
+        guard let session = controller.session else { return XCTFail("no session") }
         var beepCallbacks = 0
         controller.onSuccessBeep = {
             beepCallbacks += 1
@@ -333,57 +332,62 @@ final class ScanControlsTests: XCTestCase {
         }
 
         // 1. Scan A -> +1, beep 1.
-        clock.now = 0.0
-        controller.handleDetection([codeA], requiresCatalogWork: true, resolver: saleResolver)
+        controller.handleDetection([codeA], session: session, requiresCatalogWork: true, resolver: saleResolver)
         await drainWork()
         XCTAssertEqual(cartCounts[codeA], 1)
         XCTAssertEqual(beepCallbacks, 1)
         XCTAssertEqual(controller.successBeepCount, 1)
 
-        // 2. Hold A in frame -> 0 extra units, 0 extra beeps.
-        for t in [0.2, 0.5, 0.9] {
-            clock.now = t
-            controller.handleDetection([codeA], requiresCatalogWork: true, resolver: saleResolver)
+        // 2. Hold A in frame across a long, silent decode gap -> 0 extra units, 0 extra beeps.
+        for _ in 0..<3 {
+            controller.handleDetection([codeA], session: session, requiresCatalogWork: true, resolver: saleResolver)
             await drainWork()
         }
         XCTAssertEqual(cartCounts[codeA], 1)
         XCTAssertEqual(beepCallbacks, 1)
 
+        // 2b. Two blurred/late probes are not proof that A left the frame.
+        controller.observePresence([], session: session)
+        controller.observePresence([], session: session)
+        controller.handleDetection([codeA], session: session, requiresCatalogWork: true, resolver: saleResolver)
+        await drainWork()
+        XCTAssertEqual(cartCounts[codeA], 1, "a short absence run must not add a unit")
+        XCTAssertEqual(beepCallbacks, 1)
+
         // 3. Scan B -> +1 immediately, beep 2.
-        clock.now = 1.1
-        controller.handleDetection([codeB], requiresCatalogWork: true, resolver: saleResolver)
+        controller.handleDetection([codeB], session: session, requiresCatalogWork: true, resolver: saleResolver)
         await drainWork()
         XCTAssertEqual(cartCounts[codeB], 1)
         XCTAssertEqual(beepCallbacks, 2)
 
-        // 4. Deliberately re-aim A after >= 2.0 s out of view -> A becomes 2, beep 3.
-        clock.now = 3.0
-        controller.handleDetection([codeA], requiresCatalogWork: true, resolver: saleResolver)
+        // 4. Deliberately re-aim A after the presence probe saw an empty frame
+        //    for a full run -> A becomes 2, beep 3. The run restarts because the
+        //    decode above cleared it.
+        controller.observePresence([], session: session)
+        controller.observePresence([], session: session)
+        controller.observePresence([], session: session)
+        controller.handleDetection([codeA], session: session, requiresCatalogWork: true, resolver: saleResolver)
         await drainWork()
         XCTAssertEqual(cartCounts[codeA], 2)
         XCTAssertEqual(cartCounts[codeB], 1)
         XCTAssertEqual(beepCallbacks, 3)
 
         // 5. Unknown, archived, invalid unit, lookup, and capture must NEVER trigger a success beep.
-        clock.now = 3.4
-        controller.handleDetection([codeUnknown], requiresCatalogWork: true, resolver: saleResolver)
+        controller.handleDetection([codeUnknown], session: session, requiresCatalogWork: true, resolver: saleResolver)
         await drainWork()
         XCTAssertEqual(controller.outcome, .unknown(code: codeUnknown))
         XCTAssertEqual(beepCallbacks, 3)
 
-        clock.now = 3.8
-        controller.handleDetection([codeArchived], requiresCatalogWork: true, resolver: saleResolver)
+        controller.handleDetection([codeArchived], session: session, requiresCatalogWork: true, resolver: saleResolver)
         await drainWork()
         XCTAssertEqual(controller.outcome, .archived(name: "Kopi Lama"))
         XCTAssertEqual(beepCallbacks, 3)
 
-        clock.now = 4.2
-        controller.handleDetection([codeInvalidUnit], requiresCatalogWork: true, resolver: saleResolver)
+        controller.handleDetection([codeInvalidUnit], session: session, requiresCatalogWork: true, resolver: saleResolver)
         await drainWork()
         XCTAssertEqual(beepCallbacks, 3)
 
-        clock.now = 4.6
-        controller.handleDetection(["8991111"], requiresCatalogWork: true) { _, _ in
+        controller.handleDetection(["8991111"], session: session, requiresCatalogWork: true) { _, _ in
             ScanSessionResolution(
                 outcome: .matched(productID: UUID(), name: "Mi Goreng"),
                 errorMessage: nil,
@@ -393,8 +397,7 @@ final class ScanControlsTests: XCTestCase {
         await drainWork()
         XCTAssertEqual(beepCallbacks, 3)
 
-        clock.now = 5.0
-        controller.handleDetection(["8992222"], requiresCatalogWork: false) { code, _ in
+        controller.handleDetection(["8992222"], session: session, requiresCatalogWork: false) { code, _ in
             ScanSessionResolution(
                 outcome: .captured(code: code),
                 errorMessage: nil,

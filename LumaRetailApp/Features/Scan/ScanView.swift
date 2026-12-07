@@ -28,6 +28,12 @@ struct ScanView: View {
     @State private var status: BarcodeSourceStatus = .unavailable
     @State private var zoom: CGFloat = 1
     @State private var isTorchOn = false
+    /// Guards against two overlapping `start()` calls (appear, scene-phase
+    /// resume) from handing the source two different sessions.
+    @State private var isStarting = false
+    /// Set as soon as the scan screen is closing or handing over to the cart.
+    /// A `start()` that finishes after this must not reopen the camera.
+    @State private var isClosing = false
 
     /// Opens D07 with the unknown code prefilled.
     private let onAddProduct: (String) -> Void
@@ -72,15 +78,16 @@ struct ScanView: View {
             await startCamera()
         }
         .onDisappear {
-            source?.stop()
-            isTorchOn = false
-            model.finish()
+            endScanSession()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
                 Task { await startCamera() }
             case .inactive, .background:
+                // Interrupt the camera without ending the scan session: the codes
+                // still blocked stay blocked when the camera comes back, so a
+                // background pause is never mistaken for the barcode leaving.
                 source?.stop()
                 isTorchOn = false
                 status = .unavailable
@@ -617,8 +624,9 @@ struct ScanView: View {
 
                     Button {
                         manualFieldFocused = false
+                        endScanSession()
                         onAddProduct(code)
-                        close()
+                        dismiss()
                     } label: {
                         Text("Tambah produk")
                             .font(LumaTheme.labelMD)
@@ -918,9 +926,7 @@ struct ScanView: View {
 
             Button {
                 manualFieldFocused = false
-                source?.stop()
-                isTorchOn = false
-                model.finish()
+                endScanSession()
                 onOpenCart()
             } label: {
                 HStack(spacing: 10) {
@@ -962,20 +968,47 @@ struct ScanView: View {
     // MARK: - Camera lifecycle & announcements
 
     private func startCamera() async {
-        guard scenePhase == .active else { return }
-        guard status != .ready else { return }
+        guard scenePhase == .active, !isClosing, status != .ready, !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
+
+        let session = model.sessionToken
         let created = source ?? BarcodeSourceFactory.make()
         source = created
-        status = await created.start { codes in
-            model.handleDetection(codes)
+        let started = await created.start(
+            onDetect: { codes in
+                model.handleDetection(codes, session: session)
+            },
+            onPresence: { codes in
+                model.observePresence(codes, session: session)
+            }
+        )
+        // A stop (screen closing, app inactive) while awaiting the start makes
+        // the returned status stale: the camera stays off and the screen keeps
+        // its closed state.
+        guard !isClosing, scenePhase == .active, created.currentSession == started.session else {
+            created.stop()
+            status = .unavailable
+            return
         }
+        status = started.status
     }
 
     private func close() {
+        endScanSession()
+        dismiss()
+    }
+
+    /// Ends this scan session before handing control elsewhere (closing the
+    /// screen, opening the cart, adding a product): first the camera's handlers
+    /// and token are dropped, then the flow's pending results and dedupe state
+    /// are invalidated. A frame that was already queued cannot act afterwards.
+    private func endScanSession() {
+        isClosing = true
         source?.stop()
         isTorchOn = false
+        status = .unavailable
         model.finish()
-        dismiss()
     }
 
     private func announceOutcome(_ outcome: ScanModel.Outcome) {

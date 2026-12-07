@@ -1,123 +1,170 @@
 import XCTest
 @testable import LumaDomain
 
-/// SCN-01 repeat detection. Time is supplied by the test, so the cooldown is a
-/// pure rule with no wall clock.
+/// SCN-01 repeat detection.
+///
+/// The gate has no clock. A code is blocked until the frame-presence probe says
+/// the frame is empty for a full run of probes; a quiet decode stream is never
+/// treated as the code leaving.
 final class ScanDeduplicatorTests: XCTestCase {
     func testARepeatedDetectionInTheSameViewActsOnce() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
-        XCTAssertEqual(gate.record(["0123456789012"], at: 0), "0123456789012")
-        for elapsed in stride(from: 0.2, through: 5.0, by: 0.2) {
-            XCTAssertNil(gate.record(["0123456789012"], at: elapsed))
+        var gate = ScanDeduplicator()
+        XCTAssertEqual(gate.record(["0123456789012"]), "0123456789012")
+        for _ in 0..<20 {
+            XCTAssertNil(gate.record(["0123456789012"]))
         }
         XCTAssertEqual(gate.blockedCodes, ["0123456789012"])
     }
 
     func testAFrameWithTwoCodesActsOnOneCodePerFrame() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
-        XCTAssertEqual(gate.record(["111", "222"], at: 0), "111")
-        XCTAssertEqual(gate.record(["111", "222"], at: 0.1), "222")
-        XCTAssertNil(gate.record(["111", "222"], at: 0.2))
+        var gate = ScanDeduplicator()
+        XCTAssertEqual(gate.record(["111", "222"]), "111")
+        XCTAssertEqual(gate.record(["111", "222"]), "222")
+        XCTAssertNil(gate.record(["111", "222"]))
     }
 
-    func testTheCodeIsArmedAgainAfterItLeavesTheFrame() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
-        XCTAssertEqual(gate.record(["0123456789012"], at: 0), "0123456789012")
-        XCTAssertNil(gate.record([], at: 1.0), "1 s away is not long enough")
-        XCTAssertNil(gate.record(["0123456789012"], at: 1.5), "back too soon")
-        XCTAssertNil(gate.record([], at: 2.0))
-        XCTAssertNil(gate.record([], at: 3.5), "release happens inside record, not on the empty frame")
-        XCTAssertEqual(
-            gate.record(["0123456789012"], at: 3.6),
-            "0123456789012",
-            "after the absence window the same code may be scanned again"
-        )
+    func testASilentDecodeGapIsNotTreatedAsTheCodeLeaving() {
+        var gate = ScanDeduplicator()
+        let codeA = "0089988662014"
+
+        XCTAssertEqual(gate.record([codeA]), codeA)
+        // The decoder goes quiet for any amount of time: no callbacks, no probes.
+        // A held barcode must stay blocked when decoding resumes.
+        XCTAssertNil(gate.record([codeA]))
+        XCTAssertEqual(gate.blockedCodes, [codeA])
+    }
+
+    func testOneOrTwoEmptyProbesDoNotRearmAHeldCode() {
+        var gate = ScanDeduplicator(absenceProbesToRearm: 3)
+        XCTAssertEqual(gate.record(["0089988662014"]), "0089988662014")
+
+        gate.observeAbsence()
+        gate.observeAbsence()
+        XCTAssertNil(gate.record(["0089988662014"]), "two blurred or late probes are not proof the code left")
+
+        // A decode in between resets the run entirely.
+        gate.observeAbsence()
+        XCTAssertNil(gate.record(["0089988662014"]))
+        gate.observeAbsence()
+        gate.observeAbsence()
+        XCTAssertNil(gate.record(["0089988662014"]), "the streak restarted from the decode")
+    }
+
+    func testAFullAbsenceRunRearmsTheCodeForADeliberateReAim() {
+        var gate = ScanDeduplicator(absenceProbesToRearm: 3)
+        let codeA = "0089988662014"
+
+        XCTAssertEqual(gate.record([codeA]), codeA)
+        gate.observeAbsence()
+        gate.observeAbsence()
+        XCTAssertEqual(gate.blockedCodes, [codeA])
+        gate.observeAbsence()
+        XCTAssertEqual(gate.blockedCodes, [])
+
+        XCTAssertEqual(gate.record([codeA]), codeA, "after a real absence the same code may be scanned again")
+        XCTAssertNil(gate.record([codeA]))
+    }
+
+    func testPresenceProbeWithVisibleCodesCancelsTheAbsenceRun() {
+        var gate = ScanDeduplicator(absenceProbesToRearm: 3)
+        XCTAssertEqual(gate.record(["AAA"]), "AAA")
+
+        gate.observeAbsence()
+        gate.observeAbsence()
+        gate.observePresence(["AAA"])
+        gate.observeAbsence()
+        gate.observeAbsence()
+        XCTAssertEqual(gate.blockedCodes, ["AAA"], "a visible frame in the middle restarts the run")
+        gate.observeAbsence()
+        XCTAssertEqual(gate.blockedCodes, [])
     }
 
     func testClosingTheViewRearmsEveryCode() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
-        XCTAssertEqual(gate.record(["0896123"], at: 0), "0896123")
+        var gate = ScanDeduplicator()
+        XCTAssertEqual(gate.record(["0896123"]), "0896123")
         gate.reset()
         XCTAssertEqual(gate.blockedCodes, [])
-        XCTAssertEqual(gate.record(["0896123"], at: 0.1), "0896123")
+        XCTAssertEqual(gate.record(["0896123"]), "0896123")
     }
 
     func testUnusableFramesAreIgnored() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
-        XCTAssertNil(gate.record([], at: 0))
-        XCTAssertNil(gate.record(["  "], at: 0.1))
-        XCTAssertNil(gate.record(["012 345"], at: 0.2))
-        XCTAssertEqual(gate.record(["012345"], at: 0.3), "012345")
+        var gate = ScanDeduplicator()
+        XCTAssertNil(gate.record([]))
+        XCTAssertNil(gate.record(["  "]))
+        XCTAssertNil(gate.record(["012 345"]))
+        XCTAssertEqual(gate.record(["012345"]), "012345")
     }
 
     func testTwoDifferentCodesEachActOnce() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
-        XCTAssertEqual(gate.record(["012345"], at: 0), "012345")
-        XCTAssertEqual(gate.record(["0896123"], at: 0.5), "0896123")
-        XCTAssertNil(gate.record(["012345", "0896123"], at: 1.0))
+        var gate = ScanDeduplicator()
+        XCTAssertEqual(gate.record(["012345"]), "012345")
+        XCTAssertEqual(gate.record(["0896123"]), "0896123")
+        XCTAssertNil(gate.record(["012345", "0896123"]))
     }
 
     func testLeadingZerosPreservedAndRapidDuplicatesIgnored() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
-        XCTAssertEqual(gate.record(["  0012345  "], at: 0.0), "0012345")
-        XCTAssertNil(gate.record(["0012345"], at: 0.05))
-        XCTAssertNil(gate.record(["0012345\n"], at: 0.10))
-        XCTAssertNil(gate.record(["0012345", "0012345"], at: 0.15))
+        var gate = ScanDeduplicator()
+        XCTAssertEqual(gate.record(["  0012345  "]), "0012345")
+        XCTAssertNil(gate.record(["0012345"]))
+        XCTAssertNil(gate.record(["0012345\n"]))
+        XCTAssertNil(gate.record(["0012345", "0012345"]))
     }
 
-    func testReAimAfterAbsenceWithoutEmptyFramesRearmsOnRealAVFoundationStream() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
+    func testHeldCodeAcrossABackgroundGapStaysBlockedOnResume() {
+        var gate = ScanDeduplicator()
         let codeA = "0089988662014"
 
-        XCTAssertEqual(gate.record([codeA], at: 0.0), codeA)
-        XCTAssertNil(gate.record([codeA], at: 0.2))
-        XCTAssertNil(gate.record([codeA], at: 0.5))
-        // Returning before 2.0 s out of view is still ignored and refreshes sighting.
-        XCTAssertNil(gate.record([codeA], at: 1.9))
-        // Real AVCaptureMetadataOutput emits zero callbacks while no barcode is in view.
-        // Re-entering view >= 2.0 s after 1.9 s must re-arm and act once.
-        XCTAssertEqual(gate.record([codeA], at: 3.95), codeA)
-        XCTAssertNil(gate.record([codeA], at: 4.10))
+        XCTAssertEqual(gate.record([codeA]), codeA)
+        // Background: the camera stops, so neither decodes nor probes arrive.
+        // Resume: the same code is still under the lens.
+        XCTAssertNil(gate.record([codeA]))
+        XCTAssertEqual(gate.blockedCodes, [codeA])
     }
 
     func testBatch3SequenceAHoldBReAimAAndForeignCode() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
+        var gate = ScanDeduplicator(absenceProbesToRearm: 3)
         let codeA = "0089988662014"
         let codeB = "8998866200021"
         let foreign = "8990001122334"
 
-        // 1. Scan A, then hold A in frame.
-        XCTAssertEqual(gate.record([codeA], at: 0.0), codeA)
-        for heldAt in [0.2, 0.4, 0.7, 1.0] {
-            XCTAssertNil(gate.record([codeA], at: heldAt))
+        // 1. Scan A, then hold A in frame while decodes keep arriving.
+        XCTAssertEqual(gate.record([codeA]), codeA)
+        for _ in 0..<4 {
+            XCTAssertNil(gate.record([codeA]))
+            gate.observePresence([codeA])
         }
 
-        // 2. Different code B scans immediately without waiting for A's cooldown.
-        XCTAssertEqual(gate.record([codeB], at: 1.15), codeB)
-        XCTAssertNil(gate.record([codeB], at: 1.30))
+        // 2. Different code B scans immediately.
+        XCTAssertEqual(gate.record([codeB]), codeB)
+        XCTAssertNil(gate.record([codeB]))
 
-        // 3. Deliberately re-aim A after A has been out of frame >= 2.0 s (since t = 1.0).
-        XCTAssertEqual(gate.record([codeA], at: 3.05), codeA)
-        XCTAssertNil(gate.record([codeA], at: 3.20))
+        // 3. A leaves the frame: empty probes, then a deliberate re-aim. The
+        // decode above is not an absence, so the run must restart from it.
+        gate.observeAbsence()
+        gate.observeAbsence()
+        XCTAssertNil(gate.record([codeA]), "two probes are not a full absence run")
+        gate.observeAbsence()
+        gate.observeAbsence()
+        gate.observeAbsence()
+        XCTAssertEqual(gate.record([codeA]), codeA)
+        XCTAssertNil(gate.record([codeA]))
 
-        // 4. Scan foreign/unregistered code once; holding it does not spam lookups.
-        XCTAssertEqual(gate.record([foreign], at: 3.45), foreign)
-        XCTAssertNil(gate.record([foreign], at: 3.65))
+        // 4. Foreign/unregistered code acts once; holding it does not spam lookups.
+        XCTAssertEqual(gate.record([foreign]), foreign)
+        XCTAssertNil(gate.record([foreign]))
     }
 
-    func testRefreshVisibleDuringInFlightWorkKeepsHeldCodeBlockedWithoutConsumingNewCode() {
-        var gate = ScanDeduplicator(absenceWindow: 2)
-        XCTAssertEqual(gate.record(["AAA"], at: 0.0), "AAA")
+    func testDecodesDuringInFlightWorkKeepTheCodeBlockedWithoutConsumingANewCode() {
+        var gate = ScanDeduplicator()
+        XCTAssertEqual(gate.record(["AAA"]), "AAA")
 
-        // While catalog work is in flight across t = 0.8..2.1, AAA remains held in view
-        // and BBB enters the frame.
-        gate.refreshVisible(["AAA", "BBB"], at: 0.8)
-        gate.refreshVisible(["AAA", "BBB"], at: 1.5)
-        gate.refreshVisible(["AAA", "BBB"], at: 2.1)
+        // While the catalog work for AAA is in flight, AAA stays in view and BBB
+        // enters the frame. The flow forwards both as `noteVisible` only.
+        gate.noteVisible(["AAA", "BBB"])
+        gate.noteVisible(["AAA", "BBB"])
 
         XCTAssertEqual(gate.blockedCodes, ["AAA"])
-        // Once idle at t = 2.2, AAA must still be blocked (it never left view) while BBB acts.
-        XCTAssertEqual(gate.record(["AAA", "BBB"], at: 2.2), "BBB")
-        XCTAssertNil(gate.record(["AAA", "BBB"], at: 2.3))
+        XCTAssertEqual(gate.record(["AAA", "BBB"]), "BBB")
+        XCTAssertNil(gate.record(["AAA", "BBB"]))
     }
 }

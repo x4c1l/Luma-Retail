@@ -171,6 +171,9 @@ final class ScanModel: ObservableObject {
     @Published private(set) var cartTotal: Money = .zero
 
     let mode: ScanMode
+    /// Token of the scan session this model is showing. Camera callbacks and
+    /// lookups carry it, so anything issued before the screen closed is dropped.
+    private(set) var sessionToken: ScanSessionToken
     private let store: any BarcodeStore
     private let cart: CartModel?
     private let flow: ScanFlowController
@@ -181,15 +184,15 @@ final class ScanModel: ObservableObject {
         store: any BarcodeStore,
         mode: ScanMode,
         cart: CartModel? = nil,
-        soundPlayer: (any ScanSoundPlaying)? = nil,
-        cooldown: TimeInterval = 2,
-        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        soundPlayer: (any ScanSoundPlaying)? = nil
     ) {
+        let flow = ScanFlowController()
         self.store = store
         self.mode = mode
         self.cart = cart
         self.soundPlayer = soundPlayer ?? SystemScanSoundPlayer()
-        self.flow = ScanFlowController(cooldown: cooldown, clock: clock)
+        self.flow = flow
+        self.sessionToken = flow.beginSession()
         if let cart {
             self.cartLineCount = cart.draft.lines.count
             self.cartTotal = cart.draft.total
@@ -224,16 +227,31 @@ final class ScanModel: ObservableObject {
         await cart.load()
     }
 
-    /// One camera callback. Repeated detections of a code already acted on are
-    /// dropped until it leaves the frame for the cooldown.
-    func handleDetection(_ codes: [String]) {
+    /// One camera callback, bound to the session that started the camera.
+    /// Detections from a closed or replaced session are dropped by the flow
+    /// before they can touch the cart or the beep.
+    func handleDetection(_ codes: [String], session: ScanSessionToken) {
         flow.handleDetection(
             codes,
+            session: session,
             requiresCatalogWork: mode.catalogMode != nil
         ) { [weak self] code, fromCamera in
             guard let self else { return ScanSessionResolution() }
             return await self.performLookup(code, fromCamera: fromCamera)
         }
+    }
+
+    /// One frame-presence probe from the camera: the codes visible right now,
+    /// or none. Only a full run of empty probes re-arms a held code.
+    func observePresence(_ codes: [String], session: ScanSessionToken) {
+        flow.observePresence(codes, session: session)
+    }
+
+    /// Starts a fresh session and invalidates everything issued before it.
+    @discardableResult
+    func beginSession() -> ScanSessionToken {
+        sessionToken = flow.beginSession()
+        return sessionToken
     }
 
     /// The manual field. Preserves input and gives wait feedback if a scan is
@@ -268,9 +286,11 @@ final class ScanModel: ObservableObject {
         flow.scanAgain()
     }
 
-    /// Called when the view closes: the next session starts fresh.
+    /// Called when the view closes: invalidates the session token, then clears
+    /// the dedupe, so a camera callback still in flight cannot add a unit to the
+    /// next screen.
     func finish() {
-        flow.finish()
+        flow.endSession()
     }
 
     private func syncFromFlow() {

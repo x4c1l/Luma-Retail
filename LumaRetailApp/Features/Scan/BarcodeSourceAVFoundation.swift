@@ -1,6 +1,9 @@
 #if os(iOS)
 import AVFoundation
+import ImageIO
+import LumaDomain
 import SwiftUI
+import Vision
 
 /// AVFoundation metadata capture behind `BarcodeSource` (Technical
 /// Requirements §5).
@@ -12,18 +15,45 @@ import SwiftUI
 /// Configuration happens once; the session runs on its own queue and is stopped
 /// when the view closes or the app becomes inactive, so the camera is never
 /// left running in the background.
+///
+/// Two things keep a closing scan screen from acting on its own work:
+///
+/// 1. `stop()` invalidates the session token and clears both handlers on the
+///    main actor, before the session actually stops. A metadata callback that
+///    was already queued by `metadataQueue` runs afterwards and finds no
+///    handler, so it cannot reset-then-add against the next screen.
+/// 2. `start()` returns the token it issued. A caller that sees a different
+///    `currentSession` after the await knows a `stop()` landed mid-start and
+///    must not treat the camera as running.
 @MainActor
 final class AVFoundationBarcodeSource: NSObject, BarcodeSource {
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.lumaretail.scan.session")
     private let metadataQueue = DispatchQueue(label: "com.lumaretail.scan.metadata")
+    private let presenceQueue = DispatchQueue(label: "com.lumaretail.scan.presence")
+
+    /// The presence probe runs far below the decode rate: it only answers
+    /// "is any barcode in the frame", so 5 Hz is plenty and keeps Vision off
+    /// the battery.
+    private let probeThrottle = ProbeThrottle(interval: 0.2)
 
     private var device: AVCaptureDevice?
-    private var onDetect: (@MainActor ([String]) -> Void)?
+    private var registry = ScanSessionRegistry()
+    private var onDetectHandler: (@MainActor (ScanSessionToken, [String]) -> Void)?
+    private var onPresenceHandler: (@MainActor (ScanSessionToken, [String]) -> Void)?
+    private var presenceOutput: AVCaptureVideoDataOutput?
+    private var presenceProbeEnabled = false
     private var isConfigured = false
 
     private(set) var status: BarcodeSourceStatus = .unavailable
     private(set) var isTorchOn = false
+
+    var currentSession: ScanSessionToken? { registry.current }
+
+    /// False when the device or session refused the video data output. Decode
+    /// still works; only the leave-the-frame signal is missing, and the scan
+    /// screen then never re-arms a code automatically.
+    var hasPresenceProbe: Bool { presenceProbeEnabled }
 
     var supportsTorch: Bool {
         guard let device else { return false }
@@ -42,24 +72,42 @@ final class AVFoundationBarcodeSource: NSObject, BarcodeSource {
     /// The session the preview layer displays. Only the preview view uses it.
     var previewSession: AVCaptureSession { session }
 
-    func start(onDetect: @escaping @MainActor ([String]) -> Void) async -> BarcodeSourceStatus {
-        self.onDetect = onDetect
+    func start(
+        onDetect: @escaping @MainActor (ScanSessionToken, [String]) -> Void,
+        onPresence: @escaping @MainActor (ScanSessionToken, [String]) -> Void
+    ) async -> BarcodeSourceStart {
+        // A start always begins a new camera session; anything queued by the
+        // previous one is stale from this point on.
+        registry.close()
+        onDetectHandler = nil
+        onPresenceHandler = nil
+        status = .unavailable
+
+        let sessionToken = registry.open()
 
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             break
         case .notDetermined:
             let granted = await AVCaptureDevice.requestAccess(for: .video)
+            // A stop() while the permission sheet was up wins: do not open the
+            // camera behind a screen that is already closing.
+            guard registry.isCurrent(sessionToken) else {
+                return BarcodeSourceStart(status: .unavailable, session: nil)
+            }
             guard granted else {
                 status = .denied
-                return status
+                registry.close()
+                return BarcodeSourceStart(status: .denied, session: nil)
             }
         case .denied, .restricted:
             status = .denied
-            return status
+            registry.close()
+            return BarcodeSourceStart(status: .denied, session: nil)
         @unknown default:
             status = .denied
-            return status
+            registry.close()
+            return BarcodeSourceStart(status: .denied, session: nil)
         }
 
         do {
@@ -69,8 +117,16 @@ final class AVFoundationBarcodeSource: NSObject, BarcodeSource {
             }
         } catch {
             status = .failed("Kamera gagal disiapkan.")
-            return status
+            registry.close()
+            return BarcodeSourceStart(status: status, session: nil)
         }
+
+        guard registry.isCurrent(sessionToken) else {
+            return BarcodeSourceStart(status: .unavailable, session: nil)
+        }
+
+        onDetectHandler = onDetect
+        onPresenceHandler = onPresence
 
         let session = self.session
         sessionQueue.async {
@@ -79,10 +135,17 @@ final class AVFoundationBarcodeSource: NSObject, BarcodeSource {
             }
         }
         status = .ready
-        return status
+        return BarcodeSourceStart(status: .ready, session: sessionToken)
     }
 
     func stop() {
+        // Order matters: invalidate the token and drop the handlers first, so a
+        // callback that is already on its way to the main actor is rejected
+        // before the scan screen resets its dedupe state.
+        registry.close()
+        onDetectHandler = nil
+        onPresenceHandler = nil
+        setTorch(false)
         let session = self.session
         sessionQueue.async {
             if session.isRunning {
@@ -128,6 +191,11 @@ final class AVFoundationBarcodeSource: NSObject, BarcodeSource {
 
         let input = try AVCaptureDeviceInput(device: device)
         let output = AVCaptureMetadataOutput()
+        let presence = AVCaptureVideoDataOutput()
+        presence.alwaysDiscardsLateVideoFrames = true
+        presence.videoSettings = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        ]
 
         session.beginConfiguration()
         defer { session.commitConfiguration() }
@@ -138,6 +206,18 @@ final class AVFoundationBarcodeSource: NSObject, BarcodeSource {
         }
         session.addInput(input)
         session.addOutput(output)
+
+        // The frame-presence probe is an addition, never a requirement: without
+        // it the scan screen keeps decoding and simply never re-arms a held code
+        // on its own (manual review and `Scan lagi` still work).
+        if session.canAddOutput(presence) {
+            session.addOutput(presence)
+            presence.setSampleBufferDelegate(self, queue: presenceQueue)
+            presenceOutput = presence
+            presenceProbeEnabled = true
+        } else {
+            presenceProbeEnabled = false
+        }
 
         output.setMetadataObjectsDelegate(self, queue: metadataQueue)
         let wanted: [AVMetadataObject.ObjectType] = [.ean13, .ean8, .upce, .code128]
@@ -166,9 +246,79 @@ extension AVFoundationBarcodeSource: AVCaptureMetadataOutputObjectsDelegate {
             return readable.stringValue
         }
         guard !codes.isEmpty else { return }
-        Task { @MainActor in
-            self.onDetect?(codes)
+        Task { @MainActor [weak self] in
+            self?.deliver(codes)
         }
+    }
+
+    @MainActor
+    private func deliver(_ codes: [String]) {
+        // The token was captured with the handler; after `stop()` both are gone.
+        guard status == .ready, let token = registry.current, let handler = onDetectHandler else {
+            return
+        }
+        handler(token, codes)
+    }
+}
+
+extension AVFoundationBarcodeSource: AVCaptureVideoDataOutputSampleBufferDelegate {
+    /// Frame-presence probe.
+    ///
+    /// `AVCaptureMetadataOutput` cannot report "no barcode here": it simply stops
+    /// calling back, which is indistinguishable from a slow focus hunt or a
+    /// backgrounded app. A video frame arrives whether a barcode is present or
+    /// not, and Vision can say so, which gives the scan screen the one signal it
+    /// was missing: the barcode left the frame.
+    nonisolated func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        guard seconds.isFinite, probeThrottle.shouldProbe(at: seconds) else { return }
+        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.ean13, .ean8, .upce, .code128]
+        // The back camera delivers a landscape buffer that is rotated 90°
+        // clockwise relative to the portrait UI.
+        let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .right, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return
+        }
+        let codes: [String] = (request.results ?? []).compactMap { $0.payloadStringValue }
+        Task { @MainActor [weak self] in
+            self?.deliverPresence(codes)
+        }
+    }
+
+    @MainActor
+    private func deliverPresence(_ codes: [String]) {
+        guard status == .ready, let token = registry.current, let handler = onPresenceHandler else {
+            return
+        }
+        handler(token, codes)
+    }
+}
+
+/// Throttles the presence probe to a fixed interval on the sample-buffer queue.
+///
+/// The buffer queue is the only writer; the type is marked `@unchecked Sendable`
+/// so the delegate can hold it across the nonisolated boundary.
+private final class ProbeThrottle: @unchecked Sendable {
+    private let interval: Double
+    private var lastSeconds: Double = -.infinity
+
+    init(interval: Double) {
+        self.interval = interval
+    }
+
+    func shouldProbe(at seconds: Double) -> Bool {
+        guard seconds - lastSeconds >= interval else { return false }
+        lastSeconds = seconds
+        return true
     }
 }
 
