@@ -106,14 +106,14 @@ struct StockReceiptView: View {
             .background(LumaTheme.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: quantityText) { _, newValue in
-                banner.clearEmptyQuantityIfValid(
+                banner.updateForInputChange(
                     quantityText: newValue,
                     selectedUnit: selectedUnit,
                     baseIncrement: product.baseIncrement
                 )
             }
             .onChange(of: unitID) { _, newUnitID in
-                banner.clearEmptyQuantityIfValid(
+                banner.updateForInputChange(
                     quantityText: quantityText,
                     selectedUnit: units.first { $0.id == newUnitID },
                     baseIncrement: product.baseIncrement
@@ -334,7 +334,7 @@ struct StockReceiptView: View {
     }
 
     private var conversionResultCard: some View {
-        let isInvalid = !quantityText.trimmingCharacters(in: .whitespaces).isEmpty && convertedBase == nil
+        let isInvalid = !quantityText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && convertedBase == nil
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Perkiraan stok akhir")
@@ -477,16 +477,14 @@ struct StockReceiptView: View {
         quantityText = Quantity(thousandths: nextThousandths).displayText
     }
 
-    /// Base-unit quantity for the typed amount, or `nil` when it is not a
-    /// whole number of the selected unit yet.
+    /// Validated base-unit quantity for the typed amount, or `nil` when empty or
+    /// rejected by the selected unit's receipt rules.
     private var convertedBase: Quantity? {
-        guard let selectedUnit,
-              let typed = try? Quantity.parse(quantityText) else { return nil }
-        guard let base = try? UnitMath.baseQuantity(
-            quantityThousandths: typed.thousandths,
-            factorThousandths: selectedUnit.factor.thousandths
-        ) else { return nil }
-        return Quantity(thousandths: base)
+        StockReceiptBannerState.validatedBaseQuantity(
+            quantityText: quantityText,
+            selectedUnit: selectedUnit,
+            baseIncrement: product.baseIncrement
+        )
     }
 
     private var lastCostHelper: String {
@@ -510,16 +508,13 @@ struct StockReceiptView: View {
             banner.setOther("Pilih satuan dulu.")
             return
         }
+        let rawQuantity = quantityText
         let typed: Quantity
         do {
-            typed = try Quantity.parse(quantityText)
+            typed = try Quantity.parse(rawQuantity)
         } catch {
             let message = StoreErrorMessage.text(for: error, fallback: "Periksa isian.")
-            if quantityText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                banner.setEmptyQuantity(message)
-            } else {
-                banner.setOther(message)
-            }
+            banner.recordQuantityParseFailure(message, rawQuantityText: rawQuantity)
             return
         }
         let cost: Int64?
@@ -530,6 +525,8 @@ struct StockReceiptView: View {
             return
         }
 
+        let activeProduct = product.isActive
+        let baseIncrement = product.baseIncrement
         isSaving = true
         banner.clear()
         Task {
@@ -547,11 +544,13 @@ struct StockReceiptView: View {
                 onPosted(movement)
                 dismiss()
             } catch {
-                banner.setOther(
-                    StoreErrorMessage.text(
-                        for: error,
-                        fallback: "Penerimaan gagal disimpan. Coba lagi."
-                    )
+                banner.recordReceiveFailure(
+                    error,
+                    fallback: "Penerimaan gagal disimpan. Coba lagi.",
+                    submittedQuantityText: rawQuantity,
+                    selectedUnit: selectedUnit,
+                    isProductActive: activeProduct,
+                    baseIncrement: baseIncrement
                 )
             }
             isSaving = false
@@ -559,12 +558,16 @@ struct StockReceiptView: View {
     }
 }
 
-/// Tracks D10 banner error origin so an empty-quantity warning clears as soon as
-/// the entered quantity becomes valid for the selected unit, while keeping the
-/// warning while quantity remains invalid and preserving unrelated failures.
+/// Tracks D10 banner error origin so:
+/// - an empty-quantity warning clears once the quantity field is no longer empty,
+/// - a submitted invalid-quantity warning clears once the quantity becomes valid
+///   for the selected unit, and
+/// - unrelated failures (missing unit, buying-cost parse errors, archived
+///   product/unit, supplier/reference limits, or SQLite errors) remain intact.
 struct StockReceiptBannerState: Equatable {
     private enum Kind: Equatable {
         case emptyQuantity
+        case invalidQuantity
         case other
     }
 
@@ -574,6 +577,11 @@ struct StockReceiptBannerState: Equatable {
     mutating func setEmptyQuantity(_ text: String) {
         message = text
         kind = .emptyQuantity
+    }
+
+    mutating func setInvalidQuantity(_ text: String) {
+        message = text
+        kind = .invalidQuantity
     }
 
     mutating func setOther(_ text: String) {
@@ -586,30 +594,71 @@ struct StockReceiptBannerState: Equatable {
         kind = nil
     }
 
-    mutating func clearEmptyQuantityIfValid(
+    mutating func recordQuantityParseFailure(_ text: String, rawQuantityText: String) {
+        if rawQuantityText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            setEmptyQuantity(text)
+        } else {
+            setInvalidQuantity(text)
+        }
+    }
+
+    mutating func recordReceiveFailure(
+        _ error: Error,
+        fallback: String,
+        submittedQuantityText: String,
+        selectedUnit: ProductUnit,
+        isProductActive: Bool,
+        baseIncrement: Quantity
+    ) {
+        let text = StoreErrorMessage.text(for: error, fallback: fallback)
+        let quantityRejected = Self.validatedBaseQuantity(
+            quantityText: submittedQuantityText,
+            selectedUnit: selectedUnit,
+            baseIncrement: baseIncrement
+        ) == nil
+        if let storeError = error as? StoreError,
+           case .invalidValue(let reason) = storeError,
+           isProductActive,
+           selectedUnit.isActive,
+           !reason.lowercased().contains("arsip"),
+           quantityRejected {
+            setInvalidQuantity(text)
+        } else {
+            setOther(text)
+        }
+    }
+
+    mutating func updateForInputChange(
         quantityText: String,
         selectedUnit: ProductUnit?,
         baseIncrement: Quantity
     ) {
-        guard kind == .emptyQuantity else { return }
-        guard Self.isValidReceiptQuantity(
-            quantityText: quantityText,
-            selectedUnit: selectedUnit,
-            baseIncrement: baseIncrement
-        ) else {
-            return
+        switch kind {
+        case .emptyQuantity:
+            if !quantityText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                clear()
+            }
+        case .invalidQuantity:
+            if Self.validatedBaseQuantity(
+                quantityText: quantityText,
+                selectedUnit: selectedUnit,
+                baseIncrement: baseIncrement
+            ) != nil {
+                clear()
+            }
+        case .other, nil:
+            break
         }
-        clear()
     }
 
-    static func isValidReceiptQuantity(
+    static func validatedBaseQuantity(
         quantityText: String,
         selectedUnit: ProductUnit?,
         baseIncrement: Quantity
-    ) -> Bool {
+    ) -> Quantity? {
         guard let selectedUnit,
               let typed = try? Quantity.parse(quantityText) else {
-            return false
+            return nil
         }
         let rule = UnitMath.Rule(
             factorThousandths: selectedUnit.factor.thousandths,
@@ -618,8 +667,8 @@ struct StockReceiptBannerState: Equatable {
         )
         guard let base = try? UnitMath.validatedQuantity(typed.thousandths, rule: rule),
               base <= Quantity.maximumMagnitude else {
-            return false
+            return nil
         }
-        return true
+        return Quantity(thousandths: base)
     }
 }

@@ -1180,26 +1180,45 @@ final class LumaRetailE2ETests: XCTestCase {
         )
         captureState("14-d10-invalid-empty-quantity")
 
-        // Selama jumlah masuk masih tidak sah ('0' Dus), pesan validasi harus tetap bertahan.
+        // Begitu kolom tidak kosong, pesan 'wajib diisi' yang usang harus hilang,
+        // dan validasi jumlah tidak sah ('0' Dus) yang tepat harus tampil.
         let caseQtyField = waitFor("stock-receipt-quantity", "D10 kolom jumlah masuk tidak muncul untuk 1 Dus")
         caseQtyField.tap()
         caseQtyField.typeText("0")
         waitValue(caseQtyField, equals: "0", "D10 kolom jumlah sementara '0' tidak terisi")
-        XCTAssertTrue(
-            emptyQuantityBanner.exists,
-            "D10 banner 'Jumlah wajib diisi.' hilang padahal jumlah masuk masih tidak sah ('0')"
-        )
-
-        // Begitu jumlah masuk menjadi valid ('1' Dus -> 28 + 40 = 68 bungkus), pesan lama harus hilang sebelum state 15.
-        caseQtyField.typeText(XCUIKeyboardKey.delete.rawValue + "1")
-        waitValue(caseQtyField, equals: "1", "D10 kolom jumlah 1 Dus tidak terisi '1'")
         XCTAssertEqual(
             XCTWaiter.wait(
                 for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: emptyQuantityBanner)],
                 timeout: 5
             ),
             .completed,
-            "D10 banner 'Jumlah wajib diisi.' belum hilang setelah input jumlah menjadi valid ('1' Dus)"
+            "D10 banner 'Jumlah wajib diisi.' masih tampil setelah kolom jumlah berisi '0'"
+        )
+        XCTAssertTrue(
+            app.staticTexts["Jumlah tidak bisa dikonversi ke bungkus."].exists,
+            "D10 validasi jumlah tidak sah untuk '0' Dus tidak tampil di kartu konversi"
+        )
+
+        // Simpan '0' tetap ditolak dengan pesan minimum satuan yang tersedia.
+        tapButton("stock-receipt-done", "D10 tombol Selesai tidak muncul saat isi 0 Dus")
+        tapButton("stock-receipt-save", "D10 tombol Simpan stok masuk tidak muncul saat uji jumlah 0")
+        let invalidQuantityBanner = app.staticTexts["Kuantitas minimal 1 Dus."]
+        XCTAssertTrue(
+            invalidQuantityBanner.waitForExistence(timeout: 5),
+            "D10 penolakan simpan 0 Dus tidak memakai pesan minimum 'Kuantitas minimal 1 Dus.'"
+        )
+
+        // Begitu jumlah menjadi valid ('1' Dus -> 28 + 40 = 68 bungkus), banner jumlah harus hilang sebelum state 15.
+        caseQtyField.tap()
+        caseQtyField.typeText(XCUIKeyboardKey.delete.rawValue + "1")
+        waitValue(caseQtyField, equals: "1", "D10 kolom jumlah 1 Dus tidak terisi '1'")
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: invalidQuantityBanner)],
+                timeout: 5
+            ),
+            .completed,
+            "D10 banner jumlah tidak sah belum hilang setelah input menjadi valid ('1' Dus)"
         )
         tapButton("stock-receipt-done", "D10 pil Selesai tidak muncul setelah ketik 1 Dus")
 
@@ -1212,6 +1231,10 @@ final class LumaRetailE2ETests: XCTestCase {
         XCTAssertFalse(
             emptyQuantityBanner.exists,
             "D10 banner lama 'Jumlah wajib diisi.' masih tampil sebelum capture state 15"
+        )
+        XCTAssertFalse(
+            invalidQuantityBanner.exists,
+            "D10 banner jumlah tidak sah masih tampil padahal jumlah sudah valid sebelum capture state 15"
         )
         captureState("15-d10-case-receipt-preview")
         tapButton("stock-receipt-save", "D10 tombol Simpan stok masuk 1 Dus tidak muncul")
