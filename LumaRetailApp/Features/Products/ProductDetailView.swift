@@ -69,7 +69,7 @@ struct ProductDetailView: View {
             }
             .padding(.horizontal, LumaTheme.gutterMD)
             .padding(.top, 10)
-            .padding(.bottom, LumaTheme.gutterLG)
+            .padding(.bottom, 88)
         }
         .background(LumaTheme.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
