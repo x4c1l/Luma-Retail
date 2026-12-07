@@ -1457,8 +1457,8 @@ final class LumaRetailE2ETests: XCTestCase {
     /// the wrong layer: prefer a hittable scroll view whose frame holds the
     /// target, then any hittable one, then the app itself.
     private func scrollContainer(toward target: XCUIElement) -> XCUIElement? {
-        let hittable = app.scrollViews.matching(NSPredicate(format: "isHittable == true"))
-        let candidates = hittable.allElementsBoundByIndex
+        let candidates = app.scrollViews.allElementsBoundByIndex
+            .filter { $0.exists && $0.isHittable }
         if let holding = candidates.first(where: { $0.frame.intersects(target.frame) }) {
             return holding
         }
@@ -1469,9 +1469,8 @@ final class LumaRetailE2ETests: XCTestCase {
     /// the element tree, so with both layers hittable the later match is the
     /// one that owns the gesture and the earlier one would swallow the swipe.
     private func frontmostScrollContainer(toward target: XCUIElement) -> XCUIElement? {
-        let vertical = app.scrollViews.matching(NSPredicate(format: "isHittable == true"))
-            .allElementsBoundByIndex
-            .filter { $0.frame.height > 120 }
+        let vertical = app.scrollViews.allElementsBoundByIndex
+            .filter { $0.exists && $0.isHittable && $0.frame.height > 120 }
         if let holding = vertical.last(where: { $0.frame.intersects(target.frame) }) {
             return holding
         }
