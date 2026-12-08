@@ -985,10 +985,12 @@ struct ScanView: View {
         let created = source ?? BarcodeSourceFactory.make()
         source = created
         let started = await created.start(
-            onDetect: { codes in
+            onDetect: { cameraSession, codes in
+                guard created.currentSession == cameraSession else { return }
                 model.handleDetection(codes, session: session)
             },
-            onPresence: { probe in
+            onPresence: { cameraSession, probe in
+                guard created.currentSession == cameraSession else { return }
                 model.observePresence(probe, session: session)
             }
         )
