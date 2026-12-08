@@ -39,8 +39,11 @@ final class PaymentModel: ObservableObject {
 
     /// The final amount due: subtotal minus discount plus PPN (D16).
     var total: Money { cart.total }
+    var subtotal: Money { cart.subtotal }
     var lineCount: Int { cart.lines.count }
-    var isZeroDue: Bool { cart.total.isZero }
+    var isCartEmpty: Bool { cart.isEmpty }
+    /// True only when a non-empty cart prices down to `Rp0` after discount.
+    var isZeroDue: Bool { !cart.isEmpty && cart.total.isZero }
     var discountAmount: Money { cart.discountAmount }
     var isTaxed: Bool { cart.isTaxed }
     var taxRateBasisPoints: Int { cart.taxRateBasisPoints }
@@ -65,29 +68,43 @@ final class PaymentModel: ObservableObject {
     }
 
     /// QRIS above zero only settles after the owner confirms receipt. A zero
-    /// total needs no method at all.
+    /// total on a filled cart needs no method at all; an empty cart cannot save.
     var canSave: Bool {
-        guard !isBusy, savedSale == nil, !isReviewPending else { return false }
+        guard !isBusy, savedSale == nil, !isReviewPending, !isCartEmpty else { return false }
         if isZeroDue { return true }
         return method == .cash || qrisConfirmed
     }
 
     var buttonTitle: String {
-        if isZeroDue { return "Simpan transaksi Rp0" }
-        switch method {
-        case .cash: return "Simpan penjualan tunai"
-        case .qris: return "Konfirmasi pembayaran QRIS"
-        }
+        if isBusy { return "Menyimpan…" }
+        return "Simpan transaksi"
     }
 
-    /// A zero total cannot carry a method; switching to QRIS must still require
-    /// the explicit confirmation before the button unlocks.
+    var settlementLabel: String {
+        isZeroDue ? "Tanpa pembayaran" : method.displayName
+    }
+
+    var qrisConfirmationLabel: String {
+        "Dana \(MoneyDisplay.rupiah(total)) sudah masuk"
+    }
+
+    /// A zero total cannot carry a method; switching away from QRIS resets the
+    /// manual confirmation so returning to QRIS requires an explicit check.
     func selectMethod(_ next: PaymentMethod) {
         guard !isBusy, savedSale == nil, !isZeroDue else { return }
         method = next
         if next == .cash {
             qrisConfirmed = false
         }
+    }
+
+    func setQRISConfirmed(_ confirmed: Bool) {
+        guard !isBusy, savedSale == nil, !isZeroDue, method == .qris else { return }
+        qrisConfirmed = confirmed
+    }
+
+    func toggleQRISConfirmation() {
+        setQRISConfirmed(!qrisConfirmed)
     }
 
     /// Commits the cart once. Repeated taps while saving are ignored here and

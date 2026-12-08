@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import LumaDomain
 import LumaStore
 
 /// D17 receipt state. It only reads a committed sale; nothing here writes to
@@ -18,6 +19,14 @@ final class ReceiptModel: ObservableObject {
         self.store = store
         self.saleID = saleID
         self.sale = initial
+    }
+
+    var settlementText: String {
+        sale?.payment.method?.displayName ?? "Tanpa pembayaran"
+    }
+
+    var statusBannerTitle: String {
+        sale?.isVoided == true ? "Transaksi dibatalkan" : "Transaksi tersimpan"
     }
 
     /// Re-reads the sale from the database. The receipt is built from stored
