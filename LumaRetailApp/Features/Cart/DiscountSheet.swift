@@ -29,8 +29,8 @@ final class DiscountSheetModel: ObservableObject {
 
         var fieldLabel: String {
             switch self {
-            case .amount: return "Diskon (Rp)"
-            case .percent: return "Diskon (%)"
+            case .amount: return "Potongan (Rp)"
+            case .percent: return "Potongan (%)"
             }
         }
 
@@ -131,6 +131,14 @@ final class DiscountSheetModel: ObservableObject {
         await apply(.none)
     }
 
+    /// Fills the field with one of the D15 preset amounts. A preset always
+    /// states a rupiah amount, so it switches the kind too, exactly like the
+    /// Stitch reference switching back to the Rp tab.
+    func applyPreset(_ rupiah: Int) {
+        kind = .amount
+        text = MoneyDisplay.grouped(rupiah)
+    }
+
     private func apply(_ discount: Discount) async -> Bool {
         isSaving = true
         defer { isSaving = false }
@@ -209,6 +217,11 @@ final class DiscountSheetModel: ObservableObject {
 }
 
 /// D15 · Diskon: pick Rp or %, type the number, read the preview, save or clear.
+///
+/// Visual contract: `d15_diskon_transaksi` (Glacier Blue). The Rp/% segmented
+/// control sits on top, the input card carries the field with its error line
+/// and the rupiah presets, the preview card shows Subtotal, Diskon and Total
+/// setelah diskon, and the footer applies the selection.
 struct DiscountSheetView: View {
     @ObservedObject var model: DiscountSheetModel
     @Environment(\.dismiss) private var dismiss
@@ -220,74 +233,39 @@ struct DiscountSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    subtotalCard
                     kindPicker
-                    field
+                    inputCard
                     previewCard
 
                     if let errorMessage = model.errorMessage {
                         Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.amber)
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.error)
                     }
 
                     if model.hasDiscount {
-                        Button(role: .destructive) {
-                            Task {
-                                if await model.clear() {
-                                    dismiss()
-                                }
-                            }
-                        } label: {
-                            Label("Hapus diskon", systemImage: "trash")
-                                .font(LumaTheme.body.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(model.isSaving)
+                        clearButton
                     }
                 }
                 .padding(16)
             }
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Diskon")
+            .background(LumaTheme.background.ignoresSafeArea())
+            .navigationTitle("Diskon transaksi")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Batal") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Simpan") {
-                        Task {
-                            if await model.save() {
-                                dismiss()
-                            }
-                        }
-                    }
-                    .accessibilityIdentifier("discount-save")
-                    .disabled(model.isSaving || preview.errorText != nil)
-                }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Selesai") { fieldFocused = false }
-                        .tint(LumaTheme.forest)
+                        .tint(LumaTheme.primary)
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                applyButton
+            }
         }
-    }
-
-    private var subtotalCard: some View {
-        HStack {
-            Text("Subtotal")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-            Spacer()
-            Text(MoneyDisplay.rupiah(model.subtotal))
-                .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                .foregroundStyle(LumaTheme.ink)
-        }
-        .padding(16)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
     }
 
     private var kindPicker: some View {
@@ -301,72 +279,177 @@ struct DiscountSheetView: View {
         .accessibilityIdentifier("discount-kind")
     }
 
-    private var field: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private var inputCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text(model.kind.fieldLabel)
-                .font(LumaTheme.helper.weight(.semibold))
+                .font(LumaTheme.labelMD)
                 .foregroundStyle(LumaTheme.ink)
             TextField(model.kind.placeholder, text: $model.text)
-                .font(LumaTheme.body.weight(.semibold).monospacedDigit())
+                .font(LumaTheme.headlineMD.monospacedDigit())
                 .keyboardType(model.kind == .amount ? .numberPad : .decimalPad)
+                .multilineTextAlignment(.trailing)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 52)
+                .background(LumaTheme.surface, in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LumaTheme.radiusMD)
+                        .stroke(
+                            fieldFocused ? LumaTheme.glacierActive : LumaTheme.outline,
+                            lineWidth: fieldFocused ? 2 : 1
+                        )
+                )
                 .accessibilityIdentifier("discount-amount")
                 .focused($fieldFocused)
-                .padding(12)
-                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(LumaTheme.ink.opacity(0.15))
-                )
-            Text("Kosongkan kolom untuk menjual tanpa diskon.")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+            if let errorText = preview.errorText {
+                Text(errorText)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.error)
+                    .accessibilityIdentifier("discount-error")
+            } else {
+                Text("Kosongkan kolom untuk menjual tanpa diskon.")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            }
+            if model.kind == .amount {
+                presets
+            }
+        }
+        .padding(16)
+        .glacierCard()
+    }
+
+    /// Stitch `d15_diskon_transaksi`: three rupiah presets fill the field.
+    /// They never save on their own; the footer applies the value.
+    private var presets: some View {
+        HStack(spacing: 8) {
+            presetButton(1_000, "Rp1.000")
+            presetButton(1_500, "Rp1.500")
+            presetButton(2_500, "Rp2.500")
         }
     }
 
+    private func presetButton(_ value: Int, _ title: String) -> some View {
+        Button {
+            model.applyPreset(value)
+        } label: {
+            Text(title)
+                .font(LumaTheme.labelMD.monospacedDigit())
+                .foregroundStyle(LumaTheme.onPrimaryContainer)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(
+                    LumaTheme.primaryContainer,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isSaving)
+        .accessibilityIdentifier("discount-preset-\(value)")
+    }
+
+    /// Stitch `d15_diskon_transaksi` preview: Subtotal, the discount in the
+    /// error red, and the total after it. The PPN note appears only while PPN
+    /// is active, and states that PPN is computed from the discounted total.
     private var previewCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let errorText = preview.errorText {
-                Text(errorText)
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.amber)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Pratinjau hitungan")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+
+            HStack {
+                Text("Subtotal")
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                Spacer()
+                Text(MoneyDisplay.rupiah(model.subtotal))
+                    .font(LumaTheme.bodyMD.monospacedDigit())
+                    .foregroundStyle(LumaTheme.ink)
+            }
+
+            if preview.errorText != nil {
+                Text("Perbaiki kolom diskon untuk melihat total.")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
             } else {
                 if let discountText = preview.discountText {
                     HStack {
                         Text("Diskon")
-                            .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                            .font(LumaTheme.bodyMD)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
                         Spacer()
                         Text(discountText)
-                            .font(LumaTheme.helper.monospacedDigit())
-                            .foregroundStyle(LumaTheme.ink)
+                            .font(LumaTheme.bodyMD.monospacedDigit())
+                            .foregroundStyle(LumaTheme.error)
                     }
                 }
                 if let totalText = preview.totalText {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Total setelah diskon")
-                            .font(LumaTheme.body.weight(.semibold))
+                            .font(LumaTheme.titleMD)
                             .foregroundStyle(LumaTheme.ink)
                         Spacer()
                         Text(totalText)
-                            .font(LumaTheme.sectionTitle.monospacedDigit())
+                            .font(LumaTheme.headlineMD.monospacedDigit())
                             .foregroundStyle(LumaTheme.ink)
                     }
+                    .padding(.top, 2)
                 }
-                if let totalText = preview.totalText, model.cartIsTaxed {
-                    Text("Sudah termasuk PPN \(PercentText.text(basisPoints: model.taxRateBasisPoints))%.")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                if model.cartIsTaxed {
+                    Text("PPN \(PercentText.text(basisPoints: model.taxRateBasisPoints))% dihitung dari total setelah diskon.")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
                 }
                 if preview.discountText == nil && preview.totalText != nil {
                     Text("Tidak ada diskon pada transaksi ini.")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
                 }
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .glacierCard()
         .accessibilityIdentifier("discount-preview")
+    }
+
+    private var clearButton: some View {
+        Button(role: .destructive) {
+            Task {
+                if await model.clear() {
+                    dismiss()
+                }
+            }
+        } label: {
+            Label("Hapus diskon", systemImage: "trash")
+                .font(LumaTheme.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+        }
+        .buttonStyle(.bordered)
+        .disabled(model.isSaving)
+    }
+
+    /// The Stitch footer CTA. The identifier stays `discount-save`, the same
+    /// one the keyboard-era toolbar button carried.
+    private var applyButton: some View {
+        Button {
+            Task {
+                if await model.save() {
+                    dismiss()
+                }
+            }
+        } label: {
+            Text("Terapkan diskon")
+        }
+        .buttonStyle(GlacierPrimaryPillButtonStyle(minHeight: 52))
+        .disabled(model.isSaving || preview.errorText != nil)
+        .accessibilityIdentifier("discount-save")
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(LumaTheme.surface)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+        }
     }
 }

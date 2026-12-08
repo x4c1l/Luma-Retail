@@ -5,6 +5,11 @@ import LumaStore
 /// D14 Keranjang: search, add, edit quantity, remove, the D15 discount sheet,
 /// subtotal, discount and PPN rows, the final total and the disabled-when-empty
 /// Lanjut bayar action.
+///
+/// Visual contract: `d14_keranjang` (Glacier Blue). The cart is one ice-blue
+/// canvas with white cards: item cards, a subtotal/discount card, and a sticky
+/// `Total tagihan` dock with the primary `Lanjut bayar` pill. The dock is
+/// absent while the cart is empty, so an empty cart cannot reach payment.
 struct CartView: View {
     @ObservedObject var model: CartModel
     let catalog: ProductCatalogModel
@@ -43,9 +48,14 @@ struct CartView: View {
                                 model.dismissDiscountNotice()
                             }
                             .font(LumaTheme.helper)
-                            .tint(LumaTheme.forest)
+                            .tint(LumaTheme.primary)
                             .accessibilityIdentifier("cart-discount-notice-dismiss")
                         }
+                        .padding(12)
+                        .glacierCard(
+                            background: LumaTheme.warningContainer,
+                            borderColor: LumaTheme.warning.opacity(0.35)
+                        )
                         .accessibilityIdentifier("cart-discount-notice")
                     }
 
@@ -64,10 +74,14 @@ struct CartView: View {
                     }
 
                     lineSection
+
+                    if !model.isEmpty {
+                        summaryCard
+                    }
                 }
                 .padding(16)
             }
-            .background(LumaTheme.paper.ignoresSafeArea())
+            .background(LumaTheme.background.ignoresSafeArea())
             .navigationTitle("Keranjang")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(
@@ -75,11 +89,19 @@ struct CartView: View {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: "Cari nama atau kode"
             )
-            .safeAreaInset(edge: .bottom, spacing: 0) { totalBar }
+            // The dock exists only while the cart is filled, so an empty cart
+            // has no `Lanjut bayar` action at all (D14: kosong tidak bisa bayar).
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !model.isEmpty {
+                    totalBar
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Tutup") { dismiss() }
-                        .accessibilityIdentifier("cart-close")
+                    Button { dismiss() } label: {
+                        Label("Tutup keranjang", systemImage: "chevron.left")
+                    }
+                    .accessibilityIdentifier("cart-close")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -171,11 +193,11 @@ struct CartView: View {
             showScan = true
         } label: {
             Label("Scan barcode", systemImage: "barcode.viewfinder")
-                .font(.headline)
+                .font(LumaTheme.labelLG)
                 .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
         }
         .buttonStyle(.bordered)
-        .tint(LumaTheme.forest)
+        .tint(LumaTheme.primary)
         .accessibilityHint("Kamera menambah satu unit ke keranjang")
     }
 
@@ -208,19 +230,20 @@ struct CartView: View {
                 Task { await model.confirmPricing() }
             } label: {
                 Text("Konfirmasi total baru")
-                    .font(.headline)
+                    .font(LumaTheme.labelLG)
                     .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(LumaTheme.amber)
+            .buttonStyle(GlacierPrimaryPillButtonStyle(
+                backgroundColor: LumaTheme.warning,
+                minHeight: LumaTheme.minimumHitTarget
+            ))
             .disabled(model.isBusy)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(LumaTheme.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                .stroke(LumaTheme.amber.opacity(0.35))
+        .glacierCard(
+            background: LumaTheme.warningContainer,
+            borderColor: LumaTheme.warning.opacity(0.35)
         )
     }
 
@@ -235,7 +258,7 @@ struct CartView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Hasil pencarian")
                 .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
 
             if model.isSearching {
                 ProgressView()
@@ -244,7 +267,7 @@ struct CartView: View {
             } else if model.results.isEmpty {
                 Text("Tidak ada produk aktif yang cocok dengan \"\(model.searchText)\".")
                     .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
             } else {
                 VStack(spacing: 0) {
                     ForEach(model.results) { product in
@@ -256,11 +279,7 @@ struct CartView: View {
                         }
                     }
                 }
-                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                        .stroke(LumaTheme.ink.opacity(0.1))
-                )
+                .glacierCard()
             }
         }
     }
@@ -272,24 +291,11 @@ struct CartView: View {
             if !model.isEmpty {
                 Text("Isi keranjang")
                     .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
             }
 
             if model.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "cart")
-                        .font(.largeTitle)
-                        .foregroundStyle(LumaTheme.forest.opacity(0.6))
-                    Text("Keranjang masih kosong")
-                        .font(LumaTheme.sectionTitle)
-                        .foregroundStyle(LumaTheme.ink)
-                    Text("Cari produk lewat nama atau barcode di kolom pencarian untuk mulai.")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.7))
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
+                emptyState
             } else {
                 VStack(spacing: 0) {
                     ForEach(model.lines) { line in
@@ -299,51 +305,130 @@ struct CartView: View {
                         }
                     }
                 }
-                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                        .stroke(LumaTheme.ink.opacity(0.1))
-                )
+                .glacierCard()
             }
         }
     }
 
-    // MARK: - Total bar
+    /// Stitch `d14_keranjang` empty state: the rounded cart glyph, the empty
+    /// title and one line of guidance. The search field above (`.searchable`)
+    /// and the Scan button are the two ways in; there is no catalog detour
+    /// from inside the cart sheet.
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "cart")
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(LumaTheme.primary)
+                .frame(width: 64, height: 64)
+                .background(
+                    LumaTheme.primaryContainer,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG)
+                )
+            Text("Keranjang masih kosong")
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.ink)
+            Text("Ketik nama atau kode barang di kolom pencarian, atau pindai barcode untuk mulai.")
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
 
-    private var totalBar: some View {
-        VStack(spacing: 8) {
+    // MARK: - Summary & total
+
+    /// Stitch `d14_keranjang` summary card: subtotal, PPN only while active,
+    /// and the discount row. The row doubles as the D15 entry point: it reads
+    /// `Tambah diskon` when nothing stands, and the discount kind when one
+    /// does, so the cashier can change or clear it from the same place.
+    private var summaryCard: some View {
+        VStack(spacing: 10) {
             HStack {
-                Text("Subtotal")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                Text("Subtotal (\(model.lines.count) item)")
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
                 Spacer()
                 Text(MoneyDisplay.rupiah(model.subtotal))
-                    .font(LumaTheme.helper)
+                    .font(LumaTheme.bodyMD.monospacedDigit())
                     .foregroundStyle(LumaTheme.ink)
             }
-
-            discountRow
 
             if model.isTaxed {
                 HStack {
                     Text("PPN (\(PercentText.text(basisPoints: model.taxRateBasisPoints))%)")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                        .font(LumaTheme.bodyMD)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
                     Spacer()
                     Text(MoneyDisplay.rupiah(model.taxAmount))
-                        .font(LumaTheme.helper)
+                        .font(LumaTheme.bodyMD.monospacedDigit())
                         .foregroundStyle(LumaTheme.ink)
                 }
                 .accessibilityIdentifier("cart-tax")
             }
 
+            discountRow
+        }
+        .padding(16)
+        .glacierCard()
+    }
+
+    /// The discount row exists always on a filled cart, exactly like the PPN
+    /// row exists only while PPN stands. The toolbar `Diskon` item stays the
+    /// second entry point with its own `cart-discount-open` identifier.
+    private var discountRow: some View {
+        Button {
+            showDiscount = true
+        } label: {
+            HStack {
+                Label(discountActionLabel, systemImage: "sell")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.primary)
+                Spacer()
+                Text(discountValueText)
+                    .font(LumaTheme.bodyMD.monospacedDigit())
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            }
+            .frame(minHeight: LumaTheme.minimumHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isBusy || model.isReviewPending)
+        .accessibilityIdentifier("cart-discount")
+    }
+
+    private var discountActionLabel: String {
+        switch model.discount {
+        case .none:
+            return "Tambah diskon"
+        case .amount:
+            return "Nominal"
+        case .percent(let basisPoints):
+            return "Diskon \(PercentText.text(basisPoints: basisPoints))%"
+        }
+    }
+
+    private var discountValueText: String {
+        switch model.discount {
+        case .none:
+            return MoneyDisplay.rupiah(.zero)
+        case .amount, .percent:
+            return MoneyDisplay.rupiah(Money(rupiah: -model.discountAmount.rupiah))
+        }
+    }
+
+    /// Stitch `d14_keranjang` sticky dock: `Total tagihan` and the primary
+    /// `Lanjut bayar` pill. The total still locks while a write runs or a
+    /// repricing is unconfirmed.
+    private var totalBar: some View {
+        VStack(spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Total")
-                    .font(LumaTheme.body.weight(.semibold))
-                    .foregroundStyle(LumaTheme.ink)
+                Text("Total tagihan")
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
                 Spacer()
                 Text(MoneyDisplay.rupiah(model.total))
-                    .font(.title2.weight(.semibold).monospacedDigit())
+                    .font(LumaTheme.headlineLG.monospacedDigit())
                     .foregroundStyle(LumaTheme.ink)
                     .accessibilityIdentifier("cart-total")
             }
@@ -352,60 +437,24 @@ struct CartView: View {
                 showPayment = true
             } label: {
                 Text("Lanjut bayar")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget + 4)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(LumaTheme.forest)
-            .accessibilityIdentifier("cart-pay")
+            .buttonStyle(GlacierPrimaryPillButtonStyle())
             // The button locks the total on screen: an unconfirmed repricing or
             // a running write must never open payment on a stale amount.
             .disabled(isPaymentBlocked)
+            .accessibilityIdentifier("cart-pay")
         }
         .padding(16)
-        .background(.ultraThinMaterial)
+        .background(LumaTheme.surface)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+        }
     }
 
     private var isPaymentBlocked: Bool {
         model.isEmpty || model.isBusy || model.isCheckingOut || model.isReviewPending
-    }
-
-    /// The discount row exists only while a discount stands, exactly like the
-    /// PPN row. The toolbar `Diskon` item is the entry point, and tapping the
-    /// row reopens D15 to change or clear it.
-    @ViewBuilder
-    private var discountRow: some View {
-        if model.discount != .none {
-            Button {
-                showDiscount = true
-            } label: {
-                HStack {
-                    Text(discountLabel)
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.7))
-                    Spacer()
-                    Text(MoneyDisplay.rupiah(Money(rupiah: -model.discountAmount.rupiah)))
-                        .font(LumaTheme.helper.monospacedDigit())
-                        .foregroundStyle(LumaTheme.ink)
-                }
-                .frame(minHeight: LumaTheme.minimumHitTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(model.isBusy || model.isReviewPending)
-            .accessibilityIdentifier("cart-discount")
-        }
-    }
-
-    private var discountLabel: String {
-        switch model.discount {
-        case .none:
-            return ""
-        case .amount:
-            return "Nominal"
-        case .percent(let basisPoints):
-            return "Diskon \(PercentText.text(basisPoints: basisPoints))%"
-        }
     }
 }
 
@@ -423,11 +472,11 @@ private struct SearchResultRow: View {
                     .foregroundStyle(LumaTheme.ink)
                 Text("\(MoneyDisplay.rupiah(product.sellingPrice)) per \(product.baseUnitLabel)")
                     .font(.caption)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
                 Text(ProductFormat.stock(product.balance, unit: product.baseUnitLabel))
                     .font(.caption)
                     .foregroundStyle(
-                        product.balance.isNegative ? LumaTheme.amber : LumaTheme.ink.opacity(0.6)
+                        product.balance.isNegative ? LumaTheme.warning : LumaTheme.onSurfaceVariant
                     )
             }
 
@@ -435,11 +484,11 @@ private struct SearchResultRow: View {
 
             Button(action: onAdd) {
                 Label("Tambah", systemImage: "plus")
-                    .font(LumaTheme.helper)
+                    .font(LumaTheme.labelMD)
                     .frame(minHeight: LumaTheme.minimumHitTarget)
             }
-            .buttonStyle(.bordered)
-            .tint(LumaTheme.forest)
+            .buttonStyle(.borderedProminent)
+            .tint(LumaTheme.primary)
             .disabled(isBusy)
             .accessibilityIdentifier("cart-add-\(product.name)")
         }
@@ -448,6 +497,10 @@ private struct SearchResultRow: View {
 }
 
 /// One cart line with a quantity field, step buttons and the row total.
+///
+/// Stitch `d14_keranjang` row: name and unit price on the first line with the
+/// row gross at the right, a unit pill, round minus/plus steps, and a delete
+/// disc. The quantity stays a text field so a typed amount works too.
 private struct CartLineRow: View {
     let line: CartLine
     @ObservedObject var model: CartModel
@@ -463,90 +516,109 @@ private struct CartLineRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(line.productName)
-                        .font(LumaTheme.body.weight(.semibold))
+                        .font(LumaTheme.titleMD)
                         .foregroundStyle(LumaTheme.ink)
                     Text("\(MoneyDisplay.rupiah(line.unitPrice)) per \(line.unitLabel)")
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                        .font(LumaTheme.bodyMD)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
                     if line.isProductArchived {
                         Text("Produk diarsipkan")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(LumaTheme.amber)
-                    }
-                    // The warning compares base quantities, so `1 dus` is
-                    // checked against the balance in bungkus.
-                    if line.balance.isNegative
-                        || line.baseQuantity.thousandths > line.balance.thousandths {
-                        Text("Stok tercatat kurang dari jumlah di keranjang. Penjualan tetap bisa dilanjutkan.")
-                            .font(.caption)
-                            .foregroundStyle(LumaTheme.amber)
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.warning)
                     }
                 }
 
                 Spacer(minLength: 8)
 
                 Text(MoneyDisplay.rupiah(line.lineGross))
-                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
+                    .font(LumaTheme.titleMD.monospacedDigit())
                     .foregroundStyle(LumaTheme.ink)
             }
 
-            HStack(spacing: 8) {
-                Button {
-                    commitStep(-1)
-                } label: {
-                    Image(systemName: "minus")
-                        .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+            // The warning compares base quantities, so `1 dus` is
+            // checked against the balance in bungkus.
+            if line.balance.isNegative
+                || line.baseQuantity.thousandths > line.balance.thousandths {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(LumaTheme.warning)
+                    Text(stockWarningText)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onWarningContainer)
                 }
-                .buttonStyle(.bordered)
-                .tint(LumaTheme.forest)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    LumaTheme.warningContainer,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM)
+                )
+            }
+
+            HStack(spacing: 8) {
+                unitPicker
+
+                Spacer(minLength: 8)
+
+                stepButton(
+                    systemName: "minus",
+                    tint: LumaTheme.ink,
+                    fill: LumaTheme.background,
+                    label: "Kurangi jumlah"
+                ) {
+                    commitStep(-1)
+                }
                 .disabled(line.quantity <= line.increment || model.isBusy)
-                .accessibilityLabel("Kurangi jumlah")
 
                 TextField("Jumlah", text: $text)
                     .keyboardType(.decimalPad)
                     .multilineTextAlignment(.center)
-                    .frame(minWidth: 64, minHeight: LumaTheme.minimumHitTarget)
+                    .font(LumaTheme.titleMD.monospacedDigit())
+                    .frame(minWidth: 48, minHeight: LumaTheme.minimumHitTarget)
+                    .background(
+                        LumaTheme.background,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM)
+                    )
                     .focused($isEditingQuantity)
                     .onSubmit { commitTyped() }
                     .accessibilityLabel("Jumlah \(line.productName)")
 
-                Button {
+                stepButton(
+                    systemName: "plus",
+                    tint: LumaTheme.onPrimary,
+                    fill: LumaTheme.primary,
+                    label: "Tambah jumlah"
+                ) {
                     commitStep(1)
-                } label: {
-                    Image(systemName: "plus")
-                        .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
                 }
-                .buttonStyle(.bordered)
-                .tint(LumaTheme.forest)
                 .disabled(model.isBusy)
-                .accessibilityLabel("Tambah jumlah")
-
-                unitPicker
-
-                Spacer(minLength: 8)
 
                 Button(role: .destructive) {
                     Task { await model.remove(line) }
                 } label: {
                     Image(systemName: "trash")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(LumaTheme.onErrorContainer)
                         .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                        .background(LumaTheme.errorContainer, in: Circle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .disabled(model.isBusy)
                 .accessibilityLabel("Hapus \(line.productName)")
             }
 
             if let rowError {
                 Text(rowError)
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.amber)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.warning)
             }
         }
-        .padding(12)
+        .padding(16)
         .onChange(of: line.quantity) { _, newValue in
             text = newValue.displayText
         }
@@ -557,8 +629,16 @@ private struct CartLineRow: View {
         }
     }
 
+    private var stockWarningText: String {
+        if line.balance.isNegative {
+            return "Stok minus (\(ProductFormat.stock(line.balance, unit: line.unitLabel))). Tetap bisa dijual."
+        }
+        return "Stok tercatat kurang dari jumlah di keranjang. Penjualan tetap bisa dilanjutkan."
+    }
+
     /// D14: a picker only on rows where the product has more than one sellable
     /// unit. The stepper, the price and the row total follow the chosen unit.
+    /// With a single unit the pill is static, matching the Stitch row.
     @ViewBuilder
     private var unitPicker: some View {
         if line.availableUnits.count > 1 {
@@ -575,17 +655,45 @@ private struct CartLineRow: View {
                     }
                 }
             } label: {
-                Label(line.unitLabel, systemImage: "chevron.up.chevron.down")
-                    .font(LumaTheme.helper)
-                    .labelStyle(.titleAndIcon)
+                HStack(spacing: 4) {
+                    Text(line.unitLabel)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onPrimaryContainer)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .background(LumaTheme.primaryContainer, in: Capsule())
             }
             .disabled(model.isBusy)
             .accessibilityLabel("Satuan \(line.productName)")
         } else {
             Text(line.unitLabel)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onPrimaryContainer)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .background(LumaTheme.primaryContainer, in: Capsule())
         }
+    }
+
+    private func stepButton(
+        systemName: String,
+        tint: Color,
+        fill: Color,
+        label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                .background(fill, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func commitUnit(_ unit: ProductUnit) {
