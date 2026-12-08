@@ -96,7 +96,7 @@ final class DiscountSheetModel: ObservableObject {
             let selection = try selection(from: trimmed)
             let amount = try Pricing.discountAmount(selection, subtotal: cart.subtotal)
             return Preview(
-                discountText: MoneyDisplay.rupiah(amount),
+                discountText: MoneyDisplay.rupiah(Money(rupiah: -amount.rupiah)),
                 totalText: MoneyDisplay.rupiah(pricedTotal(for: selection)),
                 errorText: nil
             )

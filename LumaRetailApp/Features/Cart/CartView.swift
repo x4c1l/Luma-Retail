@@ -381,7 +381,7 @@ struct CartView: View {
             showDiscount = true
         } label: {
             HStack {
-                Label(discountActionLabel, systemImage: "sell")
+                Label(discountActionLabel, systemImage: "tag")
                     .font(LumaTheme.labelMD)
                     .foregroundStyle(LumaTheme.primary)
                 Spacer()
