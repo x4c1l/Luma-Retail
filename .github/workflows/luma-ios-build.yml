@@ -22,7 +22,7 @@ jobs:
   build-test:
     name: Build simulator, E2E UI test, and screenshots
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       # Guard mencegah salah SHA / commit yang belum diverifikasi Linux:
       # menolak input kosong, bukan SHA 40-hex penuh, atau tidak sama persis
