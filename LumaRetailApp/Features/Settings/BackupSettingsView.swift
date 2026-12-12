@@ -4,37 +4,48 @@ import LumaStore
 import UniformTypeIdentifiers
 #endif
 
-/// D24 Pengaturan · Data: manual `.lumabackup` export and restore via Files.
+/// D24 Pengaturan · Data (`d24_ekspor_pilih_cadangan/code.html` Glacier Blue):
+/// - Sub-screen header with the circular back button and `Cadangan Data` title.
+/// - Deep Glacier export hero: offline tile, the local-data summary that
+///   names the shop, the white `Ekspor cadangan sekarang` pill, and the honest
+///   last-export line.
+/// - White restore card with a tonal restore tile that opens the Files
+///   importer, plus one helper line about what the file never carries.
+/// - Real `fileExporter` / `fileImporter` results only; cancelling never writes
+///   or replaces local data.
 struct BackupSettingsView: View {
     @ObservedObject var model: BackupRestoreModel
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                statusCard
+        VStack(spacing: 0) {
+            SettingsScreenHeader(
+                title: "Cadangan Data",
+                backAccessibilityLabel: "Kembali ke Pengaturan",
+                onBack: { dismiss() }
+            )
 
-                actionsSection
+            ScrollView {
+                VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+                    exportHeroCard
 
-                if let confirmation = model.confirmationMessage {
-                    Label(confirmation, systemImage: "checkmark.circle")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.forest)
-                        .accessibilityIdentifier("settings-backup-confirmation")
+                    restoreCard
+
+                    messages
+
+                    Text("Kredensial dan pairing printer tidak disertakan. Tidak ada sinkronisasi cloud otomatis; simpan file hanya di folder Files atau iPhone yang Anda percaya.")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-
-                if let errorMessage = model.errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.amber)
-                        .accessibilityIdentifier("settings-backup-error")
-                }
-
-                privacyCard
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.top, LumaTheme.gutterSM)
+                .padding(.bottom, LumaTheme.gutterLG)
             }
-            .padding(16)
         }
-        .background(LumaTheme.paper.ignoresSafeArea())
-        .navigationTitle("Data")
+        .background(LumaTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await model.refreshLocalDataSummary() }
         #if canImport(UniformTypeIdentifiers)
         .fileExporter(
             isPresented: $model.isExporterPresented,
@@ -64,6 +75,7 @@ struct BackupSettingsView: View {
             if let preview = model.stagedPreview {
                 RestoreReviewSheet(
                     preview: preview,
+                    filename: model.stagedBackupFilename,
                     hasExistingShop: true,
                     isRestoring: model.isRestoring,
                     onConfirm: { Task { await model.confirmRestore() } },
@@ -73,54 +85,92 @@ struct BackupSettingsView: View {
         }
     }
 
-    private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: "externaldrive.badge.timemachine")
-                    .font(.title3)
-                    .foregroundStyle(LumaTheme.forest)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Cadangan manual (.lumabackup)")
-                        .font(LumaTheme.body.weight(.semibold))
-                        .foregroundStyle(LumaTheme.ink)
-                    Text(lastExportText)
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.7))
-                        .accessibilityIdentifier("settings-backup-last-date")
-                }
-            }
-            Divider()
-            Text("Ekspor menyertakan profil toko, produk, satuan, barcode, stok, transaksi, struk, dan nomor urut struk. Kredensial dan pairing printer tidak disertakan.")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                .stroke(LumaTheme.ink.opacity(0.1))
-        )
-    }
+    // MARK: - Export hero (Stitch `bg-primary` card)
 
-    private var actionsSection: some View {
-        VStack(spacing: 12) {
+    private var exportHeroCard: some View {
+        VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+            Image(systemName: "icloud.slash")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(LumaTheme.onPrimary)
+                .frame(width: 48, height: 48)
+                .background(
+                    LumaTheme.onPrimary.opacity(0.15),
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Simpan salinan ke Files iPhone")
+                    .font(LumaTheme.headlineMD)
+                    .foregroundStyle(LumaTheme.onPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(localSummaryText)
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.primaryContainer)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings-backup-summary")
+            }
+
             Button {
                 Task { await model.prepareExport(appVersion: AboutSettingsView.versionText) }
             } label: {
                 if model.isExporting {
                     ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                        .tint(LumaTheme.navyInk)
                 } else {
-                    Label("Buat file cadangan", systemImage: "square.and.arrow.up")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                    Label("Ekspor cadangan sekarang", systemImage: "square.and.arrow.up")
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(LumaTheme.forest)
+            .buttonStyle(
+                GlacierPrimaryPillButtonStyle(
+                    backgroundColor: LumaTheme.surface,
+                    foregroundColor: LumaTheme.navyInk,
+                    minHeight: 48
+                )
+            )
             .disabled(model.isExporting || model.isInspecting || model.isRestoring)
             .accessibilityIdentifier("settings-backup-export")
+
+            Text(lastExportText)
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.primaryContainer)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings-backup-last-date")
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LumaTheme.primary,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
+        )
+    }
+
+    // MARK: - Restore card (Stitch white card + tonal tile)
+
+    private var restoreCard: some View {
+        VStack(alignment: .leading, spacing: LumaTheme.gutterSM) {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(LumaTheme.primary)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        LumaTheme.primaryContainer,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pulihkan dari file cadangan")
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                    Text("Pilih file .lumabackup dari aplikasi Files.")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+            }
 
             Button {
                 model.clearMessages()
@@ -128,162 +178,275 @@ struct BackupSettingsView: View {
             } label: {
                 if model.isInspecting {
                     ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                        .tint(LumaTheme.onPrimaryContainer)
                 } else {
-                    Label("Pulihkan dari file", systemImage: "square.and.arrow.down")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                    Label("Pilih file cadangan", systemImage: "folder")
                 }
             }
-            .buttonStyle(.bordered)
-            .tint(LumaTheme.forest)
+            .buttonStyle(
+                GlacierPrimaryPillButtonStyle(
+                    backgroundColor: LumaTheme.primaryContainer,
+                    foregroundColor: LumaTheme.onPrimaryContainer,
+                    minHeight: 48
+                )
+            )
             .disabled(model.isExporting || model.isInspecting || model.isRestoring)
             .accessibilityIdentifier("settings-backup-restore")
         }
-    }
-
-    private var privacyCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Penyimpanan yang aman")
-                .font(LumaTheme.helper.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink)
-            Text("File cadangan berisi data bisnis dan nomor telepon toko lokal bila diisi. Simpan hanya di folder Files atau iPhone lain yang Anda percaya. Tidak ada sinkronisasi cloud otomatis.")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
-        }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .glacierCard()
+    }
+
+    // MARK: - Status & error
+
+    @ViewBuilder
+    private var messages: some View {
+        if let confirmation = model.confirmationMessage {
+            Label(confirmation, systemImage: "checkmark.circle")
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.success)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings-backup-confirmation")
+        }
+
+        if let errorMessage = model.errorMessage {
+            Label(errorMessage, systemImage: "exclamationmark.triangle")
+                .font(LumaTheme.helper)
+                .foregroundStyle(LumaTheme.warning)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings-backup-error")
+        }
+    }
+
+    private var localSummaryText: String {
+        let subject = model.localShopName ?? "toko"
+        return "Semua produk, stok, dan transaksi \(subject) tersimpan lokal. Cadangkan berkala agar aman saat ganti iPhone."
     }
 
     private var lastExportText: String {
         if let lastExportedAt = model.lastExportedAt {
-            return "Ekspor terakhir: \(ProductFormat.date(lastExportedAt))"
+            return "Cadangan terakhir: \(ProductFormat.date(lastExportedAt))"
         }
         return "Belum pernah membuat file cadangan."
     }
 }
 
-/// D25 Tinjau pemulihan: shows store name, backup date, record counts, and
-/// replacement consequence before the owner confirms replacing live data.
+/// D25 Tinjau pemulihan (`d25_pratinjau_konfirmasi_pemulihan/code.html`
+/// Glacier Blue): file summary, real record counts, explicit replacement
+/// warning, and the confirm/cancel decision. The sheet never changes data until
+/// the owner confirms, and a corrupt file never opens it at all.
 struct RestoreReviewSheet: View {
     let preview: StagedBackupPreview
+    var filename: String? = nil
     let hasExistingShop: Bool
     let isRestoring: Bool
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            header
+
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    summaryCard
+                VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+                    fileCard
 
-                    consequenceCard
+                    countsGrid
 
-                    actions
+                    warningCard
+
+                    if hasExistingShop {
+                        Text("Persetujuan kirim nomor telepon tetap mati setelah pemulihan sampai Anda mengaktifkannya kembali. Pairing printer perlu disambungkan ulang.")
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                .padding(16)
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.top, LumaTheme.gutterSM)
+                .padding(.bottom, LumaTheme.gutterLG)
             }
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Tinjau pemulihan")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Batal", action: onCancel)
-                        .disabled(isRestoring)
-                        .accessibilityIdentifier("restore-cancel-toolbar")
-                }
-            }
+        }
+        .background(LumaTheme.background.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            footer
         }
     }
 
-    private var summaryCard: some View {
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            GlacierCircleBackButton(accessibilityLabel: "Batal", action: onCancel)
+                .disabled(isRestoring)
+                .accessibilityIdentifier("restore-cancel-toolbar")
+
+            Spacer(minLength: 4)
+
+            Text("Pulihkan Data")
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityAddTraits(.isHeader)
+
+            Spacer(minLength: 4)
+
+            Color.clear
+                .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+        }
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+
+    // MARK: - File summary
+
+    private var fileCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            factRow(label: "Nama toko", value: preview.shopName)
-                .accessibilityIdentifier("restore-preview-shop-name")
-            factRow(label: "Tanggal cadangan", value: ProductFormat.date(preview.exportedAt))
-                .accessibilityIdentifier("restore-preview-date")
-            Divider()
-            factRow(label: "Jumlah produk", value: "\(preview.productCount)")
-                .accessibilityIdentifier("restore-preview-products")
-            factRow(label: "Jumlah penjualan", value: "\(preview.saleCount)")
-                .accessibilityIdentifier("restore-preview-sales")
-            factRow(label: "Mutasi stok", value: "\(preview.stockMovementCount)")
-                .accessibilityIdentifier("restore-preview-movements")
+            HStack(spacing: 12) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(LumaTheme.primary)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        LumaTheme.primaryContainer,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(preview.shopName)
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("restore-preview-shop-name")
+                    Text("Dibuat \(ProductFormat.date(preview.exportedAt))")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .accessibilityIdentifier("restore-preview-date")
+                    if let filename, !filename.isEmpty {
+                        Text(filename)
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .accessibilityIdentifier("restore-preview-filename")
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            Text("File .lumabackup ini sudah dibaca dan lolos pemeriksaan. Data di dalamnya siap dipasang ke iPhone ini.")
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                .stroke(LumaTheme.ink.opacity(0.1))
+        .glacierCard()
+    }
+
+    private var countsGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: LumaTheme.gutterSM), GridItem(.flexible(), spacing: LumaTheme.gutterSM)],
+            spacing: LumaTheme.gutterSM
+        ) {
+            countTile(label: "Produk", value: "\(preview.productCount)")
+                .accessibilityIdentifier("restore-preview-products")
+            countTile(label: "Transaksi", value: "\(preview.saleCount)")
+                .accessibilityIdentifier("restore-preview-sales")
+            countTile(label: "Mutasi stok", value: "\(preview.stockMovementCount)")
+                .accessibilityIdentifier("restore-preview-movements")
+        }
+    }
+
+    private func countTile(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+            Text(value)
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .monospacedDigit()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LumaTheme.background,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
         )
     }
 
-    private var consequenceCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(
-                hasExistingShop ? "Data toko saat ini akan diganti" : "Siap memulihkan toko",
-                systemImage: "exclamationmark.triangle"
-            )
-            .font(LumaTheme.helper.weight(.semibold))
-            .foregroundStyle(LumaTheme.amber)
+    // MARK: - Replacement warning
 
-            Text(
-                hasExistingShop
-                    ? "Semua produk, stok, transaksi, dan pengaturan di perangkat ini akan diganti dengan isi file cadangan ini. Data lama tetap utuh jika pemulihan dibatalkan atau gagal."
-                    : "Data toko, produk, stok, dan transaksi dari cadangan ini akan dipasang ke perangkat ini."
-            )
-            .font(LumaTheme.helper)
-            .foregroundStyle(LumaTheme.ink.opacity(0.75))
+    private var warningCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(LumaTheme.warning)
+                .frame(width: 40, height: 40)
+                .background(
+                    LumaTheme.warning.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                )
 
-            Text("Persetujuan kirim nomor telepon tetap mati setelah pemulihan sampai Anda mengaktifkannya kembali. Pairing printer perlu disambungkan ulang.")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(hasExistingShop ? "Data yang ada di iPhone ini akan diganti" : "Siap memulihkan toko")
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.onWarningContainer)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    hasExistingShop
+                        ? "Semua produk, stok, transaksi, dan pengaturan di perangkat ini akan diganti dengan isi file cadangan ini. Data lama tetap utuh jika pemulihan dibatalkan atau gagal."
+                        : "Data toko, produk, stok, dan transaksi dari cadangan ini akan dipasang ke perangkat ini."
+                )
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.onWarningContainer)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .background(
+            LumaTheme.warningContainer,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
+        )
     }
 
-    private var actions: some View {
-        VStack(spacing: 12) {
+    // MARK: - Footer
+
+    private var footer: some View {
+        VStack(spacing: 10) {
             Button(action: onConfirm) {
                 if isRestoring {
                     ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                        .tint(LumaTheme.onPrimary)
                 } else {
-                    Text(hasExistingShop ? "Ganti data dan pulihkan" : "Pulihkan data")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                    Text(hasExistingShop ? "Ganti data & pulihkan" : "Pulihkan data")
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(LumaTheme.forest)
+            .buttonStyle(GlacierPrimaryPillButtonStyle())
             .disabled(isRestoring)
             .accessibilityIdentifier("restore-confirm-button")
 
             Button("Batal", action: onCancel)
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-                .buttonStyle(.bordered)
-                .tint(LumaTheme.ink)
+                .buttonStyle(
+                    GlacierSecondaryPillButtonStyle(minHeight: LumaTheme.minimumHitTarget)
+                )
                 .disabled(isRestoring)
                 .accessibilityIdentifier("restore-cancel-button")
         }
-    }
-
-    private func factRow(label: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.65))
-            Spacer(minLength: 8)
-            Text(value)
-                .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                .foregroundStyle(LumaTheme.ink)
-                .multilineTextAlignment(.trailing)
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(LumaTheme.surface)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
         }
     }
 }

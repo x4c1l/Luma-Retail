@@ -49,10 +49,14 @@ final class BackupRestoreModel: ObservableObject {
     @Published var exportedDocument: LumaBackupDocument?
     @Published var exportedFilename = "luma-retail.lumabackup"
     @Published var stagedPreview: StagedBackupPreview?
+    /// File name the owner picked in Files, shown in the D25 summary card.
+    @Published private(set) var stagedBackupFilename: String?
+    /// Real shop name for the D24 local-data summary; `nil` before setup.
+    @Published private(set) var localShopName: String?
     @Published var errorMessage: String?
     @Published var confirmationMessage: String?
 
-    private let store: any BackupStore
+    private let store: any BackupStore & OnboardingStore
     private let defaults: UserDefaults
     private var activeExportArtifact: ExportedBackupArtifact?
 
@@ -63,7 +67,7 @@ final class BackupRestoreModel: ObservableObject {
     /// `shop`, clears printer pairing, and reloads all tab models.
     var onRestored: ((Shop) async -> Void)?
 
-    init(store: any BackupStore, defaults: UserDefaults = .standard) {
+    init(store: any BackupStore & OnboardingStore, defaults: UserDefaults = .standard) {
         self.store = store
         self.defaults = defaults
         let recordedMs = defaults.double(forKey: lastExportedKey)
@@ -82,6 +86,14 @@ final class BackupRestoreModel: ObservableObject {
     func clearMessages() {
         errorMessage = nil
         confirmationMessage = nil
+    }
+
+    // MARK: - D24 Local summary
+
+    /// Reads the single shop row so the hero line can name the shop honestly
+    /// instead of showing a placeholder. A missing shop keeps the generic copy.
+    func refreshLocalDataSummary() async {
+        localShopName = try? await store.loadShop()?.name
     }
 
     // MARK: - D24 Export
@@ -173,6 +185,7 @@ final class BackupRestoreModel: ObservableObject {
 
         stagedPreview?.cleanup()
         stagedPreview = nil
+        stagedBackupFilename = nil
 
         let localCopyDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("luma-import-scope-\(UUID().uuidString)", isDirectory: true)
@@ -188,15 +201,20 @@ final class BackupRestoreModel: ObservableObject {
             #endif
             let localCopyURL = localCopyDir.appendingPathComponent("selected.lumabackup")
 
+            // Security-scoped access exists only on Darwin; the Linux harness
+            // compiles this same file to exercise the restore model.
+            #if canImport(Darwin)
             let didAccess = sourceURL.startAccessingSecurityScopedResource()
             defer {
                 if didAccess {
                     sourceURL.stopAccessingSecurityScopedResource()
                 }
             }
+            #endif
             try FileManager.default.copyItem(at: sourceURL, to: localCopyURL)
 
             let preview = try await store.inspectBackup(at: localCopyURL)
+            stagedBackupFilename = sourceURL.lastPathComponent
             stagedPreview = preview
         } catch {
             errorMessage = StoreErrorMessage.text(
@@ -211,6 +229,7 @@ final class BackupRestoreModel: ObservableObject {
     func cancelRestore() {
         stagedPreview?.cleanup()
         stagedPreview = nil
+        stagedBackupFilename = nil
     }
 
     func confirmRestore() async {
@@ -225,11 +244,13 @@ final class BackupRestoreModel: ObservableObject {
             // on a restored/new installation until explicitly granted.
             defaults.set(false, forKey: Self.phoneConsentDefaultsKey)
             stagedPreview = nil
+            stagedBackupFilename = nil
             await onRestored?(restoredShop)
             confirmationMessage = "Data toko \(restoredShop.name) berhasil dipulihkan."
         } catch {
             stagedPreview?.cleanup()
             stagedPreview = nil
+            stagedBackupFilename = nil
             errorMessage = StoreErrorMessage.text(
                 for: error,
                 fallback: "Pemulihan gagal. Data toko sebelumnya tetap dipertahankan."
