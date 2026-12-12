@@ -2,8 +2,15 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D19 Pengaturan · Template struk: multiline header/footer editor with a
-/// realistic 58 mm thermal paper preview.
+/// D19 Pengaturan · Template struk (`d19_atur_header_pratinjau_struk/code.html`
+/// Glacier Blue):
+/// - Circular back header with the Stitch `Tampilan Struk 58 mm` title and an
+///   in-header `Selesai` pill while a field is focused.
+/// - White header/footer form card with outlined multiline fields.
+/// - Live 58 mm thermal paper preview (monospaced, dashed rules) with the
+///   saved header/footer and a synthetic receipt that never contains a cash
+///   received or change row (Patra product decision seq 12508 point 3).
+/// - Real `PrinterManager` test print plus sticky `Simpan tampilan struk` CTA.
 struct ReceiptTemplateSettingsView: View {
     @ObservedObject var model: ReceiptTemplateSettingsModel
     @EnvironmentObject private var printerManager: PrinterManager
@@ -16,24 +23,41 @@ struct ReceiptTemplateSettingsView: View {
     }
 
     var body: some View {
-        Group {
-            if model.isLoaded {
-                editor
-            } else if model.isLoading || !model.hasFinishedLoad {
-                ProgressView("Memuat template…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                unavailable
+        VStack(spacing: 0) {
+            SettingsScreenHeader(
+                title: "Tampilan Struk 58 mm",
+                backAccessibilityLabel: "Kembali ke Pengaturan",
+                onBack: {
+                    focusedField = nil
+                    model.discardChanges()
+                    dismiss()
+                }
+            ) {
+                if focusedField != nil {
+                    GlacierKeyboardDoneButton(accessibilityIdentifier: "settings-receipt-keyboard-done") {
+                        focusedField = nil
+                    }
+                }
+            }
+
+            Group {
+                if model.isLoaded {
+                    editor
+                } else if model.isLoading || !model.hasFinishedLoad {
+                    ProgressView("Memuat template…")
+                        .tint(LumaTheme.primary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    unavailable
+                }
             }
         }
-        .background(LumaTheme.paper.ignoresSafeArea())
-        .navigationTitle("Template struk")
+        .background(LumaTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .task { await model.load() }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Selesai") { focusedField = nil }
-                    .tint(LumaTheme.forest)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.isLoaded && focusedField == nil {
+                saveFooter
             }
         }
     }
@@ -42,50 +66,36 @@ struct ReceiptTemplateSettingsView: View {
 
     private var editor: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                previewSection
-
+            VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
                 fieldsCard
+
+                previewSection
 
                 Text("Perubahan template hanya berlaku untuk transaksi berikutnya. Struk lama tetap tampil sesuai snapshot transaksi.")
                     .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
 
                 testPrintSection
 
                 if let confirmation = model.confirmationMessage {
                     Label(confirmation, systemImage: "checkmark.circle")
                         .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.forest)
+                        .foregroundStyle(LumaTheme.success)
                         .accessibilityIdentifier("settings-receipt-confirmation")
                 }
 
                 if let errorMessage = model.errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle")
                         .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.amber)
+                        .foregroundStyle(LumaTheme.warning)
                         .accessibilityIdentifier("settings-receipt-error")
                 }
 
-                actionButtons
+                secondaryActions
             }
-            .padding(16)
-        }
-    }
-
-    private var previewSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Pratinjau 58 mm (contoh)")
-                .font(LumaTheme.helper.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink.opacity(0.75))
-
-            Receipt58mmPreview(
-                shopName: model.shopName,
-                headerText: model.trimmedHeader,
-                footerText: model.trimmedFooter,
-                sample: model.sampleReceipt
-            )
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, LumaTheme.gutterMD)
+            .padding(.bottom, LumaTheme.gutterMD)
         }
     }
 
@@ -121,81 +131,23 @@ struct ReceiptTemplateSettingsView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                .stroke(LumaTheme.ink.opacity(0.1))
-        )
+        .glacierCard()
     }
 
-    private var actionButtons: some View {
-        VStack(spacing: 10) {
-            Button {
-                focusedField = nil
-                Task { _ = await model.save() }
-            } label: {
-                if model.isSaving {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-                } else {
-                    Text(model.errorMessage == nil ? "Simpan template" : "Coba simpan lagi")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(LumaTheme.forest)
-            .disabled(model.isSaving || !model.hasChanges)
-            .accessibilityIdentifier("settings-receipt-save")
+    private var previewSection: some View {
+        VStack(alignment: .leading, spacing: LumaTheme.gutterSM) {
+            Text("Pratinjau kertas 58 mm")
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.navyInk)
 
-            HStack(spacing: 12) {
-                Button {
-                    focusedField = nil
-                    model.resetToDefault()
-                } label: {
-                    Text("Reset ke bawaan")
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-                }
-                .buttonStyle(.bordered)
-                .tint(LumaTheme.forest)
-                .disabled(model.isSaving || model.isDefault)
-                .accessibilityIdentifier("settings-receipt-reset")
-
-                Button {
-                    focusedField = nil
-                    model.discardChanges()
-                    dismiss()
-                } label: {
-                    Text("Batal")
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-                }
-                .buttonStyle(.bordered)
-                .tint(LumaTheme.ink)
-                .disabled(model.isSaving)
-                .accessibilityIdentifier("settings-receipt-cancel")
-            }
+            Receipt58mmPreview(
+                shopName: model.shopName,
+                headerText: model.trimmedHeader,
+                footerText: model.trimmedFooter,
+                sample: model.sampleReceipt
+            )
+            .frame(maxWidth: .infinity)
         }
-    }
-
-    // MARK: - Unavailable
-
-    private var unavailable: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "doc.text")
-                .font(.system(size: 36))
-                .foregroundStyle(LumaTheme.ink.opacity(0.4))
-            Text(model.errorMessage ?? "Profil toko belum ada di perangkat ini.")
-                .font(LumaTheme.body)
-                .foregroundStyle(LumaTheme.ink.opacity(0.75))
-                .multilineTextAlignment(.center)
-            Button("Coba lagi") {
-                Task { await model.load() }
-            }
-            .buttonStyle(.bordered)
-            .tint(LumaTheme.forest)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var testPrintSection: some View {
@@ -211,40 +163,110 @@ struct ReceiptTemplateSettingsView: View {
             } label: {
                 if printerManager.isPrinting {
                     ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                        .tint(LumaTheme.primary)
                 } else {
                     Label("Tes cetak 58 mm", systemImage: "printer")
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
                 }
             }
-            .buttonStyle(.bordered)
-            .tint(LumaTheme.forest)
+            .buttonStyle(GlacierSecondaryPillButtonStyle())
             .disabled(!printerManager.isReady || printerManager.isPrinting)
             .accessibilityIdentifier("settings-receipt-test-print")
 
             if !printerManager.isReady {
                 Text("Sambungkan printer 58 mm di Pengaturan > Printer untuk tes cetak.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
             }
 
             if let outcome = printerManager.lastPrintOutcome {
                 switch outcome {
                 case .confirmed(_, let message):
                     Label(message, systemImage: "checkmark.circle")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.forest)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.success)
                 case .sentUnconfirmed(_, let message):
                     Label(message, systemImage: "paperplane.circle")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.forest)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.primary)
                 case .failed(let message, _):
                     Label(message, systemImage: "exclamationmark.triangle")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.amber)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.warning)
                 }
             }
         }
+    }
+
+    private var secondaryActions: some View {
+        HStack(spacing: 12) {
+            Button {
+                focusedField = nil
+                model.resetToDefault()
+            } label: {
+                Text("Reset ke bawaan")
+            }
+            .buttonStyle(GlacierSecondaryPillButtonStyle(minHeight: LumaTheme.minimumHitTarget))
+            .disabled(model.isSaving || model.isDefault)
+            .accessibilityIdentifier("settings-receipt-reset")
+
+            Button {
+                focusedField = nil
+                model.discardChanges()
+                dismiss()
+            } label: {
+                Text("Batal")
+            }
+            .buttonStyle(GlacierSecondaryPillButtonStyle(minHeight: LumaTheme.minimumHitTarget))
+            .disabled(model.isSaving)
+            .accessibilityIdentifier("settings-receipt-cancel")
+        }
+    }
+
+    private var saveFooter: some View {
+        VStack(spacing: 0) {
+            Divider()
+                .overlay(LumaTheme.outlineVariant)
+            Button {
+                focusedField = nil
+                Task { _ = await model.save() }
+            } label: {
+                if model.isSaving {
+                    ProgressView()
+                        .tint(LumaTheme.onPrimary)
+                } else {
+                    Text(model.errorMessage == nil
+                        ? "Simpan tampilan struk"
+                        : "Coba simpan lagi")
+                }
+            }
+            .buttonStyle(GlacierPrimaryPillButtonStyle())
+            .disabled(model.isSaving || !model.hasChanges)
+            .accessibilityIdentifier("settings-receipt-save")
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+        }
+        .background(LumaTheme.surface)
+    }
+
+    // MARK: - Unavailable
+
+    private var unavailable: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 36))
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+            Text(model.errorMessage ?? "Profil toko belum ada di perangkat ini.")
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .multilineTextAlignment(.center)
+            Button("Coba lagi") {
+                Task { await model.load() }
+            }
+            .buttonStyle(GlacierSecondaryPillButtonStyle(minHeight: LumaTheme.minimumHitTarget))
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func field<Content: View>(
@@ -254,15 +276,25 @@ struct ReceiptTemplateSettingsView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(LumaTheme.helper.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink)
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.navyInk)
             content()
-                .font(LumaTheme.body)
-                .padding(12)
-                .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: 12))
+                .font(LumaTheme.bodyLG)
+                .foregroundStyle(LumaTheme.navyInk)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .background(
+                    LumaTheme.surface,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                        .stroke(LumaTheme.outline, lineWidth: 1)
+                )
             Text(note)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
         }
     }
 }
@@ -271,7 +303,7 @@ struct ReceiptTemplateSettingsView: View {
 
 /// Realistic 58 mm thermal receipt preview (~280 pt paper width) where long
 /// header, item, and footer lines wrap cleanly while amounts stay aligned and
-/// readable on a single line.
+/// readable on a single line. It carries no cash received or change row.
 private struct Receipt58mmPreview: View {
     let shopName: String
     let headerText: String?
@@ -279,26 +311,26 @@ private struct Receipt58mmPreview: View {
     let sample: ReceiptTemplateSettingsModel.SampleReceipt
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 3) {
                 Text(shopName)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(LumaTheme.ink)
+                    .font(.system(.subheadline, design: .monospaced).weight(.bold))
+                    .foregroundStyle(LumaTheme.navyInk)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let headerText {
                     Text(headerText)
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.85))
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("receipt-preview-header")
                 }
 
                 Text("\(sample.reference) · \(sample.dateText)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink.opacity(0.65))
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
                     .multilineTextAlignment(.center)
                     .padding(.top, 2)
             }
@@ -311,21 +343,21 @@ private struct Receipt58mmPreview: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .top, spacing: 8) {
                             Text(line.name)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(LumaTheme.ink)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(LumaTheme.navyInk)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .layoutPriority(0)
                             Spacer(minLength: 4)
                             Text(MoneyDisplay.rupiah(line.lineTotal))
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(LumaTheme.ink)
+                                .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                                .foregroundStyle(LumaTheme.navyInk)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .layoutPriority(1)
                         }
                         Text(line.quantityAndPrice)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(LumaTheme.ink.opacity(0.65))
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
                     }
                 }
             }
@@ -349,23 +381,26 @@ private struct Receipt58mmPreview: View {
                 dashedDivider
 
                 Text(footerText)
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.85))
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("receipt-preview-footer")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 18)
         .frame(maxWidth: 280)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(LumaTheme.ink.opacity(0.14))
+        .background(
+            LumaTheme.surface,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
         )
-        .shadow(color: LumaTheme.ink.opacity(0.06), radius: 6, y: 2)
+        .overlay(
+            RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                .stroke(LumaTheme.outlineVariant, lineWidth: 1)
+        )
+        .shadow(color: LumaTheme.navyInk.opacity(0.05), radius: 6, y: 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("receipt-58mm-preview")
     }
@@ -381,7 +416,7 @@ private struct Receipt58mmPreview: View {
                         path.addLine(to: CGPoint(x: proxy.size.width, y: 0.5))
                     }
                     .stroke(
-                        LumaTheme.ink.opacity(0.25),
+                        LumaTheme.outline,
                         style: StrokeStyle(lineWidth: 1, dash: [4, 3])
                     )
                 }
@@ -391,12 +426,14 @@ private struct Receipt58mmPreview: View {
     private func summaryRow(_ label: String, value: String, emphasized: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
-                .font(emphasized ? .caption.weight(.bold) : .caption2)
-                .foregroundStyle(LumaTheme.ink.opacity(emphasized ? 1 : 0.7))
+                .font(.system(emphasized ? .caption : .caption2, design: .monospaced)
+                    .weight(emphasized ? .bold : .regular))
+                .foregroundStyle(emphasized ? LumaTheme.navyInk : LumaTheme.onSurfaceVariant)
             Spacer(minLength: 4)
             Text(value)
-                .font((emphasized ? Font.caption.weight(.bold) : Font.caption2).monospacedDigit())
-                .foregroundStyle(LumaTheme.ink)
+                .font(.system(emphasized ? .caption : .caption2, design: .monospaced)
+                    .weight(emphasized ? .bold : .regular))
+                .foregroundStyle(LumaTheme.navyInk)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
         }

@@ -2,14 +2,13 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D22 Pengaturan with the grouped sections from the design brief: Toko,
-/// Penjualan dan struk, Printer, Data, Tentang.
-///
-/// Toko edits the real shop profile and Penjualan dan struk holds the PPN
-/// setting (LR-3.1). The receipt template (D19), printer (D23) and backup
-/// (D24-D25) screens arrive in later stories, so those rows open a state
-/// screen that says what is available instead of a dead action, and Tentang
-/// shows the installed build.
+/// D22 Pengaturan (`d22_pengaturan/code.html` Glacier Blue):
+/// - Ice-blue canvas with a plain `Pengaturan` headline plus the store name
+///   and offline subtitle from Stitch.
+/// - Grouped white cards for Toko (Profil toko, Penjualan & PPN), Struk &
+///   Printer (Template struk, Printer Bluetooth 58 mm), Data (Cadangkan &
+///   pulihkan), and Tentang, each row carrying its real current value.
+/// - No optional D26 Tutup Hari route (out of Batch 4 scope).
 struct SettingsView: View {
     let storeName: String
     @ObservedObject var shopSettings: ShopSettingsModel
@@ -18,38 +17,119 @@ struct SettingsView: View {
     @ObservedObject var printerManager: PrinterManager
     @ObservedObject var backupRestore: BackupRestoreModel
 
-    private let groups = [
-        "Toko",
-        "Penjualan dan struk",
-        "Printer",
-        "Data",
-        "Tentang"
-    ]
-
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(groups, id: \.self) { group in
+            ScrollView {
+                VStack(alignment: .leading, spacing: LumaTheme.gutterLG) {
+                    header
+
+                    SettingsGroupCard(title: "Toko") {
                         NavigationLink {
-                            destination(for: group)
+                            ShopProfileSettingsView(model: shopProfile)
                         } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(group)
-                                    .font(LumaTheme.body)
-                                if let detail = detail(for: group) {
-                                    Text(detail)
-                                        .font(LumaTheme.helper)
-                                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                                }
-                            }
+                            SettingsRow(
+                                iconName: "storefront",
+                                title: "Profil toko",
+                                detail: storeName
+                            )
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-row-profile")
+
+                        rowDivider
+
+                        NavigationLink {
+                            SalesSettingsView(model: shopSettings, receiptTemplate: receiptTemplate)
+                        } label: {
+                            SettingsRow(
+                                iconName: "percent",
+                                title: "Penjualan & PPN",
+                                detail: ppnDetail
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-row-sales")
+                    }
+
+                    SettingsGroupCard(title: "Struk & Printer") {
+                        NavigationLink {
+                            ReceiptTemplateSettingsView(model: receiptTemplate)
+                        } label: {
+                            SettingsRow(
+                                iconName: "doc.text",
+                                title: "Template struk",
+                                detail: "Header, footer, pratinjau 58 mm · \(receiptTemplate.statusSummary)"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-row-receipt-template")
+
+                        rowDivider
+
+                        NavigationLink {
+                            PrinterSettingsView(
+                                model: printerManager,
+                                shopName: storeName,
+                                headerText: receiptTemplate.trimmedHeader,
+                                footerText: receiptTemplate.trimmedFooter,
+                                sample: receiptTemplate.sampleReceipt
+                            )
+                        } label: {
+                            SettingsRow(
+                                iconName: "printer",
+                                title: "Printer Bluetooth 58 mm",
+                                detail: printerManager.settingsRowDetail,
+                                iconBackground: printerManager.isReady
+                                    ? LumaTheme.successContainer
+                                    : LumaTheme.background,
+                                iconColor: printerManager.isReady
+                                    ? LumaTheme.success
+                                    : LumaTheme.primary,
+                                detailColor: printerManager.isReady
+                                    ? LumaTheme.success
+                                    : LumaTheme.onSurfaceVariant
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-row-printer")
+                    }
+
+                    SettingsGroupCard(title: "Data") {
+                        NavigationLink {
+                            BackupSettingsView(model: backupRestore)
+                        } label: {
+                            SettingsRow(
+                                iconName: "arrow.up.arrow.down",
+                                title: "Cadangkan & pulihkan",
+                                detail: backupRestore.rowDetail,
+                                iconBackground: LumaTheme.primaryContainer,
+                                iconColor: LumaTheme.primary
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-row-backup")
+                    }
+
+                    SettingsGroupCard(title: "Tentang") {
+                        NavigationLink {
+                            AboutSettingsView()
+                        } label: {
+                            SettingsRow(
+                                iconName: "info.circle",
+                                title: "Tentang Luma Retail",
+                                detail: "Versi \(AboutSettingsView.versionText)"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings-row-about")
                     }
                 }
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.top, 8)
+                .padding(.bottom, LumaTheme.gutterLG)
             }
-            .scrollContentBackground(.hidden)
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Pengaturan")
+            .background(LumaTheme.background.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .task {
                 await shopSettings.load()
                 await receiptTemplate.load()
@@ -57,46 +137,153 @@ struct SettingsView: View {
         }
     }
 
-    /// The current value shown under each group row.
-    private func detail(for group: String) -> String? {
-        switch group {
-        case "Toko":
-            return storeName
-        case "Penjualan dan struk":
-            guard shopSettings.isLoaded else { return nil }
-            if !shopSettings.ppnEnabled { return "PPN mati" }
-            return shopSettings.rateText.isEmpty ? "PPN aktif" : "PPN \(shopSettings.rateText)%"
-        case "Printer":
-            return printerManager.settingsRowDetail
-        case "Data":
-            return backupRestore.rowDetail
-        case "Tentang":
-            return "Versi \(AboutSettingsView.versionText)"
-        default:
-            return nil
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Pengaturan")
+                .lumaHeadlineLG()
+                .foregroundStyle(LumaTheme.navyInk)
+                .accessibilityAddTraits(.isHeader)
+            Text("\(storeName) · Offline di iPhone ini")
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
-    private func destination(for group: String) -> some View {
-        switch group {
-        case "Toko":
-            ShopProfileSettingsView(model: shopProfile)
-        case "Penjualan dan struk":
-            SalesSettingsView(model: shopSettings, receiptTemplate: receiptTemplate)
-        case "Printer":
-            PrinterSettingsView(
-                model: printerManager,
-                shopName: storeName,
-                headerText: receiptTemplate.trimmedHeader,
-                footerText: receiptTemplate.trimmedFooter,
-                sample: receiptTemplate.sampleReceipt
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(LumaTheme.outlineVariant)
+            .frame(height: 1)
+            .padding(.leading, 68)
+    }
+
+    /// Honest PPN summary for the Toko card (SET-01).
+    private var ppnDetail: String {
+        guard shopSettings.isLoaded else { return "Rupiah (IDR)" }
+        if !shopSettings.ppnEnabled { return "Rupiah (IDR) · PPN nonaktif" }
+        return shopSettings.rateText.isEmpty
+            ? "Rupiah (IDR) · PPN aktif"
+            : "Rupiah (IDR) · PPN \(shopSettings.rateText)%"
+    }
+}
+
+// MARK: - Shared Glacier Blue settings chrome
+
+/// White grouped card with the Stitch `label-sm` section caption above it.
+struct SettingsGroupCard<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LumaTheme.gutterSM) {
+            Text(title)
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                LumaTheme.surface,
+                in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
             )
-        case "Data":
-            BackupSettingsView(model: backupRestore)
-        default:
-            AboutSettingsView()
+            .overlay(
+                RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
+                    .stroke(LumaTheme.outlineVariant, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous))
         }
+    }
+}
+
+/// Stitch settings row: 40 pt tonal icon tile, title, honest value, chevron.
+struct SettingsRow: View {
+    let iconName: String
+    let title: String
+    let detail: String?
+    var iconBackground: Color = LumaTheme.background
+    var iconColor: Color = LumaTheme.primary
+    var detailColor: Color = LumaTheme.onSurfaceVariant
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: iconName)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(iconColor)
+                .frame(width: 40, height: 40)
+                .background(
+                    iconBackground,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(LumaTheme.titleMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+                if let detail {
+                    Text(detail)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(detailColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Shared sub-screen header: circular back button, headline, optional right
+/// accessory (keyboard `Selesai` pill). Keeps Stitch D02/D03/D19/D23 chrome.
+struct SettingsScreenHeader<Accessory: View>: View {
+    let title: String
+    let backAccessibilityLabel: String
+    let onBack: () -> Void
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: 8) {
+            GlacierCircleBackButton(accessibilityLabel: backAccessibilityLabel, action: onBack)
+
+            Spacer(minLength: 4)
+
+            Text(title)
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityAddTraits(.isHeader)
+
+            Spacer(minLength: 4)
+
+            accessory
+                .frame(minWidth: LumaTheme.minimumHitTarget, alignment: .trailing)
+        }
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+}
+
+extension SettingsScreenHeader where Accessory == EmptyView {
+    init(title: String, backAccessibilityLabel: String, onBack: @escaping () -> Void) {
+        self.init(
+            title: title,
+            backAccessibilityLabel: backAccessibilityLabel,
+            onBack: onBack,
+            accessory: { EmptyView() }
+        )
     }
 }
 
@@ -107,40 +294,51 @@ struct SettingsView: View {
 /// Simpan discards the edits, like the PPN screen.
 struct ShopProfileSettingsView: View {
     @ObservedObject var model: ShopProfileSettingsModel
+    @Environment(\.dismiss) private var dismiss
     @FocusState private var nameFocused: Bool
     @FocusState private var phoneFocused: Bool
 
     var body: some View {
-        Group {
-            if model.isLoaded {
-                editor
-            } else if model.isLoading || !model.hasFinishedLoad {
-                ProgressView("Memuat profil…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                unavailable
-            }
-        }
-        .background(LumaTheme.paper.ignoresSafeArea())
-        .navigationTitle("Toko")
-        .task {
-            await model.load()
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Selesai") {
+        VStack(spacing: 0) {
+            SettingsScreenHeader(
+                title: "Profil toko",
+                backAccessibilityLabel: "Kembali ke Pengaturan",
+                onBack: {
                     nameFocused = false
                     phoneFocused = false
+                    dismiss()
                 }
-                .tint(LumaTheme.forest)
+            ) {
+                if nameFocused || phoneFocused {
+                    GlacierKeyboardDoneButton(accessibilityIdentifier: "settings-shop-keyboard-done") {
+                        nameFocused = false
+                        phoneFocused = false
+                    }
+                }
             }
+
+            Group {
+                if model.isLoaded {
+                    editor
+                } else if model.isLoading || !model.hasFinishedLoad {
+                    ProgressView("Memuat profil…")
+                        .tint(LumaTheme.primary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    unavailable
+                }
+            }
+        }
+        .background(LumaTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task {
+            await model.load()
         }
     }
 
     private var editor: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
                 VStack(alignment: .leading, spacing: 20) {
                     field(
                         label: "Nama toko",
@@ -170,53 +368,57 @@ struct ShopProfileSettingsView: View {
                             "Kirim nomor telepon toko (opsional)",
                             isOn: $model.phoneConsent
                         )
-                        .font(LumaTheme.body)
-                        .tint(LumaTheme.forest)
+                        .font(LumaTheme.labelLG)
+                        .tint(LumaTheme.primary)
                         .accessibilityIdentifier("settings-shop-phone-consent")
 
                         Text(PhoneRegistrationConsentMetadata.approvedPurposeSummary)
                             .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.ink.opacity(0.75))
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
                             .fixedSize(horizontal: false, vertical: true)
 
                         if model.phoneConsent && model.phoneText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Text("Isi nomor telepon di atas untuk mengirim, atau matikan agar tetap lokal.")
                                 .font(LumaTheme.helper)
-                                .foregroundStyle(LumaTheme.amber)
+                                .foregroundStyle(LumaTheme.warning)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
                         Text(model.phoneConsentStatusText)
-                            .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.ink.opacity(0.65))
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("settings-shop-phone-status")
                     }
-                    .padding(12)
-                    .background(LumaTheme.sage.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        LumaTheme.background,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                            .stroke(LumaTheme.outlineVariant, lineWidth: 1)
+                    )
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                        .stroke(LumaTheme.ink.opacity(0.1))
-                )
+                .glacierCard()
 
                 Text("Perubahan nama berlaku untuk Beranda dan struk berikutnya. Penjualan dan struk yang sudah tersimpan tidak berubah.")
                     .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
 
                 if let confirmation = model.confirmationMessage {
                     Label(confirmation, systemImage: "checkmark.circle")
                         .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.forest)
+                        .foregroundStyle(LumaTheme.success)
                 }
 
                 if let errorMessage = model.errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle")
                         .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.amber)
+                        .foregroundStyle(LumaTheme.warning)
                 }
 
                 Button {
@@ -226,19 +428,17 @@ struct ShopProfileSettingsView: View {
                 } label: {
                     if model.isSaving {
                         ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                            .tint(LumaTheme.onPrimary)
                     } else {
                         Text("Simpan profil")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(LumaTheme.forest)
+                .buttonStyle(GlacierPrimaryPillButtonStyle())
                 .disabled(model.isSaving || !model.hasChanges || !model.isNameFilled)
                 .accessibilityIdentifier("settings-shop-save")
             }
-            .padding(16)
+            .padding(.horizontal, LumaTheme.gutterMD)
+            .padding(.vertical, LumaTheme.gutterMD)
         }
     }
 
@@ -248,16 +448,15 @@ struct ShopProfileSettingsView: View {
         VStack(spacing: 12) {
             Image(systemName: "storefront")
                 .font(.system(size: 36))
-                .foregroundStyle(LumaTheme.ink.opacity(0.4))
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
             Text(model.errorMessage ?? "Profil toko belum ada di perangkat ini.")
-                .font(LumaTheme.body)
-                .foregroundStyle(LumaTheme.ink.opacity(0.75))
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
                 .multilineTextAlignment(.center)
             Button("Coba lagi") {
                 Task { await model.load() }
             }
-            .buttonStyle(.bordered)
-            .tint(LumaTheme.forest)
+            .buttonStyle(GlacierSecondaryPillButtonStyle(minHeight: LumaTheme.minimumHitTarget))
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -270,149 +469,178 @@ struct ShopProfileSettingsView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(LumaTheme.helper.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink)
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.navyInk)
             content()
-                .font(LumaTheme.body)
-                .padding(12)
-                .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: 12))
+                .font(LumaTheme.bodyLG)
+                .foregroundStyle(LumaTheme.navyInk)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .background(
+                    LumaTheme.surface,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                        .stroke(LumaTheme.outline, lineWidth: 1)
+                )
             Text(note)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
         }
     }
 }
 
-/// D22 · Penjualan dan struk: PPN toggle, rate field, and route to D19
-/// Template struk.
+/// D22 · Penjualan & PPN: PPN toggle, rate field, and route to D19 Template
+/// struk.
 ///
 /// Editing here can only affect the next sale. Committed sales keep their
 /// stored rate and amount, so a saved receipt never changes.
 struct SalesSettingsView: View {
     @ObservedObject var model: ShopSettingsModel
     @ObservedObject var receiptTemplate: ReceiptTemplateSettingsModel
+    @Environment(\.dismiss) private var dismiss
     @FocusState private var rateFocused: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Tambahkan PPN", isOn: $model.ppnEnabled)
-                        .font(LumaTheme.body)
-                        .tint(LumaTheme.forest)
-                        .disabled(model.isSaving)
-                        .accessibilityIdentifier("settings-ppn-toggle")
-
-                    if model.ppnEnabled {
-                        Text("Tarif PPN (%)")
-                            .font(LumaTheme.helper.weight(.semibold))
-                            .foregroundStyle(LumaTheme.ink)
-                        TextField("Contoh: 11 atau 11,5", text: $model.rateText)
-                            .font(LumaTheme.body)
-                            .keyboardType(.decimalPad)
-                            .submitLabel(.done)
-                            .focused($rateFocused)
-                            .padding(12)
-                            .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: 12))
-                            .accessibilityIdentifier("settings-ppn-rate")
-                        if !model.isRateValid {
-                            Text("Masukkan tarif antara 0 dan 100, maksimal dua angka desimal.")
-                                .font(LumaTheme.helper)
-                                .foregroundStyle(LumaTheme.amber)
-                        }
-                        Text("PPN dihitung dari subtotal setelah diskon.")
-                            .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                    } else {
-                        Text("PPN mati. Penjualan dicatat tanpa pajak tambahan.")
-                            .font(LumaTheme.helper)
-                            .foregroundStyle(LumaTheme.ink.opacity(0.6))
+        VStack(spacing: 0) {
+            SettingsScreenHeader(
+                title: "Penjualan & PPN",
+                backAccessibilityLabel: "Kembali ke Pengaturan",
+                onBack: {
+                    rateFocused = false
+                    dismiss()
+                }
+            ) {
+                if rateFocused {
+                    GlacierKeyboardDoneButton(accessibilityIdentifier: "settings-ppn-keyboard-done") {
+                        rateFocused = false
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                        .stroke(LumaTheme.ink.opacity(0.1))
-                )
+            }
 
-                Text("Setelan ini berlaku untuk penjualan berikutnya. Penjualan dan struk yang sudah tersimpan tidak berubah.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+            ScrollView {
+                VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("Tambahkan PPN", isOn: $model.ppnEnabled)
+                            .font(LumaTheme.labelLG)
+                            .tint(LumaTheme.primary)
+                            .disabled(model.isSaving)
+                            .accessibilityIdentifier("settings-ppn-toggle")
 
-                NavigationLink {
-                    ReceiptTemplateSettingsView(model: receiptTemplate)
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Template struk")
-                                .font(LumaTheme.body.weight(.semibold))
-                                .foregroundStyle(LumaTheme.ink)
-                            Text("Header, footer, dan pratinjau 58 mm · \(receiptTemplate.statusSummary)")
-                                .font(LumaTheme.helper)
-                                .foregroundStyle(LumaTheme.ink.opacity(0.65))
+                        if model.ppnEnabled {
+                            Text("Tarif PPN (%)")
+                                .font(LumaTheme.labelMD)
+                                .foregroundStyle(LumaTheme.navyInk)
+                            TextField("Contoh: 11 atau 11,5", text: $model.rateText)
+                                .font(LumaTheme.bodyLG)
+                                .foregroundStyle(LumaTheme.navyInk)
+                                .keyboardType(.decimalPad)
+                                .submitLabel(.done)
+                                .focused($rateFocused)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                .background(
+                                    LumaTheme.surface,
+                                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                                        .stroke(LumaTheme.outline, lineWidth: 1)
+                                )
+                                .accessibilityIdentifier("settings-ppn-rate")
+                            if !model.isRateValid {
+                                Text("Masukkan tarif antara 0 dan 100, maksimal dua angka desimal.")
+                                    .font(LumaTheme.helper)
+                                    .foregroundStyle(LumaTheme.warning)
+                            }
+                            Text("PPN dihitung dari subtotal setelah diskon.")
+                                .font(LumaTheme.labelSM)
+                                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        } else {
+                            Text("PPN mati. Penjualan dicatat tanpa pajak tambahan.")
+                                .font(LumaTheme.labelSM)
+                                .foregroundStyle(LumaTheme.onSurfaceVariant)
                         }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(LumaTheme.ink.opacity(0.4))
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                            .stroke(LumaTheme.ink.opacity(0.1))
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("settings-receipt-template-link")
+                    .glacierCard()
 
-                if let confirmation = model.confirmationMessage {
-                    Label(confirmation, systemImage: "checkmark.circle")
+                    Text("Setelan ini berlaku untuk penjualan berikutnya. Penjualan dan struk yang sudah tersimpan tidak berubah.")
                         .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.forest)
-                }
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
 
-                if let errorMessage = model.errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.amber)
-                }
-
-                Button {
-                    rateFocused = false
-                    Task { _ = await model.save() }
-                } label: {
-                    if model.isSaving {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
-                    } else {
-                        Text("Simpan setelan")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
+                    NavigationLink {
+                        ReceiptTemplateSettingsView(model: receiptTemplate)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(LumaTheme.primary)
+                                .frame(width: 40, height: 40)
+                                .background(
+                                    LumaTheme.background,
+                                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusSM, style: .continuous)
+                                )
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Template struk")
+                                    .font(LumaTheme.titleMD)
+                                    .foregroundStyle(LumaTheme.navyInk)
+                                Text("Header, footer, dan pratinjau 58 mm · \(receiptTemplate.statusSummary)")
+                                    .font(LumaTheme.labelSM)
+                                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .glacierCard()
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings-receipt-template-link")
+
+                    if let confirmation = model.confirmationMessage {
+                        Label(confirmation, systemImage: "checkmark.circle")
+                            .font(LumaTheme.helper)
+                            .foregroundStyle(LumaTheme.success)
+                    }
+
+                    if let errorMessage = model.errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle")
+                            .font(LumaTheme.helper)
+                            .foregroundStyle(LumaTheme.warning)
+                    }
+
+                    Button {
+                        rateFocused = false
+                        Task { _ = await model.save() }
+                    } label: {
+                        if model.isSaving {
+                            ProgressView()
+                                .tint(LumaTheme.onPrimary)
+                        } else {
+                            Text("Simpan setelan")
+                        }
+                    }
+                    .buttonStyle(GlacierPrimaryPillButtonStyle())
+                    .disabled(model.isSaving || !model.hasChanges || !model.isRateValid)
+                    .accessibilityIdentifier("settings-ppn-save")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(LumaTheme.forest)
-                .disabled(model.isSaving || !model.hasChanges || !model.isRateValid)
-                .accessibilityIdentifier("settings-ppn-save")
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.vertical, LumaTheme.gutterMD)
             }
-            .padding(16)
         }
-        .background(LumaTheme.paper.ignoresSafeArea())
-        .navigationTitle("Penjualan dan struk")
+        .background(LumaTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .task {
             await model.load()
             await receiptTemplate.load()
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Selesai") { rateFocused = false }
-                    .tint(LumaTheme.forest)
-            }
         }
     }
 }
@@ -429,58 +657,67 @@ struct SettingsStateView: View {
         VStack(spacing: 12) {
             Image(systemName: iconName)
                 .font(.system(size: 36))
-                .foregroundStyle(LumaTheme.ink.opacity(0.4))
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
             Text(message)
-                .font(LumaTheme.sectionTitle)
-                .foregroundStyle(LumaTheme.ink)
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.navyInk)
                 .multilineTextAlignment(.center)
             Text(detail)
-                .font(LumaTheme.body)
-                .foregroundStyle(LumaTheme.ink.opacity(0.75))
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
                 .multilineTextAlignment(.center)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LumaTheme.paper.ignoresSafeArea())
-        .navigationTitle(title)
+        .background(LumaTheme.background.ignoresSafeArea())
     }
 }
 
 /// D22 · Tentang: the installed build and where the data lives.
 struct AboutSettingsView: View {
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 12) {
-                    aboutRow(label: "Aplikasi", value: "Luma Retail")
-                    aboutRow(label: "Versi", value: Self.versionText)
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                        .stroke(LumaTheme.ink.opacity(0.1))
-                )
+    @Environment(\.dismiss) private var dismiss
 
-                Text("Data toko, produk, dan penjualan tersimpan lokal di perangkat ini.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsScreenHeader(
+                title: "Tentang",
+                backAccessibilityLabel: "Kembali ke Pengaturan",
+                onBack: { dismiss() }
+            )
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        aboutRow(label: "Aplikasi", value: "Luma Retail")
+                        Rectangle()
+                            .fill(LumaTheme.outlineVariant)
+                            .frame(height: 1)
+                        aboutRow(label: "Versi", value: Self.versionText)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glacierCard()
+
+                    Text("Data toko, produk, dan penjualan tersimpan lokal di perangkat ini.")
+                        .font(LumaTheme.helper)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                }
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.vertical, LumaTheme.gutterMD)
             }
-            .padding(16)
         }
-        .background(LumaTheme.paper.ignoresSafeArea())
-        .navigationTitle("Tentang")
+        .background(LumaTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func aboutRow(label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
             Text(value)
-                .font(LumaTheme.body)
-                .foregroundStyle(LumaTheme.ink)
+                .font(LumaTheme.bodyLG)
+                .foregroundStyle(LumaTheme.navyInk)
         }
     }
 
