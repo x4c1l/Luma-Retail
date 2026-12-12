@@ -136,7 +136,6 @@ struct RootTabView: View {
                 }
             )
         }
-        .environmentObject(printerManager)
         .tint(LumaTheme.primary)
         .onChange(of: destination) { _, newTab in
             switch newTab {
@@ -205,6 +204,7 @@ struct RootTabView: View {
                 }
             }
         }
+        .environmentObject(printerManager)
     }
 
     /// After the camera closes, either open D07 with a prefilled unknown

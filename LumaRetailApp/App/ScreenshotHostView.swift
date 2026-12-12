@@ -16,7 +16,12 @@ struct ScreenshotHostView: View {
     var body: some View {
         Group {
             if harness.isReady, let session = harness.session {
-                content(session)
+                if let printerManager = session.printerManager {
+                    content(session)
+                        .environmentObject(printerManager)
+                } else {
+                    content(session)
+                }
             } else if let failure = harness.failure {
                 Text(failure)
                     .font(LumaTheme.body)
