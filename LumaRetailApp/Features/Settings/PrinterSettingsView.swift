@@ -64,7 +64,7 @@ struct PrinterSettingsView: View {
                 .accessibilityIdentifier("settings-printer-status")
         case .bluetoothOff:
             warningCard(
-                iconName: "bluetooth",
+                iconName: "exclamationmark.triangle",
                 title: "Bluetooth mati",
                 message: "Nyalakan Bluetooth di Pengaturan iPhone lalu coba cari lagi."
             )
@@ -450,7 +450,7 @@ struct PrinterSettingsView: View {
     private var statusIcon: String {
         switch model.connectionState {
         case .bluetoothOff:
-            return "bluetooth"
+            return "exclamationmark.triangle"
         case .permissionDenied, .failed:
             return "exclamationmark.triangle"
         case .ready:
