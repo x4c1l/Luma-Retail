@@ -1,18 +1,34 @@
 import Combine
 import Foundation
+import LumaDomain
 import LumaStore
 
-/// D18 state for one sale: the stored facts, the void reason and the void call.
+/// D18 state for one sale: the stored facts, preset/custom void reasons, and
+/// the atomic full-void call (`SAL-06`).
 ///
-/// Nothing here recomputes money. The total shown is the total stored at
-/// checkout, and a void only flips the status. Every figure D18 prints comes
-/// from `store.sale(id:)`.
+/// Nothing here recomputes money, and no cash-received or change figure exists
+/// (Patra product decision seq 12508). The total shown is the total stored at
+/// checkout, and a void flips the status while returning stock once. Every
+/// figure D18 prints comes from `store.sale(id:)`.
 @MainActor
 final class SaleDetailModel: ObservableObject {
+    /// Preset reason chips shown in Stitch `d18_detail_penjualan/code.html:160-164`.
+    static let presetVoidReasons: [String] = [
+        "Salah input",
+        "Pelanggan batal",
+        "Barang kosong"
+    ]
+
     @Published private(set) var sale: Sale?
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
-    @Published var voidReason = ""
+    @Published var voidReason = "" {
+        didSet {
+            if voidErrorMessage != nil, oldValue != voidReason {
+                voidErrorMessage = nil
+            }
+        }
+    }
     @Published private(set) var isVoiding = false
     @Published private(set) var voidErrorMessage: String?
 
@@ -28,14 +44,63 @@ final class SaleDetailModel: ObservableObject {
         self.saleID = saleID
     }
 
+    var trimmedVoidReason: String {
+        voidReason.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// True only for a paid sale with a reason that survives trimming.
     var canConfirmVoid: Bool {
         guard !isVoiding, sale?.status == .paid else { return false }
-        return !voidReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !trimmedVoidReason.isEmpty
     }
 
     var isVoided: Bool {
         sale?.isVoided ?? false
+    }
+
+    /// Selects a Stitch preset reason chip (or clears error notice on change).
+    func selectPresetReason(_ reason: String) {
+        guard !isVoiding, sale?.status == .paid else { return }
+        voidReason = reason
+    }
+
+    /// Status pill text in the Deep Glacier hero (`d18_detail_penjualan/code.html:125`).
+    var heroStatusBadgeText: String {
+        guard let sale else { return "" }
+        let methodName = sale.payment.method?.displayName ?? "Tanpa pembayaran"
+        return sale.isVoided ? "\(methodName) · Batal" : "\(methodName) · Lunas"
+    }
+
+    /// Plain-language stock summary: what the sale took out, per line.
+    var stockReturnSummary: String {
+        guard let sale else { return "" }
+        return Self.stockSummary(for: sale)
+    }
+
+    static func stockSummary(for sale: Sale) -> String {
+        sale.lines
+            .map { "\($0.displayQuantity.displayText) \($0.unitLabel) \($0.productName)" }
+            .joined(separator: ", ")
+    }
+
+    /// Owner-managed outside-app money guidance (`SAL-06`, `d18_detail_penjualan/code.html:168`).
+    /// Never invents cash-received or change calculations (seq 12508).
+    var voidWarningGuidanceText: String {
+        guard let sale else { return "" }
+        return Self.voidGuidance(for: sale)
+    }
+
+    static func voidGuidance(for sale: Sale) -> String {
+        let stock = stockSummary(for: sale)
+        let amountText = MoneyDisplay.rupiah(sale.payment.amount)
+        switch sale.payment.method {
+        case .cash:
+            return "Stok barang (\(stock)) dikembalikan otomatis. Kembalikan uang tunai \(amountText) ke pembeli secara manual."
+        case .qris:
+            return "Stok barang (\(stock)) dikembalikan otomatis. Penyelesaian dana QRIS \(amountText) dilakukan di luar aplikasi."
+        case nil:
+            return "Stok barang (\(stock)) dikembalikan otomatis. Tidak ada uang berpindah pada transaksi tanpa pembayaran ini."
+        }
     }
 
     func load() async {
@@ -65,7 +130,7 @@ final class SaleDetailModel: ObservableObject {
                 VoidSaleRequest(
                     saleID: saleID,
                     operationKey: operationKey,
-                    reason: voidReason
+                    reason: trimmedVoidReason
                 )
             )
             voidReason = ""

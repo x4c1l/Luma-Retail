@@ -1,8 +1,10 @@
 import Combine
 import Foundation
+import LumaDomain
 import LumaStore
 
-/// The Penjualan tab (D20) and the day's figures Beranda (D04) shares.
+/// The Penjualan tab (D20), period picker subtitles (D21), and the day's figures
+/// Beranda (D04) shares.
 ///
 /// One model owns three reads:
 /// - `today`: today in the shop's time zone, the same value D04 shows.
@@ -89,22 +91,136 @@ final class SalesHistoryModel: ObservableObject {
         period == .all ? "Belum ada penjualan tercatat." : "Belum ada penjualan di periode ini."
     }
 
+    /// Subtitle under the top `Penjualan` header (`d20_penjualan/code.html:111`).
+    var headerTransactionCountText: String {
+        guard let day = cardDay else {
+            return cardError != nil ? "Ringkasan belum tersedia" : "Memuat transaksi…"
+        }
+        return Self.transactionCountText(day.saleCount)
+    }
+
+    static func transactionCountText(_ count: Int) -> String {
+        switch count {
+        case 0: return "Belum ada transaksi tercatat"
+        case 1: return "1 transaksi tercatat"
+        default: return "\(count) transaksi tercatat"
+        }
+    }
+
     /// The readable range under the card title. Today shows the date, a window
     /// shows both ends, and all time starts at the oldest recorded date.
     var cardDateLabel: String? {
         switch period {
         case .today:
             guard let key = today?.businessDate else { return nil }
-            return SalesDayCard.dayText(key)
+            return Self.dayText(key)
         case .week, .month:
             guard let range = board.summary?.range else { return nil }
-            return "\(SalesDayCard.dayText(range.startDate)) – \(SalesDayCard.dayText(range.endDate))"
+            return "\(Self.dayText(range.startDate)) – \(Self.dayText(range.endDate))"
         case .all:
             guard let range = board.summary?.range, range.startDate != range.endDate else {
                 return nil
             }
-            return "Sejak \(SalesDayCard.dayText(range.startDate))"
+            return "Sejak \(Self.dayText(range.startDate))"
         }
+    }
+
+    /// `2026-12-01` reads as `1 Des 2026` without a formatter, so the card
+    /// cannot drift with the device locale or time zone.
+    static func dayText(_ businessDate: String) -> String {
+        let parts = businessDate.split(separator: "-")
+        guard parts.count == 3,
+              let month = Int(parts[1]),
+              let day = Int(parts[2]),
+              (1...12).contains(month) else {
+            return businessDate
+        }
+        let months = [
+            "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+            "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
+        ]
+        return "\(day) \(months[month - 1]) \(parts[0])"
+    }
+
+    /// Deterministic subtitle for each D21 `PeriodPickerSheet` row (`d21_pilih_periode/code.html:124-150`),
+    /// anchored to the shop's own `today.businessDate` (`yyyy-MM-dd`) so device time zones cannot drift it.
+    func periodOptionSubtitle(_ option: SalesPeriod) -> String {
+        Self.periodOptionSubtitle(option, referenceBusinessDate: today?.businessDate)
+    }
+
+    static func periodOptionSubtitle(_ option: SalesPeriod, referenceBusinessDate: String?) -> String {
+        switch option {
+        case .today:
+            guard let referenceBusinessDate else { return "Hari berjalan di zona waktu toko" }
+            return ProductFormat.heroDayText(referenceBusinessDate)
+        case .week:
+            guard let referenceBusinessDate,
+                  let span = weekSpanText(for: referenceBusinessDate) else {
+                return "Senin sampai hari ini"
+            }
+            return span
+        case .month:
+            guard let referenceBusinessDate,
+                  let monthYear = fullMonthYearText(for: referenceBusinessDate) else {
+                return "Bulan berjalan"
+            }
+            return monthYear
+        case .all:
+            return "Sejak toko mulai dipakai"
+        }
+    }
+
+    private static func weekSpanText(for businessDate: String) -> String? {
+        guard let parsed = parseBusinessDate(businessDate) else { return nil }
+        let months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+        let weekdays = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"]
+        let weekday = parsed.calendar.component(.weekday, from: parsed.date) // 1 = Sun, 2 = Mon ... 7 = Sat
+        let daysSinceMonday = (weekday + 5) % 7
+        guard let monday = parsed.calendar.date(byAdding: .day, value: -daysSinceMonday, to: parsed.date) else {
+            return nil
+        }
+        let mDay = parsed.calendar.component(.day, from: monday)
+        let mMonth = parsed.calendar.component(.month, from: monday)
+        guard (1...12).contains(mMonth) else { return nil }
+
+        let endWeekday = weekdays[weekday - 1]
+        let endDayText = String(format: "%02d", parsed.day)
+        let endMonthText = months[parsed.month - 1]
+        if daysSinceMonday == 0 {
+            return "Sen, \(endDayText) \(endMonthText) \(parsed.year)"
+        }
+        let startDayText = String(format: "%02d", mDay)
+        let startMonthText = months[mMonth - 1]
+        return "Sen – \(endWeekday), \(startDayText) \(startMonthText) – \(endDayText) \(endMonthText)"
+    }
+
+    private static func fullMonthYearText(for businessDate: String) -> String? {
+        guard let parsed = parseBusinessDate(businessDate) else { return nil }
+        let fullMonths = [
+            "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+            "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+        ]
+        return "\(fullMonths[parsed.month - 1]) \(parsed.year)"
+    }
+
+    private static func parseBusinessDate(
+        _ businessDate: String
+    ) -> (year: Int, month: Int, day: Int, date: Date, calendar: Calendar)? {
+        let parts = businessDate.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]),
+              (1...12).contains(month),
+              (1...31).contains(day) else {
+            return nil
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day)) else {
+            return nil
+        }
+        return (year, month, day, date, calendar)
     }
 
     /// True when the shown window holds cancellations and no recorded sale.

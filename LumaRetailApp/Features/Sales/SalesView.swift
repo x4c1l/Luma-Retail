@@ -2,9 +2,11 @@ import SwiftUI
 import LumaDomain
 import LumaStore
 
-/// D20 Penjualan: the window chosen on D21, its totals, and the saved sales
-/// grouped by business date. Each row opens its D18 detail, which carries the
-/// stored receipt and the full-void action.
+/// D20 Penjualan (`d20_penjualan/code.html` Glacier Blue): top header with
+/// transaction count, D21 period pill, and `Jual Cepat` cart trigger; Deep
+/// Glacier revenue hero card (`Penjualan bersih`, `Tunai`, `QRIS`, `Est. laba`)
+/// paired with honest cost-coverage / PPN / cancellation disclosures; inline
+/// search bar; and date-grouped white cards of paid and voided transactions.
 ///
 /// Search filters the visible rows only. Every total above the list comes from
 /// the window summary, so typing a reference or an old product name never
@@ -19,12 +21,14 @@ struct SalesView: View {
     /// single `sheet(item:)`, so D21, Jual Cepat and D18 share it instead of
     /// stacking three sheet modifiers on the same view.
     @State private var sheet: SalesSheet?
+    @FocusState private var searchFocused: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    periodControl
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    header
 
                     SalesDayCard(
                         day: sales.cardDay,
@@ -36,27 +40,20 @@ struct SalesView: View {
                         retry: { Task { await sales.retryCard() } }
                     )
 
+                    searchBar
+
                     if sales.isVoidOnlyPeriod {
                         voidOnlyNotice
                     }
 
                     activityContent
                 }
-                .padding(16)
+                .padding(.horizontal, LumaTheme.gutterMD)
+                .padding(.top, 10)
+                .padding(.bottom, 88)
             }
-            .background(LumaTheme.paper.ignoresSafeArea())
-            .navigationTitle("Penjualan")
-            .searchable(
-                text: $sales.searchText,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Cari referensi atau produk"
-            )
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Jual Cepat", systemImage: "cart") { sheet = .cart }
-                        .accessibilityIdentifier("sales-quick-sale")
-                }
-            }
+            .background(LumaTheme.background.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 Task { await sales.load() }
             }
@@ -81,7 +78,10 @@ struct SalesView: View {
             }) { item in
                 switch item {
                 case .period:
-                    PeriodPickerSheet(selected: sales.period) { option in
+                    PeriodPickerSheet(
+                        selected: sales.period,
+                        subtitleProvider: { sales.periodOptionSubtitle($0) }
+                    ) { option in
                         sales.selectPeriod(option)
                     }
                 case .cart:
@@ -101,29 +101,154 @@ struct SalesView: View {
         }
     }
 
-    // MARK: Period control (D21)
+    // MARK: - Top Header (`d20_penjualan/code.html:108-118`)
 
-    private var periodControl: some View {
-        HStack(spacing: 8) {
-            Spacer(minLength: 0)
-
-            Button { sheet = .period } label: {
-                Label(sales.period.displayName, systemImage: "calendar")
-                    .font(LumaTheme.helper.weight(.semibold))
-                    .foregroundStyle(LumaTheme.forest)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: LumaTheme.minimumHitTarget)
-                    .background(LumaTheme.sage, in: Capsule())
+    @ViewBuilder
+    private var header: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 10) {
+                headerTitles
+                HStack(spacing: 8) {
+                    periodPillButton
+                    Spacer(minLength: 0)
+                    if searchFocused {
+                        GlacierKeyboardDoneButton(accessibilityIdentifier: "sales-search-done") {
+                            searchFocused = false
+                        }
+                    } else {
+                        quickSaleCircleButton
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("sales-period-control")
-            .accessibilityLabel("Periode: \(sales.period.displayName)")
-            .accessibilityHint("Membuka pilihan periode")
+        } else {
+            HStack(alignment: .center, spacing: 8) {
+                headerTitles
+
+                Spacer(minLength: 4)
+
+                if searchFocused {
+                    GlacierKeyboardDoneButton(accessibilityIdentifier: "sales-search-done") {
+                        searchFocused = false
+                    }
+                } else {
+                    periodPillButton
+                    quickSaleCircleButton
+                }
+            }
         }
     }
 
-    // MARK: Activity
+    private var headerTitles: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Penjualan")
+                .lumaHeadlineLG()
+                .foregroundStyle(LumaTheme.navyInk)
+                .accessibilityAddTraits(.isHeader)
+
+            Text(sales.headerTransactionCountText)
+                .font(LumaTheme.labelSM.monospacedDigit())
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .lineLimit(1)
+                .accessibilityIdentifier("summary-count")
+        }
+    }
+
+    private var periodPillButton: some View {
+        Button {
+            searchFocused = false
+            sheet = .period
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 14, weight: .semibold))
+                Text(sales.period.displayName)
+                    .font(LumaTheme.labelMD)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(LumaTheme.primary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: LumaTheme.minimumHitTarget)
+            .background(
+                Capsule()
+                    .fill(LumaTheme.surface)
+                    .shadow(color: LumaTheme.navyInk.opacity(0.05), radius: 4, x: 0, y: 2)
+            )
+            .overlay(
+                Capsule()
+                    .stroke(LumaTheme.outlineVariant, lineWidth: 1)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("sales-period-control")
+        .accessibilityLabel("Periode: \(sales.period.displayName)")
+        .accessibilityHint("Membuka pilihan periode")
+    }
+
+    private var quickSaleCircleButton: some View {
+        Button {
+            searchFocused = false
+            sheet = .cart
+        } label: {
+            Image(systemName: "cart")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(LumaTheme.onPrimary)
+                .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                .background(LumaTheme.primary, in: Circle())
+                .shadow(color: LumaTheme.navyInk.opacity(0.1), radius: 4, x: 0, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Jual Cepat")
+        .accessibilityIdentifier("sales-quick-sale")
+    }
+
+    // MARK: - Search (`d20_penjualan/code.html:143-147`)
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
+                .accessibilityHidden(true)
+
+            TextField("Cari nomor struk atau nama barang", text: $sales.searchText)
+                .focused($searchFocused)
+                .textFieldStyle(.plain)
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { searchFocused = false }
+                .accessibilityIdentifier("sales-search")
+
+            if !sales.searchText.isEmpty {
+                Button {
+                    sales.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(LumaTheme.onSurfaceVariant.opacity(0.7))
+                        .frame(minWidth: 32, minHeight: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hapus pencarian")
+                .accessibilityIdentifier("sales-search-clear")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 48)
+        .glacierCard(
+            background: LumaTheme.surface,
+            borderColor: searchFocused ? LumaTheme.glacierActive : LumaTheme.outline,
+            lineWidth: searchFocused ? 1.5 : 1,
+            radius: LumaTheme.radiusLG
+        )
+    }
+
+    // MARK: - Activity (`d20_penjualan/code.html:149-205`)
 
     @ViewBuilder
     private var activityContent: some View {
@@ -131,10 +256,16 @@ struct SalesView: View {
             emptyState
         } else {
             if let message = sales.activityError {
-                VStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     errorBanner(message)
                     retryButton
                 }
+                .padding(LumaTheme.gutterMD)
+                .glacierCard(
+                    background: LumaTheme.warningContainer,
+                    borderColor: LumaTheme.warning.opacity(0.25),
+                    radius: LumaTheme.radiusXL
+                )
             }
 
             ForEach(sales.activity) { day in
@@ -144,28 +275,54 @@ struct SalesView: View {
     }
 
     private func activitySection(_ day: SalesActivityDay) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(dayHeading(day.businessDate))
-                .font(LumaTheme.helper.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                .font(LumaTheme.labelMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
                 .accessibilityAddTraits(.isHeader)
 
-            ForEach(day.sales) { summary in
-                Button { sheet = .sale(summary) } label: {
-                    SaleRow(summary: summary)
+            VStack(spacing: 0) {
+                ForEach(Array(day.sales.enumerated()), id: \.element.id) { index, summary in
+                    if index > 0 {
+                        rowDivider
+                    }
+                    Button {
+                        searchFocused = false
+                        sheet = .sale(summary)
+                    } label: {
+                        SaleRow(summary: summary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sales-row")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("sales-row")
-            }
 
-            ForEach(day.voids) { voided in
-                Button { sheet = .voided(voided) } label: {
-                    VoidedSaleRow(voided: voided)
+                ForEach(Array(day.voids.enumerated()), id: \.element.id) { index, voided in
+                    if !day.sales.isEmpty || index > 0 {
+                        rowDivider
+                    }
+                    Button {
+                        searchFocused = false
+                        sheet = .voided(voided)
+                    } label: {
+                        VoidedSaleRow(voided: voided)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sales-void-row")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("sales-void-row")
             }
+            .glacierCard(
+                background: LumaTheme.surface,
+                borderColor: LumaTheme.outlineVariant,
+                radius: LumaTheme.radiusXL
+            )
+            .clipShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
         }
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(LumaTheme.outlineVariant)
+            .frame(height: 1)
     }
 
     /// "Hari ini" needs the shop's own day key; every other date keeps the
@@ -177,88 +334,132 @@ struct SalesView: View {
         return SalesDayCard.dayText(businessDate)
     }
 
-    // MARK: States
+    // MARK: - States
 
     private var voidOnlyNotice: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(sales.voidOnlyTitle)
-                .font(LumaTheme.helper.weight(.semibold))
-                .foregroundStyle(LumaTheme.amber)
-            Text("Tidak ada penjualan tercatat. Angka di atas adalah pengurangan dari transaksi yang dibatalkan.")
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 18))
+                .foregroundStyle(LumaTheme.warning)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sales.voidOnlyTitle)
+                    .font(LumaTheme.labelMD)
+                    .foregroundStyle(LumaTheme.onWarningContainer)
+                Text("Tidak ada penjualan tercatat. Angka di atas adalah pengurangan dari transaksi yang dibatalkan.")
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onWarningContainer)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
+        .padding(14)
+        .glacierCard(
+            background: LumaTheme.warningContainer,
+            borderColor: LumaTheme.warning.opacity(0.25),
+            radius: LumaTheme.radiusLG
+        )
         .accessibilityIdentifier("sales-void-only")
     }
 
     @ViewBuilder
     private var emptyState: some View {
         if sales.isLoadingActivity {
-            ProgressView("Memuat penjualan…")
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 24)
+            HStack(spacing: 10) {
+                ProgressView()
+                    .tint(LumaTheme.primary)
+                Text("Memuat penjualan…")
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(LumaTheme.gutterLG)
+            .glacierCard(radius: LumaTheme.radiusXL)
         } else if let message = sales.activityError {
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 errorBanner(message)
                 retryButton
             }
+            .padding(LumaTheme.gutterMD)
+            .glacierCard(
+                background: LumaTheme.warningContainer,
+                borderColor: LumaTheme.warning.opacity(0.25),
+                radius: LumaTheme.radiusXL
+            )
         } else if sales.hasSearch {
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 36))
-                    .foregroundStyle(LumaTheme.ink.opacity(0.35))
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(LumaTheme.primary)
+                    .frame(width: 52, height: 52)
+                    .background(
+                        LumaTheme.background,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
+
                 Text("Tidak ada yang cocok")
-                    .font(LumaTheme.sectionTitle)
-                    .foregroundStyle(LumaTheme.ink)
+                    .font(LumaTheme.headlineMD)
+                    .foregroundStyle(LumaTheme.navyInk)
+
                 Text("Coba referensi nomor struk atau nama produk lain. Total periode tidak ikut berubah.")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                    .font(LumaTheme.bodyMD)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
+            .padding(LumaTheme.gutterLG)
+            .glacierCard(radius: LumaTheme.radiusXL)
             .accessibilityIdentifier("sales-no-matches")
         } else {
             VStack(spacing: 12) {
-                Image(systemName: "receipt")
-                    .font(.system(size: 40))
-                    .foregroundStyle(LumaTheme.ink.opacity(0.35))
+                Image(systemName: "doc.text")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(LumaTheme.primary)
+                    .frame(width: 56, height: 56)
+                    .background(
+                        LumaTheme.background,
+                        in: RoundedRectangle(cornerRadius: LumaTheme.radiusLG, style: .continuous)
+                    )
+                    .accessibilityHidden(true)
 
                 Text(sales.period == .today ? "Belum ada penjualan" : "Belum ada penjualan di periode ini")
-                    .font(LumaTheme.sectionTitle)
-                    .foregroundStyle(LumaTheme.ink)
+                    .font(LumaTheme.headlineMD)
+                    .foregroundStyle(LumaTheme.navyInk)
                     .multilineTextAlignment(.center)
 
                 Text(
                     sales.period == .today
-                        ? "Transaksi yang tersimpan akan muncul di sini dan bisa dibuka lagi sebagai struk."
+                        ? "Transaksi yang tersimpan akan muncul di sini dan bisa dibuka lagi untuk melihat struk atau detail."
                         : "Pilih periode lain atau mulai penjualan baru. Transaksi tersimpan akan muncul di sini."
                 )
-                .font(LumaTheme.helper)
-                .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                .font(LumaTheme.bodyMD)
+                .foregroundStyle(LumaTheme.onSurfaceVariant)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
 
-                Button(action: { sheet = .cart }) {
+                Button {
+                    searchFocused = false
+                    sheet = .cart
+                } label: {
                     Label("Jual Cepat", systemImage: "cart")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: LumaTheme.minimumHitTarget)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(LumaTheme.forest)
+                .buttonStyle(GlacierPrimaryPillButtonStyle(minHeight: 48))
+                .padding(.top, 4)
                 .accessibilityIdentifier("sales-empty-quick-sale")
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
+            .padding(LumaTheme.gutterLG)
+            .glacierCard(radius: LumaTheme.radiusXL)
         }
     }
 
     private func errorBanner(_ message: String) -> some View {
-        Label(message, systemImage: "exclamationmark.triangle")
-            .font(LumaTheme.helper)
-            .foregroundStyle(LumaTheme.amber)
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+            .font(LumaTheme.labelMD)
+            .foregroundStyle(LumaTheme.onWarningContainer)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -266,9 +467,7 @@ struct SalesView: View {
         Button("Coba lagi") {
             Task { await sales.retryActivity() }
         }
-        .buttonStyle(.bordered)
-        .tint(LumaTheme.forest)
-        .frame(minHeight: LumaTheme.minimumHitTarget)
+        .buttonStyle(GlacierSecondaryPillButtonStyle(minHeight: LumaTheme.minimumHitTarget))
         .accessibilityIdentifier("sales-retry")
     }
 }
@@ -292,142 +491,333 @@ private enum SalesSheet: Identifiable {
     }
 }
 
-/// D21: a short sheet with the four windows. Choosing one applies it and
-/// closes; dismissing without a choice leaves the current window in place.
+// MARK: - D21 Pilih Periode (`d21_pilih_periode/code.html`)
+
+/// D21 Pilih Periode: Glacier Blue bottom sheet with the four `SalesPeriod`
+/// windows (`Hari ini`, `Minggu ini`, `Bulan ini`, `Semua waktu`), radio
+/// selection indicators, and a sticky `Terapkan periode` primary pill CTA.
+/// Closing via `X` or swipe-down leaves the active window unchanged.
 struct PeriodPickerSheet: View {
     let selected: SalesPeriod
+    var subtitleProvider: ((SalesPeriod) -> String)? = nil
     let onSelect: (SalesPeriod) -> Void
 
+    @State private var draftSelection: SalesPeriod
     @Environment(\.dismiss) private var dismiss
+
+    init(
+        selected: SalesPeriod,
+        subtitleProvider: ((SalesPeriod) -> String)? = nil,
+        onSelect: @escaping (SalesPeriod) -> Void
+    ) {
+        self.selected = selected
+        self.subtitleProvider = subtitleProvider
+        self.onSelect = onSelect
+        _draftSelection = State(initialValue: selected)
+    }
 
     var body: some View {
         NavigationStack {
-            List(SalesPeriod.allCases) { option in
-                Button {
-                    onSelect(option)
-                    dismiss()
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(option.displayName)
-                            .font(LumaTheme.body)
-                            .foregroundStyle(LumaTheme.ink)
+            VStack(spacing: 0) {
+                sheetHeader
 
-                        Spacer(minLength: 0)
-
-                        if option == selected {
-                            Image(systemName: "checkmark")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(LumaTheme.forest)
-                                .accessibilityHidden(true)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(SalesPeriod.allCases.enumerated()), id: \.element.id) { index, option in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(LumaTheme.outlineVariant)
+                                    .frame(height: 1)
+                            }
+                            periodRow(option)
                         }
                     }
-                    .frame(minHeight: LumaTheme.minimumHitTarget)
-                    .contentShape(Rectangle())
+                    .glacierCard(
+                        background: LumaTheme.surface,
+                        borderColor: LumaTheme.outlineVariant,
+                        radius: LumaTheme.radiusXL
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous))
+                    .padding(.horizontal, LumaTheme.gutterMD)
+                    .padding(.top, 20)
+                    .padding(.bottom, LumaTheme.gutterLG)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("period-option-\(option.rawValue)")
-                .accessibilityAddTraits(option == selected ? [.isSelected] : [])
             }
-            .navigationTitle("Periode")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Tutup") { dismiss() }
-                        .accessibilityIdentifier("period-close")
-                }
+            .background(LumaTheme.background.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                applyFooter
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var sheetHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(LumaTheme.navyInk)
+                    .frame(width: LumaTheme.minimumHitTarget, height: LumaTheme.minimumHitTarget)
+                    .background(LumaTheme.background, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Tutup pilih periode")
+            .accessibilityIdentifier("period-close")
+
+            Spacer()
+
+            Text("Pilih Periode")
+                .font(LumaTheme.headlineMD)
+                .foregroundStyle(LumaTheme.navyInk)
+                .accessibilityAddTraits(.isHeader)
+
+            Spacer()
+
+            Spacer()
+                .frame(width: LumaTheme.minimumHitTarget)
+        }
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.vertical, 12)
+        .background(LumaTheme.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+        }
+    }
+
+    private func periodRow(_ option: SalesPeriod) -> some View {
+        let isSelected = option == draftSelection
+        let subtitle = subtitleProvider?(option) ?? SalesHistoryModel.periodOptionSubtitle(option, referenceBusinessDate: nil)
+        return Button {
+            draftSelection = option
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.displayName)
+                        .font(LumaTheme.titleMD)
+                        .foregroundStyle(LumaTheme.navyInk)
+                    Text(subtitle)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22))
+                    .foregroundStyle(isSelected ? LumaTheme.primary : LumaTheme.outline)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(minHeight: LumaTheme.minimumHitTarget + 12)
+            .background(isSelected ? LumaTheme.primaryContainer.opacity(0.5) : LumaTheme.surface)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("period-option-\(option.rawValue)")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    private var applyFooter: some View {
+        Button {
+            onSelect(draftSelection)
+            dismiss()
+        } label: {
+            Text("Terapkan periode")
+        }
+        .buttonStyle(GlacierPrimaryPillButtonStyle(minHeight: 52))
+        .accessibilityIdentifier("period-apply")
+        .padding(.horizontal, LumaTheme.gutterMD)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(LumaTheme.surface)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+        }
     }
 }
 
-/// One row of a sales list: reference, time, total and tender. Shared by the
-/// Penjualan list and Beranda's recent activity so a sale reads the same way.
+// MARK: - D20 Transaction Rows (`d20_penjualan/code.html:151-204`)
+
+/// One row of the Penjualan list: payment/void icon tile, reference + tender or
+/// `Batal` badge, `HH:mm · items` subline, and right-aligned total (struck
+/// through when voided).
 struct SaleRow: View {
     let summary: SaleSummary
 
+    private var isVoided: Bool {
+        summary.status == .voided
+    }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(spacing: 12) {
+            leadingIcon
+
             VStack(alignment: .leading, spacing: 2) {
-                Text(summary.reference)
-                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink)
-                Text("\(ProductFormat.date(summary.occurredAt)) · \(methodText)")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                if isVoided {
+                    HStack(spacing: 6) {
+                        Text(summary.reference)
+                            .font(LumaTheme.titleMD.monospacedDigit())
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
+                            .lineLimit(1)
+
+                        Text("Batal")
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onErrorContainer)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(LumaTheme.errorContainer, in: Capsule())
+                    }
+                } else {
+                    Text("\(summary.reference) · \(methodText)")
+                        .font(LumaTheme.titleMD.monospacedDigit())
+                        .foregroundStyle(LumaTheme.navyInk)
+                        .lineLimit(1)
+                }
+
+                Text(subtitleText)
+                    .font(LumaTheme.labelSM.monospacedDigit())
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
-            VStack(alignment: .trailing, spacing: 2) {
+            HStack(spacing: 4) {
                 Text(MoneyDisplay.rupiah(summary.total))
-                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink)
-                if summary.status == .voided {
-                    Text("Batal")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(LumaTheme.amber)
-                }
-            }
+                    .font(LumaTheme.titleMD.monospacedDigit())
+                    .foregroundStyle(isVoided ? LumaTheme.onSurfaceVariant : LumaTheme.navyInk)
+                    .strikethrough(isVoided, color: LumaTheme.onSurfaceVariant)
+                    .lineLimit(1)
 
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink.opacity(0.4))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(12)
-        .frame(minHeight: LumaTheme.minimumHitTarget + 12)
-        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                .stroke(LumaTheme.ink.opacity(0.1))
-        )
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .frame(minHeight: 64)
         .contentShape(Rectangle())
+    }
+
+    private var leadingIcon: some View {
+        let symbol: String
+        let boxBackground: Color
+        let iconColor: Color
+
+        if isVoided {
+            symbol = "xmark.circle"
+            boxBackground = LumaTheme.errorContainer
+            iconColor = LumaTheme.error
+        } else {
+            switch summary.method {
+            case .cash:
+                symbol = "banknote"
+                boxBackground = LumaTheme.background
+                iconColor = LumaTheme.primary
+            case .qris:
+                symbol = "qrcode"
+                boxBackground = LumaTheme.primaryContainer
+                iconColor = LumaTheme.primary
+            case nil:
+                symbol = "checkmark.seal"
+                boxBackground = LumaTheme.background
+                iconColor = LumaTheme.primary
+            }
+        }
+
+        return Image(systemName: symbol)
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(iconColor)
+            .frame(width: 40, height: 40)
+            .background(
+                boxBackground,
+                in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+            )
+            .accessibilityHidden(true)
     }
 
     private var methodText: String {
         summary.method?.displayName ?? "Tanpa pembayaran"
     }
+
+    private var subtitleText: String {
+        let time = ProductFormat.hourMinute(summary.occurredAt)
+        if let items = summary.itemSummary, !items.isEmpty {
+            return "\(time) · \(items)"
+        }
+        return isVoided ? "\(time) · \(methodText)" : time
+    }
 }
 
 /// A cancellation posted on this date. The money is shown as a reversal and
-/// the row names the original transaction and its own date, so both events stay
-/// traceable from D20.
+/// the row names the original transaction and its own date, so cross-day voids
+/// stay traceable from D20.
 struct VoidedSaleRow: View {
     let voided: VoidedSale
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(spacing: 12) {
+            Image(systemName: "xmark.circle")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(LumaTheme.error)
+                .frame(width: 40, height: 40)
+                .background(
+                    LumaTheme.errorContainer,
+                    in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+                )
+                .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 2) {
-                Text("Pembatalan · \(voided.reference)")
-                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink)
+                HStack(spacing: 6) {
+                    Text("Pembatalan · \(voided.reference)")
+                        .font(LumaTheme.titleMD.monospacedDigit())
+                        .foregroundStyle(LumaTheme.navyInk)
+                        .lineLimit(1)
+
+                    Text("Batal")
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onErrorContainer)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(LumaTheme.errorContainer, in: Capsule())
+                }
+
                 Text("Transaksi \(SalesDayCard.dayText(voided.saleBusinessDate)) · \(methodText)")
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
-            VStack(alignment: .trailing, spacing: 2) {
+            HStack(spacing: 4) {
                 Text(MoneyDisplay.rupiah(Money(rupiah: -voided.total.rupiah)))
-                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(LumaTheme.amber)
-                Text("Batal")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(LumaTheme.amber)
-            }
+                    .font(LumaTheme.titleMD.monospacedDigit())
+                    .foregroundStyle(LumaTheme.error)
+                    .lineLimit(1)
 
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(LumaTheme.ink.opacity(0.4))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(12)
-        .frame(minHeight: LumaTheme.minimumHitTarget + 12)
-        .background(LumaTheme.paper, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: LumaTheme.cornerRadius)
-                .stroke(LumaTheme.amber.opacity(0.35))
-        )
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .frame(minHeight: 64)
+        .background(LumaTheme.surfaceVariant.opacity(0.55))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
@@ -441,19 +831,12 @@ struct VoidedSaleRow: View {
     }
 }
 
-/// The figures for a day or a D21 window, shown the same way on Beranda (D04)
-/// and Penjualan (D20).
-///
-/// Net item revenue is before PPN; the Tunai and QRIS figures are the recorded
-/// payments, PPN included, which is why they can add up to more than the item
-/// total. The estimated gross profit (RPT-02) sits under the payment figures:
-/// discounted revenue less the cost captured on each line, with a coverage
-/// sentence only when part of the window has no recorded cost. Voids are shown
-/// separately with their original reference, because their money is already
-/// subtracted from the figures above.
-///
-/// `errorMessage` reaches the card itself: a failed first read shows a retry
-/// instead of a permanent spinner (Sentinel finding on the stage-2 candidate).
+// MARK: - Deep Glacier Summary Card (`d20_penjualan/code.html:122-141` + `RPT-01/02`)
+
+/// Deep Glacier summary hero card (`Penjualan bersih`, `Tunai`, `QRIS`,
+/// `Est. laba`) paired with a conditional white disclosure card for honest
+/// PPN payment differences, partial/missing cost coverage (`RPT-02`), and
+/// posted cancellations (`RPT-01`).
 struct SalesDayCard: View {
     /// `nil` until the first read finishes.
     let day: SalesDay?
@@ -464,116 +847,228 @@ struct SalesDayCard: View {
     var errorMessage: String? = nil
     var retry: (() -> Void)? = nil
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title)
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.7))
-                Spacer(minLength: 0)
-                if let label = dateLabel ?? day.map({ Self.dayText($0.businessDate) }) {
-                    Text(label)
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.55))
-                }
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            heroCard
 
-            if let day {
-                Text(MoneyDisplay.rupiah(day.netSales))
-                    .font(LumaTheme.screenTitle.monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink)
-                    .accessibilityIdentifier("summary-net")
-                    .accessibilityLabel(
-                        "Penjualan bersih sebelum PPN \(MoneyDisplay.rupiah(day.netSales))"
-                    )
-
-                Text("Sebelum PPN")
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.55))
-
-                Rectangle()
-                    .fill(LumaTheme.ink.opacity(0.12))
-                    .frame(height: 1)
-
-                HStack(alignment: .firstTextBaseline, spacing: 16) {
-                    metric("Tunai", day.cashTotal, identifier: "summary-cash")
-                    metric("QRIS", day.qrisTotal, identifier: "summary-qris")
-                }
-
-                profitSection(day)
-
-                Text(transactionText(day.saleCount))
-                    .font(LumaTheme.helper.monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink.opacity(0.75))
-                    .accessibilityIdentifier("summary-count")
-
-                if day.isQuiet {
-                    Text(quietMessage)
-                        .font(.caption)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.55))
-                } else if day.voidCount > 0 {
-                    voidSection(day)
-                }
-
-                if errorMessage != nil {
-                    failureRow
-                }
-            } else if let errorMessage {
-                Text(errorMessage)
-                    .font(LumaTheme.helper)
-                    .foregroundStyle(LumaTheme.amber)
-                    .accessibilityIdentifier("summary-error")
-                retryButton
-            } else {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Memuat ringkasan…")
-                        .font(LumaTheme.helper)
-                        .foregroundStyle(LumaTheme.ink.opacity(0.6))
-                }
+            if let day, shouldShowDisclosureCard(day) {
+                disclosureCard(day)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(LumaTheme.sage, in: RoundedRectangle(cornerRadius: LumaTheme.cornerRadius))
     }
 
-    /// Estimated gross profit (RPT-02, story 4.2). The amount is nil when the
-    /// window cannot be estimated: no eligible line at all, or none with a
-    /// captured cost. Both render "—" and their own sentence, never Rp0.
-    private func profitSection(_ day: SalesDay) -> some View {
-        let profit = day.grossProfit
-        let amountText = profit.amount.map(MoneyDisplay.rupiah) ?? "—"
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Estimasi laba kotor")
-                    .font(.caption)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.55))
-                Spacer(minLength: 8)
-                Text(amountText)
-                    .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Estimasi laba kotor \(amountText)")
-            .accessibilityIdentifier("summary-profit")
+    private var heroCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let day {
+                let hasTaxDiff = day.recordedTotal.rupiah != day.netSales.rupiah
+                let netHeading = hasTaxDiff ? "Penjualan bersih · sebelum PPN" : "Penjualan bersih"
 
-            if let coverage = profit.coverageText {
-                Text(coverage)
-                    .font(.caption2)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.55))
-                    .accessibilityIdentifier("summary-profit-coverage")
-            }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(netHeading)
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.primaryContainer)
+                        Spacer(minLength: 4)
+                        if let label = dateLabel ?? Optional(Self.dayText(day.businessDate)) {
+                            Text(label)
+                                .font(LumaTheme.labelSM.monospacedDigit())
+                                .foregroundStyle(LumaTheme.primaryContainer)
+                        }
+                    }
 
-            if let note = profitNote(profit, day: day) {
-                Text(note)
-                    .font(.caption2)
-                    .foregroundStyle(
-                        profit.hasNoRecordedCost ? LumaTheme.amber : LumaTheme.ink.opacity(0.55)
-                    )
-                    .accessibilityIdentifier("summary-profit-note")
+                    Text(MoneyDisplay.rupiah(day.netSales))
+                        .font(LumaTheme.displayLG.monospacedDigit())
+                        .foregroundStyle(LumaTheme.onPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .accessibilityIdentifier("summary-net")
+                        .accessibilityLabel(
+                            "Penjualan bersih sebelum PPN \(MoneyDisplay.rupiah(day.netSales))"
+                        )
+                }
+
+                statBoxes(day)
+
+                if errorMessage != nil {
+                    heroFailureRow
+                }
+            } else if let errorMessage {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(title)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.primaryContainer)
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(LumaTheme.labelMD)
+                        .foregroundStyle(LumaTheme.warningContainer)
+                        .accessibilityIdentifier("summary-error")
+                    retryPillButton
+                }
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .tint(LumaTheme.onPrimary)
+                    Text("Memuat ringkasan…")
+                        .font(LumaTheme.bodyMD)
+                        .foregroundStyle(LumaTheme.primaryContainer)
+                }
+                .padding(.vertical, 6)
             }
         }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: LumaTheme.radiusXL, style: .continuous)
+                .fill(LumaTheme.primary)
+                .shadow(color: LumaTheme.navyInk.opacity(0.08), radius: 10, x: 0, y: 4)
+        )
+    }
+
+    @ViewBuilder
+    private func statBoxes(_ day: SalesDay) -> some View {
+        let profitFullText = day.grossProfit.amount.map(MoneyDisplay.rupiah) ?? "—"
+        let profitCompactText = day.grossProfit.amount.map(MoneyDisplay.compactRupiah) ?? "—"
+
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 8) {
+                statBox(
+                    title: "Tunai",
+                    value: MoneyDisplay.compactRupiah(day.cashTotal),
+                    voiceOverLabel: "Tunai tercatat \(MoneyDisplay.rupiah(day.cashTotal))",
+                    identifier: "summary-cash"
+                )
+                statBox(
+                    title: "QRIS",
+                    value: MoneyDisplay.compactRupiah(day.qrisTotal),
+                    voiceOverLabel: "QRIS tercatat \(MoneyDisplay.rupiah(day.qrisTotal))",
+                    identifier: "summary-qris"
+                )
+                statBox(
+                    title: "Est. laba",
+                    value: profitCompactText,
+                    voiceOverLabel: "Estimasi laba kotor \(profitFullText)",
+                    identifier: "summary-profit"
+                )
+            }
+        } else {
+            HStack(spacing: 8) {
+                statBox(
+                    title: "Tunai",
+                    value: MoneyDisplay.compactRupiah(day.cashTotal),
+                    voiceOverLabel: "Tunai tercatat \(MoneyDisplay.rupiah(day.cashTotal))",
+                    identifier: "summary-cash"
+                )
+                statBox(
+                    title: "QRIS",
+                    value: MoneyDisplay.compactRupiah(day.qrisTotal),
+                    voiceOverLabel: "QRIS tercatat \(MoneyDisplay.rupiah(day.qrisTotal))",
+                    identifier: "summary-qris"
+                )
+                statBox(
+                    title: "Est. laba",
+                    value: profitCompactText,
+                    voiceOverLabel: "Estimasi laba kotor \(profitFullText)",
+                    identifier: "summary-profit"
+                )
+            }
+        }
+    }
+
+    private func statBox(
+        title: String,
+        value: String,
+        voiceOverLabel: String,
+        identifier: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.primaryContainer)
+                .lineLimit(1)
+
+            Text(value)
+                .font(LumaTheme.labelMD.monospacedDigit())
+                .foregroundStyle(LumaTheme.onPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .accessibilityIdentifier(identifier)
+                .accessibilityLabel(voiceOverLabel)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LumaTheme.onPrimary.opacity(0.15),
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+        )
+    }
+
+    private func shouldShowDisclosureCard(_ day: SalesDay) -> Bool {
+        if day.isQuiet { return true }
+        let presentation = HomeSummaryPresentation(day: day)
+        return presentation.taxDifference != nil
+            || day.grossProfit.coverageText != nil
+            || profitNote(day.grossProfit, day: day) != nil
+            || day.voidCount > 0
+    }
+
+    private func disclosureCard(_ day: SalesDay) -> some View {
+        let presentation = HomeSummaryPresentation(day: day)
+        let profit = day.grossProfit
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if day.isQuiet {
+                Text(quietMessage)
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onSurfaceVariant)
+            } else {
+                if let taxNote = presentation.taxDifference {
+                    HStack(spacing: 8) {
+                        Text(taxNote.title)
+                            .font(LumaTheme.labelSM)
+                            .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        Spacer(minLength: 4)
+                        Text(taxNote.amountText)
+                            .font(LumaTheme.labelMD.monospacedDigit())
+                            .foregroundStyle(LumaTheme.navyInk)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(taxNote.voiceOverText)
+                    .accessibilityIdentifier("summary-tax-note")
+                }
+
+                if let coverage = profit.coverageText {
+                    Text(coverage)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(LumaTheme.onSurfaceVariant)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("summary-profit-coverage")
+                }
+
+                if let note = profitNote(profit, day: day) {
+                    Text(note)
+                        .font(LumaTheme.labelSM)
+                        .foregroundStyle(
+                            profit.hasNoRecordedCost ? LumaTheme.warning : LumaTheme.onSurfaceVariant
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("summary-profit-note")
+                }
+
+                if day.voidCount > 0 {
+                    voidSection(day)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glacierCard(
+            background: LumaTheme.surface,
+            borderColor: LumaTheme.outlineVariant,
+            radius: LumaTheme.radiusXL
+        )
     }
 
     /// The sentence under the amount. An empty window already says it in the
@@ -583,40 +1078,29 @@ struct SalesDayCard: View {
         return profit.noteText
     }
 
-    private var failureRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private var heroFailureRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Label(
                 errorMessage ?? "Ringkasan gagal dimuat.",
-                systemImage: "exclamationmark.triangle"
+                systemImage: "exclamationmark.triangle.fill"
             )
-            .font(.caption)
-            .foregroundStyle(LumaTheme.amber)
+            .font(LumaTheme.labelSM)
+            .foregroundStyle(LumaTheme.warningContainer)
             .accessibilityIdentifier("summary-error")
 
-            retryButton
+            retryPillButton
         }
     }
 
-    private var retryButton: some View {
+    private var retryPillButton: some View {
         Button("Coba lagi") { retry?() }
-            .font(LumaTheme.helper.weight(.semibold))
-            .buttonStyle(.bordered)
-            .tint(LumaTheme.forest)
+            .font(LumaTheme.labelMD)
+            .foregroundStyle(LumaTheme.navyInk)
+            .padding(.horizontal, 14)
             .frame(minHeight: LumaTheme.minimumHitTarget)
+            .background(LumaTheme.surface, in: Capsule())
+            .buttonStyle(.plain)
             .accessibilityIdentifier("summary-retry")
-    }
-
-    private func metric(_ title: String, _ money: Money, identifier: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(LumaTheme.ink.opacity(0.55))
-            Text(MoneyDisplay.rupiah(money))
-                .font(LumaTheme.body.weight(.semibold).monospacedDigit())
-                .foregroundStyle(LumaTheme.ink)
-                .accessibilityIdentifier(identifier)
-                .accessibilityLabel("\(title) tercatat \(MoneyDisplay.rupiah(money))")
-        }
     }
 
     /// The window's voids, apart from the figures above: count, money taken
@@ -627,53 +1111,36 @@ struct SalesDayCard: View {
                 "\(cancellationTitle): \(day.voidCount) transaksi · "
                     + MoneyDisplay.rupiah(day.voidedTotal)
             )
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(LumaTheme.amber)
+            .font(LumaTheme.labelSM.monospacedDigit())
+            .foregroundStyle(LumaTheme.onWarningContainer)
             .accessibilityIdentifier("summary-void")
 
             Text("Sudah dikurangkan dari angka di atas.")
-                .font(.caption2)
-                .foregroundStyle(LumaTheme.ink.opacity(0.55))
+                .font(LumaTheme.labelSM)
+                .foregroundStyle(LumaTheme.onWarningContainer.opacity(0.85))
 
             ForEach(day.voids.prefix(3)) { voided in
                 Text("\(voided.reference) · transaksi \(Self.dayText(voided.saleBusinessDate))")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .font(LumaTheme.labelSM.monospacedDigit())
+                    .foregroundStyle(LumaTheme.onWarningContainer)
             }
             if day.voids.count > 3 {
                 Text("+\(day.voids.count - 3) pembatalan lain")
-                    .font(.caption2)
-                    .foregroundStyle(LumaTheme.ink.opacity(0.6))
+                    .font(LumaTheme.labelSM)
+                    .foregroundStyle(LumaTheme.onWarningContainer)
             }
         }
-    }
-
-    /// "Transaksi tercatat", not "selesai": the count includes sales that were
-    /// cancelled later, while their money is already reversed above. RPT-01
-    /// says "completed transaction count", so the wording difference is noted
-    /// for review instead of changing the proven count.
-    private func transactionText(_ count: Int) -> String {
-        switch count {
-        case 0: return "Belum ada transaksi tercatat"
-        case 1: return "1 transaksi tercatat"
-        default: return "\(count) transaksi tercatat"
-        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LumaTheme.warningContainer,
+            in: RoundedRectangle(cornerRadius: LumaTheme.radiusMD, style: .continuous)
+        )
     }
 
     /// `2026-12-01` reads as `1 Des 2026` without a formatter, so the card
     /// cannot drift with the device locale or time zone.
     static func dayText(_ businessDate: String) -> String {
-        let parts = businessDate.split(separator: "-")
-        guard parts.count == 3,
-              let month = Int(parts[1]),
-              let day = Int(parts[2]),
-              (1...12).contains(month) else {
-            return businessDate
-        }
-        let months = [
-            "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
-            "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
-        ]
-        return "\(day) \(months[month - 1]) \(parts[0])"
+        SalesHistoryModel.dayText(businessDate)
     }
 }
