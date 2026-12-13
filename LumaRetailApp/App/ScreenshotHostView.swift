@@ -161,6 +161,11 @@ struct ScreenshotHostView: View {
                     .environmentObject(printerManager)
             }
 
+        case .d18:
+            if let saleDetail = harness.saleDetail {
+                SaleDetailView(model: saleDetail, onDone: {})
+            }
+
         case .d19:
             if let receiptTemplate = session.receiptTemplate,
                let printerManager = session.printerManager {
@@ -172,6 +177,19 @@ struct ScreenshotHostView: View {
 
         case .d20:
             tabShell(session, tab: .sales)
+
+        case .d21:
+            if let cart = session.cart,
+               let salesHistory = session.salesHistory,
+               let catalog = session.catalog,
+               let scanner = session.scanner {
+                PeriodPickerScreenshotHost(
+                    cart: cart,
+                    sales: salesHistory,
+                    catalog: catalog,
+                    scanner: scanner
+                )
+            }
 
         case .d22:
             tabShell(session, tab: .settings)
@@ -201,7 +219,7 @@ struct ScreenshotHostView: View {
             RestoreReviewSheet(
                 preview: StagedBackupPreview(
                     shopName: session.storeName,
-                    exportedAt: Date(),
+                    exportedAt: Date(timeIntervalSince1970: 1_796_263_200),
                     formatVersion: BackupEnvelope.currentFormatVersion,
                     schemaVersion: 9,
                     productCount: 12,
@@ -210,6 +228,7 @@ struct ScreenshotHostView: View {
                     stagedDatabaseURL: URL(fileURLWithPath: "/tmp/screenshot-staged.sqlite"),
                     stagingDirectoryURL: URL(fileURLWithPath: "/tmp/screenshot-staged")
                 ),
+                filename: "luma-cadangan.lumabackup",
                 hasExistingShop: true,
                 isRestoring: false,
                 onConfirm: {},
@@ -287,8 +306,10 @@ final class ScreenshotHarness: ObservableObject {
     @Published private(set) var isReady = false
     @Published private(set) var failure: String?
     @Published private(set) var session: AppSession?
-    /// The seeded paid sale, so D17 has a real receipt instead of an empty one.
+    /// The seeded paid sale, so D17 and D18 show a real transaction.
     @Published private(set) var sale: Sale?
+    /// Preloaded D18 model so `SaleDetailView` renders its first frame without a loading spinner.
+    @Published private(set) var saleDetail: SaleDetailModel?
     /// Batch 2 seeded product (`Mi Goreng`) and its units for D08–D11 captures.
     @Published private(set) var batch2Product: Product?
     @Published private(set) var batch2Units: [ProductUnit] = []
@@ -348,12 +369,38 @@ final class ScreenshotHarness: ObservableObject {
                 session.draft.shopName = isBatch2Screen ? "Toko Sinar Pagi" : "Luma"
             }
 
+            if screen == .d19, let existingShop = try await store.loadShop() {
+                try await store.saveShop(
+                    Shop(
+                        id: existingShop.id,
+                        name: existingShop.name,
+                        phone: existingShop.phone,
+                        timeZoneIdentifier: existingShop.timeZoneIdentifier,
+                        ppnEnabled: existingShop.ppnEnabled,
+                        ppnRateBasisPoints: existingShop.ppnRateBasisPoints,
+                        receiptHeader: "Jl. Melati No. 12, Pasar Baru",
+                        receiptFooter: "Terima kasih sudah belanja!",
+                        createdAt: existingShop.createdAt,
+                        updatedAt: existingShop.updatedAt
+                    )
+                )
+            }
+
             await session.catalog?.refresh()
             await session.catalog?.loadHomeCatalogStatus()
             await session.cart?.load()
             await session.salesHistory?.load()
             await session.stockAlerts?.load()
             await session.shopSettings?.load()
+            await session.shopProfile?.load()
+            await session.receiptTemplate?.load()
+            await session.backupRestore?.refreshLocalDataSummary()
+
+            if let seededSale = sale {
+                let detail = SaleDetailModel(store: store, saleID: seededSale.id)
+                await detail.load()
+                saleDetail = detail
+            }
 
             self.session = session
             isReady = true
@@ -641,6 +688,32 @@ final class ScreenshotHarness: ObservableObject {
             return lhs.label < rhs.label
         }
         return (refreshedMi, orderedUnits, dusUnit.id)
+    }
+}
+
+/// Presents the unmodified production D21 `PeriodPickerSheet` over `SalesView`
+/// so the CI screenshot gallery captures the active period-picker sheet state.
+@MainActor
+private struct PeriodPickerScreenshotHost: View {
+    let cart: CartModel
+    @ObservedObject var sales: SalesHistoryModel
+    let catalog: ProductCatalogModel
+    let scanner: any BarcodeStore
+    @State private var isPresented = false
+
+    var body: some View {
+        SalesView(cart: cart, sales: sales, catalog: catalog, scanner: scanner)
+            .task {
+                isPresented = true
+            }
+            .sheet(isPresented: $isPresented) {
+                PeriodPickerSheet(
+                    selected: sales.period,
+                    subtitleProvider: { sales.periodOptionSubtitle($0) }
+                ) { option in
+                    sales.selectPeriod(option)
+                }
+            }
     }
 }
 #endif

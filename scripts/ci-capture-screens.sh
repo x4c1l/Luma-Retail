@@ -38,7 +38,7 @@ if [ ! -f "$CHECKER" ]; then
   exit 2
 fi
 
-SCREENS=(welcome onboarding-shop onboarding-step D03 D03-keyboard D04 D04-empty D04-first-sale D04-healthy D05 D06 D07 D08 D09 D10 D11 D14 D15 D16 D17 D20 D22 D12)
+SCREENS=(welcome onboarding-shop onboarding-step D03 D03-keyboard D04 D04-empty D04-first-sale D04-healthy D05 D06 D07 D08 D09 D10 D11 D14 D15 D16 D17 D18 D19 D20 D21 D22 D23 D24 D25 D12)
 
 # D03-keyboard is the same Pengaturan awal screen as D03 (PPN ON, 11%) with
 # the tariff field focused so the software keyboard is up. The field uses a
@@ -47,8 +47,8 @@ SCREENS=(welcome onboarding-shop onboarding-step D03 D03-keyboard D04 D04-empty 
 #
 # D12 is captured last on purpose. Opening the scanner asks for camera access,
 # and that system dialog outlives the app process: captured in the middle of
-# the list it floats over every later screenshot (D14, D15, D16, D17, D20,
-# D22). Running it last keeps the prompt inside the screen that owns it. The
+# the list it floats over every later screenshot (D14..D25). Running it last
+# keeps the prompt inside the screen that owns it. The
 # D12 frame is therefore a camera-permission *system state*, not a visual
 # parity reference; compare the scan chrome after granting access.
 
