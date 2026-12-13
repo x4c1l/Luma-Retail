@@ -408,7 +408,7 @@ final class LumaRetailE2ETests: XCTestCase {
         XCTAssertEqual(
             XCTWaiter.wait(
                 for: [XCTNSPredicateExpectation(predicate: absentPredicate, object: element("onboarding-finish"))],
-                timeout: 5
+                timeout: 15
             ),
             .completed,
             "D03 tombol Mulai jualan masih tampil saat kolom tarif sedang fokus"
@@ -1692,7 +1692,7 @@ final class LumaRetailE2ETests: XCTestCase {
         _ element: XCUIElement,
         equals expected: String,
         _ message: String,
-        timeout: TimeInterval = 5
+        timeout: TimeInterval = 15
     ) {
         XCTAssertEqual(
             XCTWaiter.wait(

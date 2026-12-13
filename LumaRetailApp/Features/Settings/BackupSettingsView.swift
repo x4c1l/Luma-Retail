@@ -252,8 +252,6 @@ struct RestoreReviewSheet: View {
                 VStack(alignment: .leading, spacing: LumaTheme.gutterMD) {
                     fileCard
 
-                    countsGrid
-
                     warningCard
 
                     if hasExistingShop {
@@ -337,6 +335,12 @@ struct RestoreReviewSheet: View {
 
                 Spacer(minLength: 0)
             }
+
+            Rectangle()
+                .fill(LumaTheme.outlineVariant)
+                .frame(height: 1)
+
+            countsGrid
 
             Text("File .lumabackup ini sudah dibaca dan lolos pemeriksaan. Data di dalamnya siap dipasang ke iPhone ini.")
                 .font(LumaTheme.labelSM)
